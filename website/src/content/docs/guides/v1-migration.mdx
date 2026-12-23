@@ -85,6 +85,9 @@ Behavior is identical; update imports:
 | `withDrizzleTenantScope` | `drizzleWithTenantScope` |
 | `enableRLSMigration` | `enableRLSForMigration` (distinct from the runtime `enableRLS`) |
 
+Release 1.11 deprecates `sequelizeWithTenantScope` and `drizzleWithTenantScope`. See
+[Deprecation warnings before 2.0](/guides/deprecations/) for their replacements.
+
 ### 7. `@stratum-hq/sdk` no longer exports `tenantStorage` (#219)
 
 The raw `AsyncLocalStorage` instance is no longer exported. Use `getTenantContext`,
