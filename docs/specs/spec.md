@@ -266,13 +266,13 @@ If 2.0.0 is not on npm on 2027-03-31, the Node.js minimum becomes 24, because su
 
 ## Risks & open questions
 
-| # | Item | Effect | Default until decided |
-|---|---|---|---|
-| Q1 | After 2.0 work is on `main`, can a 1.x fix be tagged on a branch `1.x`? The release rules accept only tags on `main`. | Security fixes for 1.x between the first release candidate and 2.0.0 | No change to the release rules. 2.0 work stays on `release/2.0` until the release candidate. |
-| Q2 | Does 1.x get security fixes after 2.0.0, and for how long? | `SECURITY.md` | The current policy: only the latest minor release line. |
-| Q3 | Only `deleteTenant` emits the webhook event and the audit action `tenant.deleted`. What does `DELETE /api/v1/tenants/:id` emit when `deleteTenant` is gone? | Webhook subscribers | The endpoint continues to emit `tenant.deleted`. |
+The maintainer answered these questions on 2026-12-23. No question is open.
 
-No open question blocks an epic before Epic 7. Q3 has a default that keeps the 1.x behavior.
+| # | Question | Effect | Decision |
+|---|---|---|---|
+| Q1 | After 2.0 work is on `main`, can a 1.x fix be tagged on a branch `1.x`? | Security fixes for 1.x between the first release candidate and 2.0.0 | No. The release rules accept only tags on `main`. 2.0 work stays on `release/2.0` until the release candidate. The library has almost no users on 1.x. |
+| Q2 | Does 1.x get security fixes after 2.0.0, and for how long? | `SECURITY.md` | No. Only the latest minor release line gets fixes. |
+| Q3 | Only `deleteTenant` emits the webhook event and the audit action `tenant.deleted`. What does `DELETE /api/v1/tenants/:id` emit when `deleteTenant` is gone? | Webhook subscribers | The endpoint continues to emit `tenant.deleted`. |
 
 Risks:
 
@@ -380,3 +380,4 @@ Risks:
 - 2026-12-23: review round 1. One migration with all preconditions first, a path through 1.11 for older databases, upgrade tests from every 1.x schema, stricter rules for custom domains, and smaller epics.
 - 2026-12-23: review round 2. The readiness checks and the preconditions are the same, 1.11 does not change a 2.0 schema, and databases with an old migration name are accepted.
 - 2026-12-23: approved, on the maintainer's instruction to approve it after a clean independent review. Q1 to Q3 stay open with their defaults.
+- 2026-12-23: the maintainer answered Q1, Q2 and Q3 with their defaults. There is no `1.x` branch, and 1.x gets no fixes after 2.0.0. The maintainer also decided that 2.0 does not change the login database of `@stratum-hq/mongodb` (#624).

@@ -74,7 +74,7 @@ None.
 
 ## Edge cases & failures
 
-- A security fix for 1.11 is necessary while `main` contains 2.0: the maintainer decides Q1 of `spec.md` before the merge into `main`.
+- A security fix for 1.11 is necessary while `main` contains 2.0: the fix goes into 2.0 only. There is no `1.x` branch (Q1 in `spec.md`).
 - The publish workflow stops after some packages: run the workflow again. It skips the versions that npm has.
 - The date is after 2027-03-31: change the Node.js minimum to 24 in FR-platforms-1 and in CI before 2.0.0.
 
@@ -85,7 +85,7 @@ None.
 - AC3 (FR-5, FR-6): `npm view @stratum-hq/lib dist-tags` shows the candidate under `next` and 1.11 under `latest`. The publish times of the last candidate and 2.0.0 differ by 14 days or more.
 - AC4 (FR-7): a recorded run of the guide on a generated project with data ends with passing isolation tests. Each step that the guide did not contain is added to it.
 - AC5 (FR-8): a new project installs `@stratum-hq/lib@latest` and gets 2.0.0. Its quick start works.
-- AC6 (FR-9): `SECURITY.md` contains the 2.0 line and the decision about 1.x.
+- AC6 (FR-9): `SECURITY.md` contains the 2.0 line, and says that 1.x gets no fixes.
 
 ## Out of scope
 
@@ -93,5 +93,4 @@ None.
 
 ## Open questions
 
-- Q1: Can a 1.x fix be tagged on a branch `1.x` after `main` contains 2.0?
-- Q2: Does 1.x get security fixes after 2.0.0, and for how long?
+None. The maintainer decided Q1 and Q2 in `spec.md` on 2026-12-23.
