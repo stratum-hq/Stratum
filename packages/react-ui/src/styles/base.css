@@ -591,9 +591,11 @@
     accent-color: var(--stratum-lock);
   }
 
-  /* The reason a row has no Remove action: a lock, or a policy that an ancestor set. */
+  /* The reason a row has no Remove action (a lock, or a policy that an ancestor set),
+     and the note under a generated webhook secret. */
   .stratum-config-editor__locked-by,
-  .stratum-permission-editor__set-by {
+  .stratum-permission-editor__set-by,
+  .stratum-webhook-editor__secret-hint {
     color: var(--stratum-text-secondary);
     font-size: var(--stratum-font-size-sm);
   }

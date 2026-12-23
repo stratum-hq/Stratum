@@ -452,7 +452,7 @@ export function MockStratumProvider({
       await new Promise((resolve) => setTimeout(resolve, 50));
 
       // GET /api/v1/tenants
-      if (path === "/api/v1/tenants") {
+      if (path === "/api/v1/tenants" || path.startsWith("/api/v1/tenants?")) {
         return { data: tenants } as T;
       }
       // GET /api/v1/tenants/:id/descendants

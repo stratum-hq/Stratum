@@ -955,7 +955,8 @@ const DATA_ACTIONS = ${MONGO_DATA_ACTIONS};`;
 /** scripts/db-init.mjs of the MongoDB presets: creates the app user as the admin user. */
 function mongoDbInitScript(collection: boolean): string {
   return `// Creates the app user in MONGODB_URI, as the admin user in MONGODB_ADMIN_URI.
-// Run it once, after the database starts: npm run db:init
+// Run it after the database starts: npm run db:init. You can run it again: it
+// keeps a role and a user that exist, and adds what is missing.
 //
 // The app user gets a role of its own. It reads the routing records, which
 // npm run tenant:provision keeps, and ${collection ? "it reads and writes the tenants' collections\n// in the app's database" : "it reads and writes each tenant's database,\n// which npm run tenant:provision grants it"}. It cannot drop or rename anything or
@@ -967,29 +968,36 @@ ${MONGO_SCRIPT_SETTINGS}
 const admin = await mongoose.createConnection(process.env.MONGODB_ADMIN_URI).asPromise();
 try {
   // A role that names other databases must be defined in admin.
-  await admin.useDb("admin").db.command({
-    createRole: appUser,
-    privileges: [
-      { resource: { db: routingDb, collection: "tenants" }, actions: ["find"] },${
-        collection
-          ? `
-      { resource: { db: appDb, collection: "" }, actions: DATA_ACTIONS },`
-          : ""
-      }
-    ],
-    roles: [],
-  });
-  await admin.useDb(authDb).db.command({
-    createUser: appUser,
-    pwd: decodeURIComponent(appUri.password),
-    roles: [{ role: appUser, db: "admin" }],
-  });
+  const adminDb = admin.useDb("admin").db;
+  const privileges = [
+    { resource: { db: routingDb, collection: "tenants" }, actions: ["find"] },${
+      collection
+        ? `
+    { resource: { db: appDb, collection: "" }, actions: DATA_ACTIONS },`
+        : ""
+    }
+  ];
+  const { roles } = await adminDb.command({ rolesInfo: appUser });
+  if (roles.length === 0) {
+    await adminDb.command({ createRole: appUser, privileges, roles: [] });
+  } else {
+    // A grant keeps the other privileges of the role, such as those of tenant:provision.
+    await adminDb.command({ grantPrivilegesToRole: appUser, privileges });
+  }
+  const { users } = await admin.useDb(authDb).db.command({ usersInfo: appUser });
+  if (users.length === 0) {
+    await admin.useDb(authDb).db.command({
+      createUser: appUser,
+      pwd: decodeURIComponent(appUri.password),
+      roles: [{ role: appUser, db: "admin" }],
+    });
+  }
   // Each tenant ID and each slug is recorded once.
   await admin.useDb(routingDb).db.collection("tenants").createIndex({ slug: 1 }, { unique: true });
 } finally {
   await admin.close();
 }
-console.log(\`Created the app user \${appUser}\`);
+console.log(\`The app user \${appUser} is ready\`);
 `;
 }
 
@@ -1413,14 +1421,21 @@ function mysqlProvisionScript(database: boolean): string {
     } finally {
       await tenant.end();
     }`
-    : `    // Fails if a table exists: it may hold another tenant's data. The tables
-    // the file creates are the ones that were not there before it ran.
+    : `    // Fails if a table exists: it may hold another tenant's data. The tables to
+    // undo are the ones that this file names for the slug and that were not
+    // there before it ran.
+    const tenantSql = readFileSync("sql/tenant.sql", "utf8");
+    const names = new Set(
+      (tenantSql.match(/[^\\s\`"'.,;()]*\\{slug\\}[^\\s\`"'.,;()]*/g) ?? []).map((name) =>
+        name.replaceAll("{slug}", slug).toLowerCase(),
+      ),
+    );
     const before = new Set(await tableNames());
     let tables = [];
     try {
-      await admin.query(readFileSync("sql/tenant.sql", "utf8").replaceAll("{slug}", slug));
+      await admin.query(tenantSql.replaceAll("{slug}", slug));
     } finally {
-      tables = (await tableNames()).filter((table) => !before.has(table));
+      tables = (await tableNames()).filter((table) => !before.has(table) && names.has(table.toLowerCase()));
       for (const table of tables) created.push(\`DROP TABLE \\\`\${table}\\\`\`);
     }
     for (const table of tables) {
@@ -1482,6 +1497,12 @@ const tableNames = async () =>
 // Statements that undo what this run created, run in reverse if it fails.
 const created = [];
 try {
+  // One run at a time. MySQL releases the lock when the connection ends.
+  const [[{ locked }]] = await admin.query(
+    "SELECT GET_LOCK(SHA2(CONCAT('stratum tenant:provision ', DATABASE()), 256), 60) AS locked",
+  );
+  if (locked !== 1) throw new Error("Another tenant:provision run is active. Run this one again when it ends.");
+
   // Each tenant ID and each slug is provisioned once: a tenant that got a
   // slug another tenant had would reach that tenant's ${database ? "database" : "tables"}.
   const [existing] = await admin.query("SELECT id FROM _stratum_tenants WHERE id = ? OR slug = ?", [tenantId, slug]);

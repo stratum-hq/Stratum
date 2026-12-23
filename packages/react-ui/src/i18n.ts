@@ -66,6 +66,10 @@ export const defaultMessages = {
   "webhookEditor.deletePrompt": "Delete this webhook?",
   "webhookEditor.confirmDeleteButton": "Yes, delete",
   "webhookEditor.keepButton": "Keep",
+  "webhookEditor.secretPlaceholder": "Secret (16 characters or more)",
+  "webhookEditor.secretLabel": "Webhook secret",
+  "webhookEditor.generateSecretButton": "Generate secret",
+  "webhookEditor.secretHint": "Copy this secret now. Your endpoint needs it to verify signatures, and it is not shown again.",
   "webhookEditor.createFailed": "Could not create the webhook.",
   "webhookEditor.deleteFailed": "Could not delete the webhook. It still receives events.",
 

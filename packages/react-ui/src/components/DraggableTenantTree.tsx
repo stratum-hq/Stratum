@@ -249,9 +249,9 @@ export function DraggableTenantTree({
   // Find siblings of a node (nodes with same parent_id)
   const findSiblings = useCallback(
     (parentId: string | null, _nodes: TenantTreeNode[] = tree): TenantTreeNode[] => {
-      if (!parentId) return tree; // root-level siblings
-      const parent = findNode(parentId);
-      return parent ? parent.children : [];
+      const parent = parentId ? findNode(parentId) : null;
+      // A top-level tenant has no parent in the tree: with rootId, its parent is the root.
+      return parent ? parent.children : tree.filter((n) => n.parent_id === parentId);
     },
     [tree, findNode],
   );

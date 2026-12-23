@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback, useEffect, useMemo, type ReactNode } from "react";
+import React, { createContext, useContext, useState, useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { TenantNode, ResolvedTenantContext, ResolvedConfig, ResolvedPermission } from "@stratum-hq/core";
 import { defaultMessages, type Messages } from "./i18n.js";
 import { useToast } from "./hooks/use-toast.js";
@@ -94,16 +94,25 @@ export function StratumProvider({
     [baseUrl, apiKey],
   );
 
+  // The requests of the last selection. A new selection cancels them.
+  const selectionRef = useRef<AbortController | null>(null);
+
   const switchTenant = useCallback(
     async (tenantId: string) => {
+      selectionRef.current?.abort();
+      const selection = new AbortController();
+      selectionRef.current = selection;
+      const { signal } = selection;
       setLoading(true);
       setError(null);
       try {
-        const tenant = await apiCall<TenantNode>(`/api/v1/tenants/${encodeURIComponent(tenantId)}`);
+        const tenant = await apiCall<TenantNode>(`/api/v1/tenants/${encodeURIComponent(tenantId)}`, { signal });
+        if (signal.aborted) return;
         const [config, permissions] = await Promise.all([
-          apiCall<ResolvedConfig>(`/api/v1/tenants/${encodeURIComponent(tenantId)}/config`),
-          apiCall<Record<string, ResolvedPermission>>(`/api/v1/tenants/${encodeURIComponent(tenantId)}/permissions`),
+          apiCall<ResolvedConfig>(`/api/v1/tenants/${encodeURIComponent(tenantId)}/config`, { signal }),
+          apiCall<Record<string, ResolvedPermission>>(`/api/v1/tenants/${encodeURIComponent(tenantId)}/permissions`, { signal }),
         ]);
+        if (signal.aborted) return;
         setCurrentTenant(tenant);
         setTenantContext({
           tenant_id: tenant.id,
@@ -114,9 +123,9 @@ export function StratumProvider({
           isolation_strategy: tenant.isolation_strategy,
         });
       } catch (err) {
-        setError(err instanceof Error ? err : new Error(String(err)));
+        if (!signal.aborted) setError(err instanceof Error ? err : new Error(String(err)));
       } finally {
-        setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
     },
     [apiCall],
@@ -127,6 +136,19 @@ export function StratumProvider({
       switchTenant(initialTenantId);
     }
   }, [initialTenantId, switchTenant]);
+
+  // StrictMode unmounts and mounts again at once. The microtask runs after that,
+  // so a selection that a child made on mount is not lost.
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      queueMicrotask(() => {
+        if (!mountedRef.current) selectionRef.current?.abort();
+      });
+    };
+  }, []);
 
   return (
     <StratumContext.Provider

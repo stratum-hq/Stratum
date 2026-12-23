@@ -188,7 +188,7 @@ ${place} Tenants share no table, so the tables need no tenant column. ${tables}
 npm run tenant:provision -- <tenant-id> <slug>
 \`\`\`
 
-\`<tenant-id>\` is the \`tenant_id\` claim of the tenant's tokens, and \`<slug>\` names the tenant's ${where}: a lowercase letter, then lowercase letters, digits or underscores. The script runs as the admin user in \`DATABASE_SUPERUSER_URL\`, never as the app user. It creates the tenant's ${where} from \`sql/tenant.sql\`, gives the app user read and write access to ${database ? "it" : "them"}, and records the slug in \`_stratum_tenants\`. If it fails, it removes what it created, so you can run it again. After you change \`sql/tenant.sql\`, apply the change to each tenant's ${where} as the admin user${database ? "" : ", and grant the app user read and write access to each table you add"}.
+\`<tenant-id>\` is the \`tenant_id\` claim of the tenant's tokens, and \`<slug>\` names the tenant's ${where}: a lowercase letter, then lowercase letters, digits or underscores. The script runs as the admin user in \`DATABASE_SUPERUSER_URL\`, never as the app user. It creates the tenant's ${where} from \`sql/tenant.sql\`, gives the app user read and write access to ${database ? "it" : "them"}, and records the slug in \`_stratum_tenants\`. If it fails, it removes what it created, so you can run it again. Only one run works at a time: a second one waits up to 60 seconds for the first. After you change \`sql/tenant.sql\`, apply the change to each tenant's ${where} as the admin user${database ? "" : ", and grant the app user read and write access to each table you add"}.
 
 The app user in \`DATABASE_URL\` creates, alters and drops nothing, and only reads \`_stratum_tenants\`: \`init.sql\` removes the rights the MySQL image gives it on the app's database.
 
@@ -288,7 +288,7 @@ npm run db:init
 npm run tenant:provision -- <tenant-id> <slug>
 \`\`\`
 
-Both scripts run as the root user of \`docker-compose.yml\` in \`MONGODB_ADMIN_URI\`. \`npm run db:init\` runs once and creates the app user in \`MONGODB_URI\`, which the app connects as. The app user reads and writes ${collection ? "the tenants' collections" : "the tenant databases that provisioning grants it"}, only reads the routing records, and cannot drop or rename anything or manage users.
+Both scripts run as the root user of \`docker-compose.yml\` in \`MONGODB_ADMIN_URI\`. \`npm run db:init\` creates the app user in \`MONGODB_URI\`, which the app connects as. You can run it again, for example after it failed: it keeps an app user that exists, with its password. The app user reads and writes ${collection ? "the tenants' collections" : "the tenant databases that provisioning grants it"}, only reads the routing records, and cannot drop or rename anything or manage users.
 
 \`npm run tenant:provision\` runs once per tenant. \`<tenant-id>\` is the \`tenant_id\` claim of the tenant's tokens, and \`<slug>\` names the tenant's ${where}: a lowercase letter, then lowercase letters, digits or underscores. It records the slug in the \`tenants\` collection of the \`{database}_routing\` database${collection ? "" : " and gives the app user read and write access to the tenant's database"}. It refuses a tenant ID or slug that is already provisioned, and a slug whose ${where} already exist${collection ? "" : "s"}.
 

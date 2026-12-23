@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -30,6 +30,8 @@ const PREFIX = ROLE_PREFIX.replace(/[^a-z0-9_]/g, "");
 const TENANT_A = "00000000-0000-4000-8000-00000000000a";
 const TENANT_B = "00000000-0000-4000-8000-00000000000b";
 const TENANT_C = "00000000-0000-4000-8000-00000000000c";
+const TENANT_D = "00000000-0000-4000-8000-00000000000d";
+const TENANT_E = "00000000-0000-4000-8000-00000000000e";
 
 const ITEMS_COLUMNS = `(
   id VARCHAR(36) PRIMARY KEY,
@@ -106,7 +108,7 @@ function isolationSuite(strategy: "database" | "table-prefix"): void {
   const preset = `mysql-${strategy}-pg-none`;
   const project = `${PREFIX}myiso-${strategy}`.replace(/_/g, "-");
   const short = strategy === "database" ? "d" : "t";
-  const slugs = [`${PREFIX}my${short}a`, `${PREFIX}my${short}b`, `${PREFIX}my${short}c`];
+  const slugs = ["a", "b", "c", "d", "e"].map((s) => `${PREFIX}my${short}${s}`);
 
   describe(`generated ${preset} project`, () => {
     let dir: string;
@@ -241,6 +243,49 @@ function isolationSuite(strategy: "database" | "table-prefix"): void {
       run("npm", ["run", "tenant:provision", "--", TENANT_C, slugs[2]], dir);
       expect((await leftovers(slugs[2])).records).toEqual([TENANT_C]);
     }, 120_000);
+
+    it.runIf(strategy === "table-prefix")(
+      "keeps the tables of other tenants when a run fails while another run is active",
+      async () => {
+        const provision = (tenantId: string, slug: string) => {
+          const child = spawn("node", ["--env-file=.env", "scripts/provision-tenant.mjs", tenantId, slug], {
+            cwd: dir,
+            env: CHILD_ENV,
+          });
+          let stderr = "";
+          child.stderr.on("data", (chunk) => (stderr += chunk));
+          return new Promise<{ status: number | null; stderr: string }>((resolve) =>
+            child.on("close", (status) => resolve({ status, stderr })),
+          );
+        };
+        const bystander = `bystander_${PREFIX}other`;
+        const tenantSql = path.join(dir, "sql/tenant.sql");
+        const original = fs.readFileSync(tenantSql, "utf8");
+        // The first run creates its tables, waits, and then fails.
+        fs.appendFileSync(tenantSql, "\nSELECT SLEEP(5);\nCREATE TABLE broken (;\n");
+        let failing;
+        try {
+          failing = provision(TENANT_D, slugs[3]);
+          await expect.poll(async () => (await leftovers(slugs[3])).tables, { timeout: 20_000 }).toHaveLength(2);
+        } finally {
+          fs.writeFileSync(tenantSql, original);
+        }
+        // While it waits, a second run starts, and a table appears that no run made.
+        await root.query(`CREATE TABLE \`${dbName}\`.\`${bystander}\` (id INT)`);
+        const [first, second] = await Promise.all([failing, provision(TENANT_E, slugs[4])]);
+
+        expect(first.status, first.stderr).not.toBe(0);
+        expect(await leftovers(slugs[3])).toEqual({ databases: [], tables: [], records: [] });
+        expect(second.status, second.stderr).toBe(0);
+        expect(await leftovers(slugs[4])).toEqual({
+          databases: [],
+          tables: expect.arrayContaining([`items_${slugs[4]}`, `notes_${slugs[4]}`]),
+          records: [TENANT_E],
+        });
+        expect((await leftovers(`${PREFIX}other`)).tables).toEqual([bystander]);
+      },
+      120_000,
+    );
 
     /** What exists for a slug: its tenant database, its tenant tables, and its _stratum_tenants record. */
     async function leftovers(slug: string): Promise<{ databases: string[]; tables: string[]; records: string[] }> {

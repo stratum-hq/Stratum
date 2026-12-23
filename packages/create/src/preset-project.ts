@@ -5,6 +5,7 @@ import { execSync } from "child_process";
 import type { StackPreset } from "./matrix.js";
 import { generatePresetDockerCompose } from "./generators/docker-compose.js";
 import {
+  databaseName,
   generatePresetInitSql,
   postgresAppRole,
   postgresStratumRole,
@@ -39,7 +40,7 @@ const MONGODB_APP_PASSWORD = "dev_app_password";
 const MYSQL_LOCAL_OPTIONS = "?allowPublicKeyRetrieval=true";
 
 export function generatePresetEnv(projectName: string, preset: StackPreset): string {
-  const dbName = projectName.replace(/[^a-z0-9]/gi, "_").toLowerCase();
+  const dbName = databaseName(projectName, preset.database);
   const jwtSecret = crypto.randomBytes(32).toString("base64url");
 
   let dbUrl: string;

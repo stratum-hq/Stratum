@@ -1,9 +1,18 @@
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import { useWebhooks } from "../hooks/use-webhooks.js";
 import { useMessages } from "../hooks/use-messages.js";
 import { useStratum } from "../provider.js";
 import { ConfirmAction } from "./ConfirmAction.js";
 import { TableSkeleton } from "./TableSkeleton.js";
+
+// The secret lengths that the control plane accepts.
+const SECRET_MIN = 16;
+const SECRET_MAX = 255;
+
+function generateSecret(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export interface WebhookEditorProps {
   className?: string;
@@ -15,6 +24,9 @@ export function WebhookEditor({ className }: WebhookEditorProps) {
   const { t } = useMessages();
   const [newUrl, setNewUrl] = useState("");
   const [newEvents, setNewEvents] = useState("tenant.created,tenant.updated,config.updated");
+  const [newSecret, setNewSecret] = useState("");
+  const [secretGenerated, setSecretGenerated] = useState(false);
+  const secretHintId = useId();
   const [testResults, setTestResults] = useState<Record<string, { success: boolean; message: string }>>({});
 
   if (loading) {
@@ -30,12 +42,14 @@ export function WebhookEditor({ className }: WebhookEditorProps) {
   }
 
   const handleCreate = async () => {
-    if (!newUrl.trim()) return;
+    if (!newUrl.trim() || newSecret.length < SECRET_MIN) return;
     try {
       const events = newEvents.split(",").map((e) => e.trim()).filter(Boolean);
-      await createWebhook(newUrl.trim(), events);
+      await createWebhook(newUrl.trim(), events, newSecret);
       toast.success("Webhook created");
       setNewUrl("");
+      setNewSecret("");
+      setSecretGenerated(false);
     } catch (err) {
       toast.error(t("webhookEditor.createFailed"), err instanceof Error ? err.message : String(err));
     }
@@ -133,9 +147,36 @@ export function WebhookEditor({ className }: WebhookEditorProps) {
           placeholder="Events (comma-separated)"
           aria-label="Webhook events"
         />
-        <button type="button" onClick={handleCreate} disabled={!newUrl.trim()}>
+        <input
+          type="text"
+          value={newSecret}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+            setNewSecret(e.target.value);
+            setSecretGenerated(false);
+          }}
+          maxLength={SECRET_MAX}
+          autoComplete="off"
+          placeholder={t("webhookEditor.secretPlaceholder")}
+          aria-label={t("webhookEditor.secretLabel")}
+          aria-describedby={secretGenerated ? secretHintId : undefined}
+        />
+        <button
+          type="button"
+          onClick={() => {
+            setNewSecret(generateSecret());
+            setSecretGenerated(true);
+          }}
+        >
+          {t("webhookEditor.generateSecretButton")}
+        </button>
+        <button type="button" onClick={handleCreate} disabled={!newUrl.trim() || newSecret.length < SECRET_MIN}>
           Add Webhook
         </button>
+        {secretGenerated && (
+          <p id={secretHintId} className="stratum-webhook-editor__secret-hint" role="status">
+            {t("webhookEditor.secretHint")}
+          </p>
+        )}
       </div>
     </div>
   );
