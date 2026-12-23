@@ -71,7 +71,7 @@ Call `initialize()` once before using any other method. When `autoMigrate` is en
 
 ### The `audit` argument
 
-The methods that change tenants, config, permissions, keys, roles, webhooks, consent and regions take an optional `audit` argument, shown as `audit?` in the signatures below. It is an `AuditContext` from `@stratum-hq/core`:
+The methods that change tenants, config, permissions, keys, roles, webhooks, custom domains, consent and regions take an optional `audit` argument, shown as `audit?` in the signatures below. It is an `AuditContext` from `@stratum-hq/core`:
 
 ```typescript
 import type { AuditContext } from "@stratum-hq/core";
@@ -203,9 +203,9 @@ stratum.listDormantKeys(dormantDays?): Promise<ApiKeyRecord[]>
 ### Custom domains
 
 ```typescript
-stratum.addTenantDomain(tenantId, domain): Promise<TenantDomain>
-stratum.verifyTenantDomain(tenantId, domain): Promise<TenantDomain>
-stratum.removeTenantDomain(tenantId, domain): Promise<void>
+stratum.addTenantDomain(tenantId, domain, audit?): Promise<TenantDomain>
+stratum.verifyTenantDomain(tenantId, domain, audit?): Promise<TenantDomain>
+stratum.removeTenantDomain(tenantId, domain, audit?): Promise<void>
 stratum.listTenantDomains(tenantId): Promise<TenantDomain[]>
 ```
 
@@ -216,6 +216,7 @@ A custom domain is a domain that belongs to one tenant, for example `portal.exam
 - `verifyTenantDomain` does no DNS request. Check the ownership of the domain before the call. A call for a domain that the tenant has already verified changes nothing and succeeds.
 - `listTenantDomains` orders by `domain`. A child tenant does not inherit the domains of its parent.
 - `addTenantDomain` and `verifyTenantDomain` need an active tenant.
+- With `audit`, the three changes write the audit actions `tenant_domain.added`, `tenant_domain.verified` and `tenant_domain.removed`. A call that fails writes no entry. A call to `verifyTenantDomain` for a verified domain also writes no entry.
 - `TenantDomainConflictError` (409): the tenant already has the domain, or another tenant has it as a verified domain. `TenantDomainNotFoundError` (404): the tenant does not have the domain.
 
 ### Webhooks

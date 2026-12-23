@@ -137,6 +137,9 @@ export async function purgeTenant(
     // Consent records
     await client.query(`DELETE FROM consent_records WHERE tenant_id = $1`, [tenantId]);
 
+    // Custom domains
+    await client.query(`DELETE FROM tenant_domains WHERE tenant_id = $1`, [tenantId]);
+
     // Audit logs
     await client.query(`DELETE FROM audit_logs WHERE tenant_id = $1 OR (resource_type = 'tenant' AND resource_id = $1::text)`, [tenantId]);
 
