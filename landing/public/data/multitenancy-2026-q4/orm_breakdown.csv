@@ -1,0 +1,8 @@
+orm,core_pkgs_oct_2026,core_pkgs_dec_2026,created_oct_1_to_dec_22
+Drizzle,86,113,26
+Prisma,82,94,13
+Mongoose,88,93,3
+TypeORM,44,51,7
+Sequelize,26,28,2
+Kysely,12,25,11
+Knex,19,20,1

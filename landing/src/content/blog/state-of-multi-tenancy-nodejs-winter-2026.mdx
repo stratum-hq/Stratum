@@ -1,0 +1,273 @@
+---
+title: 'The State of Multi-Tenancy in Node.js, Winter 2026'
+accent: Node.js
+seoTitle: 'Multi-Tenancy in Node.js, Winter 2026: Growth Levels Off'
+description: 397 new Node.js multi-tenancy packages reached npm since October, 2.8 times as many as a year ago. The pace has leveled off, and few get maintained.
+intro: Still growing, no longer speeding up.
+pubDate: 2026-12-23
+draft: false
+tags:
+  - multi-tenancy
+  - Node.js
+  - npm
+  - PostgreSQL
+  - row-level security
+  - research
+cta:
+  label: Try the playground
+  href: https://docs.stratum-hq.org/playground/
+---
+import YearOverYearChart from '../../components/YearOverYearChart.astro';
+import { months, priorLabel, currentLabel, newCorePackages } from '../../data/multitenancy-2026-q4';
+
+In October we published
+[The State of Multi-Tenancy in Node.js, Fall 2026](/blog/state-of-multi-tenancy-nodejs-2026/), a
+survey of every npm package that describes itself as multi-tenant. This is the follow-up. We ran
+the same searches again on December 23, 2026, and we also checked what became of the packages we
+counted in October.
+
+This edition covers October 1 to December 22, so December is not complete. Every comparison
+below uses periods of the same length.
+
+## Key findings
+
+- **There are 2,124 multi-tenant packages on npm, up from 1,715 in October and 844 in March.**
+- **Growth has leveled off.** 397 new packages appeared from October 1 to December 22. That is
+  2.8 times the 142 of the same days in 2025, but slightly fewer than the 414 of the 83 days
+  before.
+- **Most packages stop early.** Of the packages in our October survey that are at least 90 days
+  old, 29% had a release 90 days or more after their first one.
+- **Drizzle now leads the ORMs**, with 113 packages. Kysely doubled, from 12 to 25.
+- **Row-level security (RLS) is mentioned more often.** 10% of new packages name it in their npm
+  listing, up from 6% in the 12 months before.
+- **Downloads keep rising while new packages do not.** Without the two largest packages, downloads
+  went from about 46,000 a day in September to 111,000 a day in December. Most new packages still
+  see little use.
+
+## How fast is it growing?
+
+The definitions are the same as in October. The **core** set is every package whose name,
+description, or keywords match "multi-tenant", "multitenant", or "multi tenancy". The
+**dedicated** set is the part of it with "tenan" in the package name, which leaves out most
+products that only describe themselves as multi-tenant.
+
+<div class="table-wrapper">
+
+| New on npm | Oct 1 to Dec 22, 2025 | Jul 10 to Sep 30, 2026 | Oct 1 to Dec 22, 2026 |
+| --- | ---: | ---: | ---: |
+| Core packages | 142 | 414 | 397 |
+| ...distinct projects | 103 | 280 | 271 |
+| Dedicated packages | 32 | 55 | 49 |
+| ...distinct projects | 15 | 43 | 45 |
+| Packages matching "tenant" or "tenancy" anywhere | 171 | 850 | 829 |
+
+</div>
+
+Each period is 83 days long. Compared with a year ago, everything is up by a factor of 1.5 to 5.
+Compared with the previous 83 days, every row is within 11%. July was the peak, with 190 new core
+packages. October to December ran between 122 and 144 a month.
+
+<YearOverYearChart
+  title="New core multi-tenancy packages per month"
+  summary="In 2026 there were 190 new packages in July, then between 122 and 159 a month through December 22. In 2025 the same months went from 20 to 57."
+  months={months}
+  prior={newCorePackages.prior}
+  current={newCorePackages.current}
+  priorLabel={priorLabel}
+  currentLabel={currentLabel}
+  note="Packages first published in the month whose name, description, or keywords match /multi[-_ ]?tenan/i. December covers the 1st to the 22nd in both years. Source: monthly_new_packages.csv."
+/>
+
+The total also moved for reasons other than new packages. 19 of October's core packages are gone
+from npm, 12 no longer match the definition, and the new survey found 44 older packages that
+October's did not.
+
+## What happened to the packages from October?
+
+In October we asked who maintains a library after the first burst. We can now start to answer
+that. We looked again at the 1,281 core packages and 207 dedicated ones that were first published
+from October 2025 to September 2026.
+
+<div class="table-wrapper">
+
+| Packages first published Oct 2025 to Sep 2026 | Core | Dedicated |
+| --- | ---: | ---: |
+| Packages | 1,281 | 207 |
+| No longer on npm | 15 (1%) | 4 (2%) |
+| Released a version since October 1 | 389 (30%) | 41 (20%) |
+| Last release came within 7 days of the first | 559 (44%) | 107 (52%) |
+| At least 90 days old, and had a release 90 or more days after the first | 361 of 1,238 (29%) | 43 of 201 (21%) |
+
+</div>
+
+Two readings matter here:
+
+- **Few packages are removed, but many go quiet.** About half of the dedicated packages had their
+  whole release history inside one week.
+- **Age makes a difference.** Of the core packages first published before October 2025, 42% had a
+  release 90 days or more after the first, but they have also had more time to get there.
+
+A quiet package is not always an abandoned one. A small library can be finished. For a library
+that decides which rows a customer can see, though, someone has to answer when a security report
+or a new database version arrives.
+
+## Which ORMs are they built on?
+
+We counted the core packages that list each ORM as a dependency or a peer dependency.
+
+<div class="table-wrapper">
+
+| ORM | October 2026 | December 2026 | First published Oct 1 to Dec 22 |
+| --- | ---: | ---: | ---: |
+| Drizzle | 86 | 113 | 26 |
+| Prisma | 82 | 94 | 13 |
+| Mongoose | 88 | 93 | 3 |
+| TypeORM | 44 | 51 | 7 |
+| Sequelize | 26 | 28 | 2 |
+| Kysely | 12 | 25 | 11 |
+| Knex | 19 | 20 | 1 |
+
+</div>
+
+The October column applies this rule to October's data. It differs by one package from the table
+we published then for Mongoose (87) and Drizzle (85).
+
+Drizzle took the lead from Mongoose. Drizzle gained 27 packages and Kysely 13, more than the other
+five together. Only 3 of the 397 new packages depend on Mongoose.
+
+## Are they being used more?
+
+Downloads grew faster than the number of packages. As in October, we leave out the two largest
+packages, `@sap/cds-mtxs` and `@payloadcms/plugin-multi-tenant`, because they would hide the rest.
+
+<div class="table-wrapper">
+
+| 2026 | Downloads | Per day | From packages first published since October 1 |
+| --- | ---: | ---: | ---: |
+| September | 1,385,163 | 46,172 | |
+| October | 2,065,029 | 66,614 | 8% |
+| November | 2,446,736 | 81,558 | 12% |
+| December 1 to 22 | 2,433,852 | 110,630 | 18% |
+
+</div>
+
+Read this as more activity, not as more users in production:
+
+- **Most new packages see little use.** Of the 224 packages first published from October 1 to
+  November 22, 172 (77%) had fewer than 1,000 downloads from November 23 to December 22. The median
+  was 268.
+- **Downloads are concentrated.** The ten most downloaded packages had 26% of the
+  downloads from November 23 to December 22.
+- **Downloads do not show maintenance.** `mongo-tenant` had about 19,000 downloads in September and
+  93,000 in November. Its last release was in July 2020.
+
+These totals are not directly comparable with the ones in October's post. This survey covers more
+packages, so its July to September totals are 9% to 25% higher.
+
+## What do the new repositories look like?
+
+Of the 49 new dedicated packages, 32 link to a GitHub repository. They share 29 repositories, and
+25 of those can still be opened.
+
+<div class="table-wrapper">
+
+| Repositories of new dedicated packages | Share |
+| --- | ---: |
+| Test files present | 24 of 25 |
+| License | 23 of 25 |
+| CI present | 21 of 25 |
+| Latest CI run on the default branch passed, within 90 days | 18 of 25 |
+| Sign of AI-assisted development | 15 of 25 |
+| Two or more human contributors | 2 of 25 |
+
+</div>
+
+With 25 repositories this is a snapshot, not a trend. It does agree with October: tests and CI
+are normal now, and a second maintainer is rare. More packages also come without a link to their
+source: 17 of the 49 list no GitHub repository, against 44 of 207 in October's survey.
+
+## What changed around these libraries?
+
+Four changes from the last few months affect anyone who builds a multi-tenant Node.js app:
+
+- **Prisma 8 is out, without client extensions.** It became the default version on npm on December
+  22, and [`$extends` is gone](https://www.prisma.io/docs/orm/release-status). Libraries that set
+  the tenant through an extension, Stratum included, need Prisma 7 for now.
+- **ORMs are adding RLS themselves.** MikroORM documents
+  [native row-level security](https://mikro-orm.io/docs/row-level-security), Drizzle can
+  [declare policies](https://orm.drizzle.team/docs/rls) in its schema, and Prisma 8 documents
+  [session variables inside a transaction](https://www.prisma.io/docs/orm/contract-authoring/advanced-postgresql).
+  A library that only sets the tenant for one ORM has less left to do.
+- **PostgreSQL fixed three flaws in row security.** If you rely on RLS, run at least 18.7, 17.12,
+  16.16, or 15.20. The details are on the
+  [PostgreSQL security page](https://www.postgresql.org/support/security/).
+- **Node.js 20 no longer gets updates.** Its support
+  [ended on April 30, 2026](https://nodejs.org/en/about/previous-releases). Several database
+  drivers and ORMs now require Node.js 22.
+
+## How we measured
+
+**Discovery.** We repeated October's 24 npm searches on December 23, 2026. They returned 33,583
+packages. We added October's package list, so that a package cannot drop out because its search
+rank changed, and read the npm metadata of every match. To check the method, we applied this
+edition's code to October's saved data. It gives the published total of 1,715.
+
+**Definitions.**
+
+- **Core:** the name, description, or keywords match `/multi[-_ ]?tenan/i`.
+- **Dedicated:** core, and the package name contains "tenan".
+- **Project:** the package scope, or else its GitHub repository, or else its publisher.
+- **AI sign:** an agent configuration file such as `AGENTS.md` or `CLAUDE.md`, or an AI co-author
+  line in the last 100 commits. October's survey read more of the history, so do not compare the
+  two numbers directly.
+
+**A change in npm that affects surveys like this one.** Since October, nearly every new package
+starts with a version named `0.0.0-stage`, a placeholder for
+[staged publishing](https://github.blog/changelog/2026-10-02-npm-staged-publishing-now-supports-creating-new-packages).
+The real first version usually follows within minutes. 372 of the 397 new core packages have one.
+If you count versions, leave it out. Without the placeholder, 25% of the new packages had only one
+version in their first 21 days, against 24% in July to September.
+
+**Downloads.** From the npm downloads API, for the 648 unscoped core packages and the 749 scoped ones
+with 200 or more downloads a month, which have 98% of the scoped volume.
+
+**Caveats.**
+
+- npm search finds only packages that use these words and still exist. That makes earlier periods
+  look smaller. We compared the same days of both years, from the same survey.
+- The core set includes products that call themselves multi-tenant, not only libraries.
+- Mentions of RLS come from the npm listing, not from the code.
+- Downloads include mirrors, CI, and bots. We chose the scoped packages by their current downloads,
+  which favors packages that grew and makes the rise look somewhat steeper.
+- Stratum's own 14 packages are in the total as one project.
+
+**The data.**
+
+- [monthly_new_packages.csv](/data/multitenancy-2026-q4/monthly_new_packages.csv): new packages
+  and projects per month, and the 83-day periods.
+- [packages.csv](/data/multitenancy-2026-q4/packages.csv): one row per matched package.
+- [orm_breakdown.csv](/data/multitenancy-2026-q4/orm_breakdown.csv): the ORM table.
+- [summary.json](/data/multitenancy-2026-q4/summary.json): totals, the follow-up of October's
+  packages, and the placeholder and RLS counts.
+- [github_sample_summary.json](/data/multitenancy-2026-q4/github_sample_summary.json): the
+  repository table. We do not publish results for single repositories.
+- [downloads_monthly.csv](/data/multitenancy-2026-q4/downloads_monthly.csv): downloads per package
+  and month, July to December 22.
+
+If you find an error, [open an issue](https://github.com/stratum-hq/Stratum/issues). We will
+correct this post in place and say so.
+
+## Where Stratum fits
+
+Stratum is one of the projects counted here. It is young, it has a small user base and one
+maintainer, and its development uses AI agents. Ask the same questions about it as about any other
+library here.
+
+What it offers is a [tenant hierarchy](https://docs.stratum-hq.org/guides/tenant-hierarchy/),
+[settings that pass down the tree](https://docs.stratum-hq.org/guides/config-inheritance/) and can
+be locked, and [RLS in PostgreSQL](https://docs.stratum-hq.org/guides/isolation-strategies/). It is
+not the only library with a tenant tree: at least one other appeared in November. Security fixes
+are listed in our [public advisories](https://github.com/stratum-hq/Stratum/security/advisories).
+
+You can try it in the [browser playground](https://docs.stratum-hq.org/playground/) without
+installing anything.
