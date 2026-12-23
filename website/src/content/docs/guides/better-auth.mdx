@@ -26,13 +26,16 @@ Better Auth owns users, members and invitations. Do not copy them into Stratum. 
 ## Before you start
 
 - Node.js 20.19 or later
-- PostgreSQL 15 or later, with an empty database
+- PostgreSQL 16 or later, with an empty database
 - These packages:
 
 ```bash
 npm install better-auth@1.7.31 pg @stratum-hq/lib @stratum-hq/db-adapters
 npm install -D typescript tsx @types/node @types/pg
+npm pkg set type=module
 ```
+
+The last command makes the application an ES module. The server needs this, because it uses `await` at the top level.
 
 ## Set up the database
 
