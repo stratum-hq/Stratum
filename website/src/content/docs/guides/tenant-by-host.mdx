@@ -334,12 +334,12 @@ export async function GET(request: Request): Promise<Response> {
 
 Before `next build` succeeds, do these two things:
 
-1. Add `serverExternalPackages` to your `next.config` file. Without it, the build stops with `Can't resolve 'drizzle-orm'`.
+1. Add `serverExternalPackages` to your `next.config.mjs` file. Without it, the build stops with `Can't resolve 'drizzle-orm'`. The [library page](/packages/lib/#nextjs) gives all the reasons.
 2. Set `STRATUM_ENCRYPTION_KEY` and `STRATUM_HKDF_SALT` for the build. The build loads your module in production mode, and [the library requires both](/packages/lib/#encryption).
 
 ```js
 const nextConfig = {
-  serverExternalPackages: ["@stratum-hq/lib"],
+  serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"],
 };
 
 export default nextConfig;

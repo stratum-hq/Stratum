@@ -6,6 +6,9 @@ import { parseArgs, createProject } from "../index.js";
 import { createPresetProject } from "../preset-project.js";
 import { VALID_COMBINATIONS, ormsFor, type Database, type StackPreset } from "../matrix.js";
 
+const NEXTJS_EXTERNALS =
+  'serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"]';
+
 // ─── parseArgs --preset tests ────────────────────────────────────────────────
 
 describe("parseArgs --preset", () => {
@@ -63,6 +66,7 @@ describe("regression: --template path unchanged", () => {
     expect(fs.existsSync(path.join(projectDir, "src", "app", "page.tsx"))).toBe(true);
     expect(fs.existsSync(path.join(projectDir, "src", "proxy.ts"))).toBe(true);
     expect(fs.existsSync(path.join(projectDir, "src", "middleware.ts"))).toBe(false);
+    expect(fs.readFileSync(path.join(projectDir, "next.config.mjs"), "utf8")).toContain(NEXTJS_EXTERNALS);
   });
 });
 
@@ -307,6 +311,7 @@ describe("Next.js presets", () => {
         const { compilerOptions } = JSON.parse(fs.readFileSync(path.join(dir, "tsconfig.json"), "utf8"));
         expect(compilerOptions.rootDir).toBeUndefined();
         expect(compilerOptions.moduleResolution).toBe("Bundler");
+        expect(fs.readFileSync(path.join(dir, "next.config.mjs"), "utf8")).toContain(NEXTJS_EXTERNALS);
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }

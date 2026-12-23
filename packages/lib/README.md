@@ -10,6 +10,20 @@ Read the documentation at [docs.stratum-hq.org/packages/lib](https://docs.stratu
 npm install @stratum-hq/lib pg
 ```
 
+## Next.js
+
+Keep the Stratum server packages outside the bundle, in `next.config.mjs`:
+
+```js
+const nextConfig = {
+  serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"],
+};
+
+export default nextConfig;
+```
+
+Without it, `next build` can stop with `Can't resolve 'drizzle-orm'`, and `migrate()` cannot find its migration files. For standalone output, see the [library documentation](https://docs.stratum-hq.org/packages/lib/#nextjs).
+
 ## Quick Start
 
 ```typescript

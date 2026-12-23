@@ -18,6 +18,7 @@ import { generateGitignore } from "./generators/gitignore.js";
 import {
   expressServer,
   fastifyServer,
+  nextjsConfig,
   nextjsRootLayout,
   nextjsTenantProxy,
 } from "./generators/middleware.js";
@@ -357,6 +358,7 @@ export function createProject(
     writeFile(path.join(targetDir, "src", "index.ts"), fastifyServer(projectName));
     writeFile(path.join(targetDir, "tsconfig.json"), generateTsconfig(template));
   } else if (template === "nextjs") {
+    writeFile(path.join(targetDir, "next.config.mjs"), nextjsConfig());
     writeFile(path.join(targetDir, "src", "app", "layout.tsx"), nextjsRootLayout(projectName));
     writeFile(path.join(targetDir, "src", "app", "page.tsx"), generateNextjsPage(projectName));
     writeFile(path.join(targetDir, "src", "proxy.ts"), nextjsTenantProxy());
