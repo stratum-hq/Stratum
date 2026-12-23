@@ -1,0 +1,24 @@
+{
+  "name": "stratum-with-better-auth",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Stratum multi-tenancy with the Better Auth organization plugin",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "dev": "tsx watch src/server.ts"
+  },
+  "dependencies": {
+    "@stratum-hq/db-adapters": "latest",
+    "@stratum-hq/lib": "latest",
+    "better-auth": "1.7.31",
+    "pg": "^8.11.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/pg": "^8.11.0",
+    "tsx": "^4.7.0",
+    "typescript": "^5.4.0"
+  }
+}

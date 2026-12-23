@@ -73,6 +73,7 @@ stratum doctor --admin-database-url postgres://stratum_admin:pass@host:5432/mydb
 Checks:
 
 - Database connectivity
+- PostgreSQL patch level: the server has the known row-level security fixes of its major version (see [Patched PostgreSQL versions](#patched-postgresql-versions))
 - Stratum schema tables
 - RLS enabled and forced on every table with a `tenant_id` column
 - RLS policies that filter by tenant
@@ -91,6 +92,19 @@ Checks:
 - Tree depth: the maximum depth of an active tenant (advisory)
 
 The data checks read the Stratum tables across tenants. With `--admin-database-url` (or `DATABASE_ADMIN_URL`), a member of the control role, they run on that login and set nothing. Without it, they use the legacy `app.bypass_rls` setting and print a warning; once `stratum db lock` has closed that path, each data check reports that it could not run instead of a pass. The role-model checks are warnings in 1.x. If a check fails, the command exits with code 1. A warning does not change the exit code.
+
+#### Patched PostgreSQL versions
+
+`doctor` warns when the server is older than the release in this table. These releases fix CVE-2026-120154 and CVE-2026-116311, which both concern row-level security (see [PostgreSQL security information](https://www.postgresql.org/support/security/)).
+
+| Major version | Lowest patched version |
+|---|---|
+| 16 | 16.16 |
+| 17 | 17.12 |
+| 18 | 18.7 |
+| 19 | 19.0 |
+
+The warning does not change the exit code. `doctor` prints no line for a patched server, or for a major version that is not in the table. It reads `server_version_num`.
 
 The tree depth check is advisory. Stratum accepts a tenant tree of any depth. Config resolution reads every ancestor of a tenant, so a deep tree makes it slower. If the maximum depth is more than the warning threshold, `doctor` warns and lists the deepest tenants. The check never fails `doctor`. The default threshold is 20. To change it, use the `--depth-warning <n>` option or the `STRATUM_DOCTOR_DEPTH_WARNING` environment variable. The option has priority over the variable. If the value is not a positive integer, `doctor` warns and uses 20.
 
