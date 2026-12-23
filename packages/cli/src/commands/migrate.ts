@@ -31,7 +31,7 @@ const NIL_UUID = "00000000-0000-0000-0000-000000000000";
  * Returns the tenant that `--tenant` names, or undefined when the flag is absent.
  * Throws when the flag has no value, is not a UUID, or is the nil UUID.
  */
-function parseTenantFlag(flags: Record<string, string | boolean>): string | undefined {
+export function parseTenantFlag(flags: Record<string, string | boolean>): string | undefined {
   const value = flags["tenant"];
   if (value === undefined) return undefined;
   if (typeof value !== "string") {

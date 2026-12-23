@@ -1,4 +1,5 @@
 import pg from "pg";
+import { rollback } from "../transaction.js";
 
 /**
  * Which rows a tenant context can read.
@@ -66,6 +67,7 @@ export async function withTenantContext<T>(
   // Fail on an unknown scope before a connection is taken.
   scopeSetting(options);
   const client = await pool.connect();
+  let releaseErr: Error | undefined;
   try {
     await client.query("BEGIN");
     await setTenantContext(client, tenantId, options);
@@ -73,10 +75,10 @@ export async function withTenantContext<T>(
     await client.query("COMMIT");
     return result;
   } catch (err) {
-    await client.query("ROLLBACK");
+    releaseErr = await rollback(client);
     throw err;
   } finally {
-    client.release();
+    client.release(releaseErr);
   }
 }
 
@@ -113,6 +115,7 @@ export async function withRlsBypass<T>(
     );
   }
   const client = await pool.connect();
+  let releaseErr: Error | undefined;
   try {
     await client.query("BEGIN");
     await client.query("SELECT set_config('app.bypass_rls', 'on', true)");
@@ -120,10 +123,10 @@ export async function withRlsBypass<T>(
     await client.query("COMMIT");
     return result;
   } catch (err) {
-    await client.query("ROLLBACK");
+    releaseErr = await rollback(client);
     throw err;
   } finally {
-    client.release();
+    client.release(releaseErr);
   }
 }
 

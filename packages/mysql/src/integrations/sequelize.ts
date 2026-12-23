@@ -37,7 +37,11 @@ interface ModelInstanceLike {
 
 /** The part of a Sequelize instance (and its class) that tenant scoping uses. */
 interface ScopableSequelize extends SequelizeLike {
-  constructor: { Model?: unknown; Op?: { and: symbol } };
+  constructor: {
+    Model?: unknown;
+    Op?: { and: symbol };
+    Utils?: { SequelizeMethod?: abstract new (...args: never[]) => object };
+  };
   addHook(name: string, fn: (options: Options) => void): unknown;
   getQueryInterface(): { queryGenerator: { quoteTable(table: unknown): string } } & Record<string, unknown>;
 }
@@ -162,10 +166,17 @@ function guardQueryInterface(sequelize: ScopableSequelize, and: symbol): void {
     return scope.tenantId;
   };
 
+  // Sequelize writes literal() and similar SQL fragments without parentheses,
+  // so an OR in a fragment next to the tenant condition would bypass it.
+  const SqlFragment = sequelize.constructor.Utils?.SequelizeMethod;
+  const isFragment = (part: unknown) => SqlFragment !== undefined && part instanceof SqlFragment;
   const hasTenantCondition = (where: unknown, names: Set<string>, tenantId: string): boolean => {
     if (!where || typeof where !== "object") return false;
-    if (Array.isArray(where)) return where.some((part) => hasTenantCondition(part, names, tenantId));
+    if (Array.isArray(where)) {
+      return !where.some(isFragment) && where.some((part) => hasTenantCondition(part, names, tenantId));
+    }
     const record = where as Options;
+    if (isFragment(record[and])) return false;
     if (Object.keys(record).some((key) => names.has(key.toLowerCase()) && record[key] === tenantId)) return true;
     // Only AND positions count; a condition under OR does not scope the query.
     return record[and] !== undefined && hasTenantCondition(record[and], names, tenantId);
@@ -174,7 +185,8 @@ function guardQueryInterface(sequelize: ScopableSequelize, and: symbol): void {
     if (!hasTenantCondition(where, tenantNames(model), tenantId)) {
       throw new Error(
         `${REFUSED}: this query is not tenant-scoped, because its tenant condition is missing ` +
-          "(a hook may have replaced the where clause or added an include), and was refused.",
+          "(a hook may have replaced the where clause, put a literal() next to the condition, or added an include), " +
+          "and was refused.",
       );
     }
   };
@@ -187,6 +199,8 @@ function guardQueryInterface(sequelize: ScopableSequelize, and: symbol): void {
           throw new Error(`${REFUSED}: "or" and "right" are refused on an include of a tenant model.`);
         }
         requireTenantCondition(model, entry.where, tenantId);
+        // Parentheses around a custom join condition, for the same reason.
+        if (entry.on) entry.on = { [and]: [entry.on] };
       }
       checkIncludes(entry.include, tenantId);
     }
@@ -301,10 +315,13 @@ function scopeFor(model: ModelClassLike): Scope | undefined {
 }
 
 function patchModel(Model: Record<PropertyKey, unknown>, and: symbol): void {
+  // The caller's where clause gets a group of its own. Sequelize writes a
+  // bare literal() without parentheses, so an OR in it would otherwise bypass
+  // the tenant condition.
   const withTenant = (where: unknown, attribute: string, tenantId: string): unknown =>
     where === undefined || where === null
       ? { [attribute]: tenantId }
-      : { [and]: [where, { [attribute]: tenantId }] };
+      : { [and]: [{ [and]: [where] }, { [attribute]: tenantId }] };
 
   // Sequelize merges scopes into a call's options, and into each include, in
   // _injectScope. The tenant condition is added after that merge, so scope

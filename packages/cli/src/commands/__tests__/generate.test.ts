@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import crypto from "node:crypto";
-import { hashApiKey } from "../generate.js";
+import { generateApiKey, hashApiKey } from "../generate.js";
+import { parseArgs } from "../../utils/args.js";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -43,5 +44,19 @@ describe("hashApiKey", () => {
     vi.stubEnv("NODE_ENV", nodeEnv);
     vi.stubEnv("STRATUM_API_KEY_HMAC_SECRET", "short");
     expect(hashApiKey("sk_test_abc").hashVersion).toBe(2);
+  });
+});
+
+// Each command stops before it opens a database connection.
+describe("generate api-key refuses to widen a key to every tenant", () => {
+  it.each([
+    ["--tenant without a value", ["--tenant", "--name", "svc"], /--tenant needs a value/],
+    ["an empty --tenant", ["--tenant", "", "--name", "svc"], /--tenant needs a value/],
+    ["an empty --tenant=", ["--tenant=", "--name=svc"], /Invalid --tenant/],
+    ["a tenant that is not a UUID", ["--tenant=acme"], /Invalid --tenant/],
+    ["a mistyped flag", ["--tenent", "7c9e6679-7425-40de-944b-e07fc1f90ae7"], /Unknown option.*--tenent/],
+  ])("%s", async (_name, argv, message) => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    await expect(generateApiKey(parseArgs(["generate", "api-key", ...argv]).flags)).rejects.toThrow(message);
   });
 });

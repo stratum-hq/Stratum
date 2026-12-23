@@ -128,6 +128,10 @@ describe("generated tenant resolution does not trust a client-supplied tenant he
       const name = framework === "express" ? "stratum-middleware.ts" : "stratum-plugin.ts";
       expect(files[name]).not.toMatch(READS_TENANT_HEADER);
       expect(files[name]).toContain("jwt.verify(");
+      if (framework === "fastify") {
+        // Without it, Fastify does not run the tenant check on the app's routes.
+        expect(files[name]).toContain('(stratumPlugin as any)[Symbol.for("skip-override")] = true;');
+      }
     });
 
     it(`init (${framework}, sdk) fails closed when JWT_SECRET is unset`, async () => {

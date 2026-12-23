@@ -1,8 +1,11 @@
 import crypto from "crypto";
 import { connectDb, connectAdminDb, checkStratumTables, controlRoleFlag, crossTenantRunner } from "../utils/db.js";
 import * as log from "../utils/log.js";
+import { parseTenantFlag } from "./migrate.js";
 
 const MIN_HMAC_SECRET_BYTES = 32;
+
+const API_KEY_FLAGS = new Set(["name", "tenant", "database-url", "d", "admin-database-url", "control-role"]);
 
 /**
  * The stored hash of an API key, the way @stratum-hq/lib hashes it: HMAC-SHA256
@@ -33,6 +36,14 @@ export function hashApiKey(plaintextKey: string): { keyHash: string; hashVersion
 export async function generateApiKey(flags: Record<string, string | boolean>): Promise<void> {
   log.heading("Generate API Key");
 
+  // A key without a tenant works for every tenant, so a mistyped or empty
+  // --tenant must stop the command, not widen the key.
+  const unknown = Object.keys(flags).find((flag) => !API_KEY_FLAGS.has(flag));
+  if (unknown !== undefined) {
+    throw new Error(`Unknown option for generate api-key: ${unknown.length === 1 ? "-" : "--"}${unknown}`);
+  }
+  const tenantId = parseTenantFlag(flags) ?? null;
+
   const controlRole = controlRoleFlag(flags);
   const pool = await connectDb(flags);
   const adminPool = await connectAdminDb(flags).catch(async (err) => {
@@ -48,7 +59,6 @@ export async function generateApiKey(flags: Record<string, string | boolean>): P
     }
 
     const name = typeof flags["name"] === "string" ? flags["name"] : null;
-    const tenantId = typeof flags["tenant"] === "string" ? flags["tenant"] : null;
 
     // Determine prefix based on NODE_ENV
     const prefix = process.env.NODE_ENV === "production" ? "sk_live_" : "sk_test_";

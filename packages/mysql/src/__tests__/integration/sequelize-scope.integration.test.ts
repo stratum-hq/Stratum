@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
-import { Sequelize, DataTypes, Model, Op, type ModelStatic } from "sequelize";
+import { Sequelize, DataTypes, Model, Op, literal, type ModelStatic } from "sequelize";
 import type { Pool } from "mysql2/promise";
 import { getTestPool, cleanupTestPool } from "./setup.js";
 import { withMysqlTenantScope, type SequelizeLike } from "../../integrations/sequelize.js";
@@ -479,5 +479,49 @@ describe("withMysqlTenantScope Sequelize tenant attribute and late changes", () 
     await expect(asA(() => Note.increment("tenant_id" as never, { where: { id: 1 } }))).rejects.toThrow(/Stratum/);
     await expect(asA(() => Note.decrement({ tenant_id: 1 } as never, { where: { id: 1 } }))).rejects.toThrow(/Stratum/);
     expect(await notes()).toEqual(untouched);
+  });
+});
+
+// Sequelize writes a bare literal() without parentheses. An OR in it must not
+// reach past the tenant condition.
+describe("withMysqlTenantScope Sequelize literal() conditions", () => {
+  const everything = literal("1=1 OR 1=1");
+  const forms: [string, unknown][] = [
+    ["a bare literal", everything],
+    ["a literal under Op.and", { [Op.and]: everything }],
+    ["a literal in an Op.and array", { [Op.and]: [everything] }],
+    ["a literal next to a column", { id: { [Op.gt]: 0 }, [Op.and]: everything }],
+  ];
+
+  for (const [name, where] of forms) {
+    it(`reads stay in the tenant with ${name}`, async () => {
+      const w = where as never;
+      expect(ids(await asA(() => Note.findAll({ where: w })))).toEqual([1, 3]);
+      expect(await asA(() => Note.count({ where: w }))).toBe(2);
+      const included = await asA(() => Owner.findAll({ include: [{ model: Note, as: "notes", where: w }] }));
+      expect(included.flatMap((o) => ids(o.get("notes") as Model[]))).not.toContain(2);
+      const joined = await asA(() => Owner.findAll({ include: [{ model: Note, as: "notes", on: w }] }));
+      expect(joined.flatMap((o) => ids(o.get("notes") as Model[]))).not.toContain(2);
+    });
+
+    it(`writes stay in the tenant with ${name}`, async () => {
+      const w = where as never;
+      await asA((transaction) => Note.update({ name: "changed" }, { where: w, transaction } as never));
+      expect((await notes()).map((n) => n.name)).toEqual(["changed", "b-note", "changed"]);
+      await asA((transaction) => Note.destroy({ where: w, transaction } as never));
+      expect((await notes()).map((n) => n.id)).toEqual([2]);
+    });
+  }
+
+  it("refuses a query when a hook puts a literal next to the tenant condition", async () => {
+    const hook = (options: { where?: unknown }) => {
+      options.where = { [Op.and]: [everything, options.where] };
+    };
+    Note.addHook("beforeFindAfterOptions", "literal", hook as never);
+    try {
+      await expect(asA(() => Note.findAll())).rejects.toThrow(/Stratum/);
+    } finally {
+      Note.removeHook("beforeFindAfterOptions", "literal");
+    }
   });
 });

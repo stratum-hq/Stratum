@@ -447,6 +447,10 @@ export async function stratumPlugin(app: FastifyInstance): Promise<void> {
   });
 }
 
+// Without this, Fastify limits the hook to routes declared inside the plugin,
+// and the routes of your app run without the tenant check.
+(stratumPlugin as any)[Symbol.for("skip-override")] = true;
+
 // Helper
 export async function getTenantContext(tenantId: string) {
   const [config, permissions] = await Promise.all([
