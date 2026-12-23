@@ -18,3 +18,9 @@ the 2.0 changes in one transaction:
 
 `migrate()` on a new database now throws, and creates no table, when it cannot
 apply the control role.
+
+The exports `ancestryLtreeDependents`, `changedLegacyPolicies`,
+`controlRoleBlockers`, `controlRoleProblems`, `integrityProblems`,
+`legacyBypassReferences`, `legacySwitchOn`, `membershipRevokes`,
+`migrationNames`, `missingObjects`, `ownerStatements`, `readsEveryRow` and
+`stratumSchemas` are removed.

@@ -28,21 +28,6 @@ export {
   type RoleModelReport,
   type InspectRoleModelOptions,
 } from "./role-model.js";
-export {
-  ancestryLtreeDependents,
-  changedLegacyPolicies,
-  controlRoleBlockers,
-  controlRoleProblems,
-  integrityProblems,
-  legacyBypassReferences,
-  legacySwitchOn,
-  membershipRevokes,
-  migrationNames,
-  missingObjects,
-  ownerStatements,
-  readsEveryRow,
-  stratumSchemas,
-} from "./readiness.js";
 export { MIGRATIONS_1X, RENAMED_MIGRATION_NAMES } from "./migration-names.js";
 export { withClient, withTransaction } from "./pool-helpers.js";
 export {

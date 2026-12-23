@@ -203,18 +203,22 @@ export async function withRlsBypass<T>(pool: pg.Pool, fn: CrossTenantFn<T>): Pro
 }
 
 /**
- * Throws when the session set app.bypass_rls but the legacy switch of
- * migration 032 is off, so the setting admits nothing. Before 032 the
- * setting always works.
+ * Throws when the session set app.bypass_rls and the setting admits nothing:
+ * the legacy switch of a 1.x schema is off, or the schema is 2.0. A 2.0 schema
+ * has the control-plane policy and no switch. A 1.x schema without the switch
+ * and without that policy always accepts the setting.
  */
 async function assertLegacyBypassOpen(client: pg.PoolClient): Promise<void> {
   const res = await client.query<{ open: boolean }>(
-    `SELECT CASE WHEN to_regprocedure('public.stratum_legacy_bypass()') IS NULL THEN true
+    `SELECT CASE WHEN to_regprocedure('public.stratum_legacy_bypass()') IS NULL
+                 THEN NOT EXISTS (SELECT 1 FROM pg_policies
+                                   WHERE schemaname = 'public' AND tablename = 'tenants'
+                                     AND policyname = 'stratum_control_plane')
                  ELSE public.stratum_legacy_bypass() END AS open`,
   );
   if (res.rows[0]?.open !== true) {
     throw new Error(
-      "The legacy app.bypass_rls path is closed (stratum db lock). " +
+      "The legacy app.bypass_rls path is closed (stratum db lock, or a 2.0 schema). " +
         "Pass --admin-database-url or set DATABASE_ADMIN_URL to a member of the control role.",
     );
   }
@@ -299,16 +303,19 @@ export async function scanTables(
   });
 }
 
-export async function checkExtensions(pool: pg.Pool): Promise<{ uuid_ossp: boolean; ltree: boolean }> {
-  const result = await pinnedQuery<{ extname: string }>(pool, `
-    SELECT extname FROM pg_extension
-    WHERE extname IN ('uuid-ossp', 'ltree');
+/**
+ * Report whether some schema has Stratum tables of 1.x: a table tenants with
+ * the column ancestry_ltree, which 2.0 removes. Each login can read this.
+ */
+export async function has1xSchema(pool: pg.Pool): Promise<boolean> {
+  const result = await pinnedQuery<{ found: boolean }>(pool, `
+    SELECT EXISTS (
+      SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+       WHERE c.relname = 'tenants' AND c.relkind IN ('r', 'p')
+         AND a.attname = 'ancestry_ltree' AND NOT a.attisdropped
+    ) AS found;
   `);
-  const names = result.rows.map((r: { extname: string }) => r.extname);
-  return {
-    uuid_ossp: names.includes("uuid-ossp"),
-    ltree: names.includes("ltree"),
-  };
+  return result.rows[0]?.found === true;
 }
 
 export async function checkBypassRLS(pool: pg.Pool): Promise<boolean> {

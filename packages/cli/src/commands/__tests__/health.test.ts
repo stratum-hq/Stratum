@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from "vite
 import { health } from "../health.js";
 import {
   connectDb,
-  checkExtensions,
   checkBypassRLS,
   checkStratumTables,
   scanTables,
@@ -15,7 +14,6 @@ vi.mock("../../utils/db.js", () => ({
   connectDb: vi.fn(),
   connectAdminDb: vi.fn(() => Promise.resolve(undefined)),
   controlRoleFlag: vi.fn(() => undefined),
-  checkExtensions: vi.fn(),
   checkBypassRLS: vi.fn(),
   checkStratumTables: vi.fn(),
   scanTables: vi.fn(),
@@ -44,7 +42,6 @@ describe("health exit code", () => {
     exitSpy = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
       throw new ExitError(code ?? 0);
     }) as never);
-    (checkExtensions as Mock).mockResolvedValue({ uuid_ossp: true, ltree: true });
     (checkBypassRLS as Mock).mockResolvedValue(false);
     (checkStratumTables as Mock).mockResolvedValue(true);
     (scanTables as Mock).mockResolvedValue([]);
@@ -75,17 +72,6 @@ describe("health exit code", () => {
     await health({});
 
     expect(exitSpy).not.toHaveBeenCalled();
-  });
-
-  it("exits 1 when an extension is missing", async () => {
-    const pool = fakePool();
-    (connectDb as Mock).mockResolvedValue(pool);
-    (checkExtensions as Mock).mockResolvedValue({ uuid_ossp: true, ltree: false });
-
-    await expect(health({})).rejects.toBeInstanceOf(ExitError);
-    expect(exitSpy).toHaveBeenCalledWith(1);
-    expect(pool.end).toHaveBeenCalledTimes(1);
-    expect(logSpy.mock.calls.flat().join("\n")).toMatch(/1 check\(s\) failed/);
   });
 
   it("exits 1 when the role has BYPASSRLS", async () => {

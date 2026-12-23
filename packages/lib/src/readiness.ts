@@ -1,6 +1,7 @@
 /**
- * The conditions that a database meets before the 2.0 migration, as queries
- * that only read. `stratum doctor` uses them.
+ * Queries that only read the state of a database: the objects, owners and
+ * rights of the Stratum tables. migrateAllSchemas() uses readsEveryRow().
+ * The preconditions of the 2.0 migration use the others (#677).
  *
  * Call each function that takes a client inside a transaction whose
  * search_path is PINNED_SEARCH_PATH, for the reason in pinned-query.ts.
@@ -9,20 +10,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import type pg from "pg";
-import { integrityChecksPlpgsql, STRATUM_FUNCTION_BODY_MD5, STRATUM_FUNCTIONS } from "./role-model.js";
+import { integrityChecksPlpgsql, STRATUM_FUNCTION_BODY_MD5 } from "./role-model.js";
 import { quoteIdentifier } from "./pinned-query.js";
-import { STRATUM_RLS_TABLES, stratumPolicies, type PolicyDifference } from "./stratum-policies.js";
+import { STRATUM_RLS_TABLES } from "./stratum-policies.js";
 import { STRATUM_TABLES } from "./stratum-tables.js";
-
-/** The triggers of the Stratum migrations on tenants that can use ancestry_ltree. */
-const TENANT_LTREE_TRIGGERS = [
-  "maintain_tenant_ancestry_ltree",
-  "propagate_tenant_ancestry_ltree",
-  "guard_tenant_tree_columns",
-];
-
-/** Text that reads the legacy setting or calls the function that does. */
-const LEGACY_BYPASS_PATTERN = "app\\.bypass_rls|stratum_legacy_bypass";
 
 /** Return the names of the migrations that this release of lib runs. */
 export function migrationNames(): string[] {
@@ -236,15 +227,6 @@ export async function missingObjects(
   ];
 }
 
-/** Return the changed Stratum policies in `differences` that use the legacy path. */
-export function changedLegacyPolicies(schema: string, differences: readonly PolicyDifference[]): string[] {
-  const shown = /^[a-z_][a-z0-9_]*$/.test(schema) ? schema : quoteIdentifier(schema);
-  const pattern = new RegExp(LEGACY_BYPASS_PATTERN, "i");
-  return differences
-    .filter((d) => d.kind === "policy changed" && pattern.test(d.expressions ?? ""))
-    .map((d) => `policy ${d.policy} on ${shown}.${d.table}`);
-}
-
 /**
  * Report whether row-level security hides no row of a Stratum table from the
  * login. Without this, a count of zero rows proves nothing.
@@ -266,102 +248,4 @@ export async function readsEveryRow(db: pg.ClientBase, schema: string, table: st
     [`${quoteIdentifier(schema)}.${quoteIdentifier(table)}`],
   );
   return res.rows[0]?.every === true;
-}
-
-/**
- * Report whether the legacy app.bypass_rls switch of `schema` is on. Check
- * readsEveryRow() for stratum_security first: a hidden row reads as off.
- */
-export async function legacySwitchOn(db: pg.ClientBase, schema: string): Promise<boolean> {
-  const res = await db.query<{ on: boolean }>(
-    `SELECT COALESCE((SELECT legacy_guc_bypass FROM ${quoteIdentifier(schema)}.stratum_security WHERE id), false) AS on`,
-  );
-  return res.rows[0]?.on === true;
-}
-
-/**
- * Return each policy and function of the database that the Stratum migrations
- * did not create and that reads app.bypass_rls or calls
- * stratum_legacy_bypass(), and each other object, such as a view, that
- * depends on that function: 2.0 removes it.
- *
- * @param schemas - The schemas that have Stratum tables.
- */
-export async function legacyBypassReferences(db: pg.ClientBase, schemas: readonly string[]): Promise<string[]> {
-  const policies = await db.query<{ schema: string; table: string; name: string; what: string }>(
-    `SELECT n.nspname::text AS schema, c.relname::text AS table, p.polname::text AS name,
-            format('policy %I on %I.%I', p.polname, n.nspname, c.relname) AS what
-       FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE c.relpersistence <> 't'
-        AND concat_ws(' ', pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid)) ~* $1
-      ORDER BY 4`,
-    [LEGACY_BYPASS_PATTERN],
-  );
-  // A function with a SQL-standard body has an empty prosrc.
-  const functions = await db.query<{ schema: string; name: string; args: string; what: string }>(
-    `SELECT n.nspname::text AS schema, p.proname::text AS name, oidvectortypes(p.proargtypes) AS args,
-            'function ' || p.oid::regprocedure::text AS what
-       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-      WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_temp\\_%'
-        AND p.prokind IN ('f', 'p')
-        AND concat_ws(' ', COALESCE(pg_get_function_sqlbody(p.oid), p.prosrc), array_to_string(p.proconfig, ' ')) ~* $1
-      ORDER BY 3`,
-    [LEGACY_BYPASS_PATTERN],
-  );
-  const dependents = await db.query<{ what: string }>(
-    `SELECT DISTINCT CASE
-              WHEN w.rulename = '_RETURN' THEN
-                CASE v.relkind WHEN 'm' THEN 'materialized view ' ELSE 'view ' END || w.ev_class::regclass::text
-              ELSE pg_describe_object(d.classid, d.objid, d.objsubid)
-            END AS what
-       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-       JOIN pg_depend d ON d.refclassid = 'pg_proc'::regclass AND d.refobjid = p.oid
-       LEFT JOIN pg_rewrite w ON d.classid = 'pg_rewrite'::regclass AND w.oid = d.objid
-       LEFT JOIN pg_class v ON v.oid = w.ev_class
-      WHERE n.nspname = ANY ($1::text[]) AND p.proname = 'stratum_legacy_bypass' AND p.pronargs = 0
-        AND d.classid NOT IN ('pg_policy'::regclass, 'pg_proc'::regclass)
-      ORDER BY 1`,
-    [[...schemas]],
-  );
-  // An overload of a Stratum function is not from Stratum.
-  const signature = (name: string): string => (name === "stratum_apply_control_role" ? "text, text" : "");
-  const stratum = new Set(schemas);
-  const canonical = new Set(stratumPolicies().map((p) => `${p.table}.${p.name}`));
-  return [
-    ...policies.rows.filter((r) => !(stratum.has(r.schema) && canonical.has(`${r.table}.${r.name}`))),
-    ...functions.rows.filter((r) => !(stratum.has(r.schema) && STRATUM_FUNCTIONS.includes(r.name) && r.args === signature(r.name))),
-    ...dependents.rows,
-  ].map((r) => r.what);
-}
-
-/**
- * Return the objects outside Stratum that depend on tenants.ancestry_ltree of
- * `schema`. PostgreSQL records no dependency for the body of a PL/pgSQL
- * function, so this list cannot name one.
- */
-export async function ancestryLtreeDependents(db: pg.ClientBase, schema: string): Promise<string[]> {
-  const res = await db.query<{ what: string }>(
-    `WITH t AS (
-       SELECT c.oid, c.relnamespace, a.attnum
-         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-         JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'ancestry_ltree' AND NOT a.attisdropped
-        WHERE n.nspname = $1::text AND c.relname = 'tenants'
-     )
-     SELECT DISTINCT CASE
-              WHEN w.rulename = '_RETURN' THEN
-                CASE v.relkind WHEN 'm' THEN 'materialized view ' ELSE 'view ' END || w.ev_class::regclass::text
-              ELSE pg_describe_object(d.classid, d.objid, d.objsubid)
-            END AS what
-       FROM t JOIN pg_depend d
-         ON d.refclassid = 'pg_class'::regclass AND d.refobjid = t.oid AND d.refobjsubid = t.attnum
-       LEFT JOIN pg_rewrite w ON d.classid = 'pg_rewrite'::regclass AND w.oid = d.objid
-       LEFT JOIN pg_class v ON v.oid = w.ev_class
-       LEFT JOIN pg_trigger g ON d.classid = 'pg_trigger'::regclass AND g.oid = d.objid
-       LEFT JOIN pg_class i ON d.classid = 'pg_class'::regclass AND i.oid = d.objid
-      WHERE NOT COALESCE(g.tgrelid = t.oid AND g.tgname = ANY ($2::text[]), false)
-        AND NOT COALESCE(i.relnamespace = t.relnamespace AND i.relname = 'idx_tenant_ancestry', false)
-      ORDER BY 1`,
-    [schema, TENANT_LTREE_TRIGGERS],
-  );
-  return res.rows.map((r) => r.what);
 }
