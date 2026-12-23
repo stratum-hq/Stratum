@@ -106,7 +106,7 @@ Run it with the admin login. Each failed check prints the action that repairs it
 
 | Check | Fails when | Action in the output |
 |---|---|---|
-| Migrations | A 1.x migration is missing, a name in `_migrations` is not known, or a Stratum table or function of a recorded migration is missing | Run the migrations of 1.11, use a newer release, or restore the object from a backup |
+| Migrations | A 1.x migration is missing, a name in `_migrations` that has the form of a 1.x migration (`001_` to `099_`) is not known, or a Stratum table or function of a recorded migration is missing | Run the migrations of 1.11, use a newer release, or restore the object from a backup |
 | Admin login | The login is not a superuser and not a member of the control role | The `GRANT` statement |
 | Owner | The login is not a superuser and not a member of the owner of each Stratum table and function | The statements that change the owner |
 | Integrity | The integrity check of `db roles` finds an object | The list of the objects |
@@ -127,11 +127,12 @@ Run it with the admin login. Each failed check prints the action that repairs it
 - The checks of the legacy switch, the API keys and the webhooks pass only when the login can read every row of the table.
 - A policy that is not from Stratum does not fail the check of the control role. `stratum db roles --apply` drops each policy on a Stratum table that is not from Stratum.
 - A Stratum policy that somebody changed to read `app.bypass_rls` fails the check of the policies.
+- The check "Policies" also finds the name in a comment of a function body: remove it from the comment.
 - The checks before this section read the `public` schema. With `--target 2.0`, if `public` has no Stratum tables and another schema has them, `doctor` does not do those checks and prints one line that says so.
 - Node.js is the version that runs the CLI. Check the version that runs your application too.
 - PostgreSQL does not record that the body of a function, or a query of your application, uses a column. Search both for `ancestry_ltree`.
 - The readiness checks change nothing. They read in read-only transactions. To compare the Stratum policies, they create temporary tables in a transaction that they roll back, so the login needs the `TEMPORARY` privilege on the database. Without it, `doctor` prints the `GRANT` statement.
-- On a database that is on the 2.0 schema, `--target 2.0` says that the database is migrated and exits with code 0.
+- On a database that is on the 2.0 schema, `--target 2.0` says that the database is migrated and exits with code 0. If only some schemas are on the 2.0 schema, the checks skip these schemas and the output names them.
 - An unknown target exits with code 2.
 
 #### Patched PostgreSQL versions

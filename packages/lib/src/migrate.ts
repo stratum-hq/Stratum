@@ -49,9 +49,14 @@ export async function assertRoleSubjectToRls(pool: pg.Pool): Promise<void> {
   }
 }
 
+/** The names of the 2.x migrations. Another form is a name of the application. */
+const MIGRATION_20_NAME = /^[1-9]\d{2}_/;
+
 /**
  * Report whether `_migrations` of a schema holds a 2.0 migration, which is a
- * name that starts with a number of 100 or higher.
+ * name that starts with three digits from 100 to 999 and an underscore. An
+ * application can keep names of its own, such as `20240101_init.sql`, in a
+ * table with this name.
  *
  * @param db - A pool, or the client of an open transaction.
  * @param schema - The schema name, without quotes.
@@ -62,7 +67,7 @@ export async function is20Schema(db: pg.Pool | pg.ClientBase, schema: string): P
   const exists = await db.query<{ found: boolean }>("SELECT pg_catalog.to_regclass($1) IS NOT NULL AS found", [table]);
   if (!exists.rows[0]?.found) return false;
   const { rows } = await db.query<{ name: string }>(`SELECT name FROM ${table}`);
-  return rows.some((row) => Number.parseInt(row.name, 10) >= 100);
+  return rows.some((row) => MIGRATION_20_NAME.test(row.name));
 }
 
 /** Logs the one line that says why a schema gets no 1.x migration. */

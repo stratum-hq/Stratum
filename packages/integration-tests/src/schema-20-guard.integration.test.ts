@@ -16,6 +16,9 @@ const REMOVED = "028_ancestry_path_prefix_index.sql";
 const INDEX = "idx_tenant_ancestry_path_prefix";
 const TENANT_SCHEMA = "tenant_guard";
 
+/** Names that an application can keep in a table _migrations of its own. */
+const APPLICATION_NAMES = ["20240101_init.sql", "2024_orders.sql", "1700000000000_users.sql"];
+
 let su: pg.Client;
 const databases: string[] = [];
 const pools: pg.Pool[] = [];
@@ -133,6 +136,52 @@ describe("a schema that has a 2.0 migration", () => {
   });
 });
 
+describe("a schema whose _migrations table has names of the application", () => {
+  const addNames = async (pool: pg.Pool, schema: string): Promise<void> => {
+    await pool.query(`CREATE TABLE IF NOT EXISTS ${schema}._migrations (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`);
+    await pool.query(`INSERT INTO ${schema}._migrations (name) SELECT unnest($1::text[])`, [APPLICATION_NAMES]);
+  };
+  /** Remove one 1.x migration, so that the next run must apply it. */
+  const removeOne = async (pool: pg.Pool, schema: string): Promise<void> => {
+    await pool.query(`DELETE FROM ${schema}._migrations WHERE name = $1`, [REMOVED]);
+    await pool.query(`DROP INDEX ${schema}.${INDEX}`);
+  };
+  const expectApplied = async (pool: pg.Pool, schema: string): Promise<void> => {
+    expect(await is20Schema(pool, schema)).toBe(false);
+    expect(await appliedMigrations(pool, schema)).toEqual(expect.arrayContaining([...FILES, ...APPLICATION_NAMES]));
+    const index = await pool.query("SELECT to_regclass($1) IS NOT NULL AS found", [`${schema}.${INDEX}`]);
+    expect(index.rows[0].found).toBe(true);
+  };
+
+  it("gets the 1.x migrations from migrate(), in an empty and in a 1.x database", async () => {
+    const pool = await createDatabase("guard_app_names");
+    await addNames(pool, "public");
+    await migrate({ pool });
+    await expectApplied(pool, "public");
+
+    await removeOne(pool, "public");
+    await migrate({ pool });
+    await expectApplied(pool, "public");
+  });
+
+  it("gets the 1.x migrations from migrateAllSchemas(), in an empty and in a 1.x schema", async () => {
+    const pool = await createDatabase("guard_app_names_tenant");
+    await migrate({ pool });
+    await createTenantSchema(pool);
+    await addNames(pool, TENANT_SCHEMA);
+    expect((await migrateAllSchemas({ pool })).failed).toEqual([]);
+    await expectApplied(pool, TENANT_SCHEMA);
+
+    await removeOne(pool, TENANT_SCHEMA);
+    expect((await migrateAllSchemas({ pool })).failed).toEqual([]);
+    await expectApplied(pool, TENANT_SCHEMA);
+  });
+});
+
 describe("a 2.0 migration that arrives between two files", () => {
   it("stops migrate() before the next file", async () => {
     const pool = await createDatabase("guard_between");
@@ -172,7 +221,7 @@ describe("is20Schema", () => {
     expect(await is20Schema(pool, "no_such_schema")).toBe(false);
   });
 
-  it("reads the digits at the start of a name as a number", async () => {
+  it("gives true only for a name with three digits from 100 to 999 and an underscore", async () => {
     await pool.query(
       "CREATE TABLE public._migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())",
     );
@@ -186,7 +235,10 @@ describe("is20Schema", () => {
     expect(await found("099_x.sql")).toBe(false);
     expect(await found("x_100.sql")).toBe(false);
     expect(await found("100_x.sql")).toBe(true);
-    expect(await found("1000_x.sql")).toBe(true);
+    expect(await found("999_x.sql")).toBe(true);
+    for (const name of ["1000_x.sql", "100.sql", "100x.sql", ...APPLICATION_NAMES]) {
+      expect(await found(name), name).toBe(false);
+    }
   });
 
   it("lets migrate() apply each 1.x migration when the highest name is below 100", async () => {

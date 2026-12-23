@@ -42,29 +42,29 @@ function migrationText(name: string): string {
 /**
  * Return the schemas that have Stratum tables, in name order.
  *
- * A schema counts when its table tenants has the tree and isolation columns of
- * Stratum, so a table of the application with the name tenants does not. A
- * schema without that table also counts when it has another object that only
- * Stratum creates, so that a lost table tenants does not hide the schema.
+ * A schema counts when it has a function or table that only Stratum creates,
+ * so that a lost table tenants does not hide the schema. A schema at an early
+ * 1.x migration has none of them. It counts when it has the table _migrations
+ * and a table tenants with the tree and isolation columns of Stratum. A copy
+ * of tenants alone, or a table of the application with that name, does not.
  */
 export async function stratumSchemas(db: pg.ClientBase): Promise<string[]> {
   const res = await db.query<{ schema: string }>(
     `SELECT n.nspname::text AS schema
        FROM pg_namespace n
       WHERE n.nspname NOT LIKE 'pg\\_%' AND (
-        EXISTS (
+        (EXISTS (SELECT 1 FROM pg_class m
+                  WHERE m.relnamespace = n.oid AND m.relname = '_migrations' AND m.relkind IN ('r', 'p'))
+         AND EXISTS (
           SELECT 1 FROM pg_class c
            WHERE c.relnamespace = n.oid AND c.relname = 'tenants' AND c.relkind IN ('r', 'p')
              AND (SELECT count(*) FROM pg_attribute a
                    WHERE a.attrelid = c.oid AND NOT a.attisdropped
-                     AND a.attname IN ('parent_id', 'ancestry_path', 'isolation_strategy')) = 3)
+                     AND a.attname IN ('parent_id', 'ancestry_path', 'isolation_strategy')) = 3))
         OR EXISTS (SELECT 1 FROM pg_class c
                     WHERE c.relnamespace = n.oid AND c.relname = 'stratum_security' AND c.relkind IN ('r', 'p'))
         OR EXISTS (SELECT 1 FROM pg_proc p WHERE p.pronamespace = n.oid
-                    AND p.proname IN ('stratum_apply_control_role', 'stratum_legacy_bypass', 'stratum_subtree_tenant_ids'))
-        OR (SELECT count(*) FROM pg_class c
-             WHERE c.relnamespace = n.oid AND c.relkind IN ('r', 'p')
-               AND c.relname IN ('config_entries', 'permission_policies')) = 2)
+                    AND p.proname IN ('stratum_apply_control_role', 'stratum_legacy_bypass', 'stratum_subtree_tenant_ids')))
       ORDER BY 1`,
   );
   return res.rows.map((r) => r.schema);

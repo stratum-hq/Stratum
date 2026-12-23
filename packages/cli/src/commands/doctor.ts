@@ -11,7 +11,7 @@ import {
 import { DEFAULT_CONTROL_ROLE, evaluatePolicies, type PolicyRow } from "../utils/policy-check.js";
 import { roleModelChecks } from "../utils/role-model.js";
 import { patchedPostgresCheck } from "../utils/patched-postgres.js";
-import { isMigratedTo20, readinessChecks, replacementForAdminGrant, schemasOutsidePublic } from "./readiness.js";
+import { readinessChecks, replacementForAdminGrant, schemasOn20, schemasOutsidePublic } from "./readiness.js";
 import { ansi } from "../utils/log.js";
 
 // ── ANSI Colors (none when NO_COLOR is set) ──────────────────────────
@@ -705,9 +705,12 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
   const results: CheckResult[] = [];
   const readiness: CheckResult[] = [];
   let migrated = false;
+  let skipped: string[] = [];
 
   try {
-    migrated = await isMigratedTo20({ pool, adminPool }).catch(() => false);
+    const on20 = await schemasOn20({ pool, adminPool }).catch(() => ({ schemas: [], all: false }));
+    migrated = on20.all;
+    if (target !== undefined) skipped = on20.schemas;
     if (migrated && target !== undefined) {
       console.log(`  The database is migrated to ${target}.`);
       console.log();
@@ -817,6 +820,9 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
   console.log();
   console.log(`  ${BOLD}Readiness for 2.0${RESET}`);
   if (migrated) console.log("  The database is migrated to 2.0.");
+  for (const schema of skipped) {
+    console.log(`  Not checked, because it is on the 2.0 schema: schema "${schema}"`);
+  }
   for (const result of readiness) {
     printResult(result);
   }

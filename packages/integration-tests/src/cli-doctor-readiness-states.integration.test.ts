@@ -5,8 +5,9 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { STRATUM_RLS_TABLES, STRATUM_TABLES, migrate, migrateAllSchemas } from "@stratum-hq/lib";
+import { STRATUM_RLS_TABLES, STRATUM_TABLES, migrate, migrateAllSchemas, stratumSchemas } from "@stratum-hq/lib";
 import { BASE_URL, ROLE_PREFIX, controlRoleName, scratchDatabase, urlFor } from "./helpers/role-model.js";
+import { STARTING_POINTS, restoreStoredDatabase } from "./helpers/upgrade-fixtures.js";
 
 /**
  * A table of changes to a correct database, each with the readiness check
@@ -40,6 +41,8 @@ const { readinessChecks } = createRequire(import.meta.url)("../../cli/dist/comma
 const PUBLIC_DB = scratchDatabase("doctor_states_public");
 const DB = scratchDatabase("doctor_states");
 const OTHER_DB = scratchDatabase("doctor_states_other");
+/** A copy of another database, for one test. */
+const COPY_DB = scratchDatabase("doctor_states_copy");
 const ADMIN = `${ROLE_PREFIX}states_admin`;
 const APP = `${ROLE_PREFIX}states_app`;
 const OTHER = `${ROLE_PREFIX}states_other`;
@@ -218,7 +221,7 @@ async function setUpPublic(database: string, schema = "public"): Promise<void> {
 }
 
 async function dropAll(): Promise<void> {
-  for (const database of [PUBLIC_DB, DB, OTHER_DB]) await base.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+  for (const database of [PUBLIC_DB, DB, OTHER_DB, COPY_DB]) await base.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
   for (const role of ROLES) {
     const exists = await base.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [role]);
     if (exists.rows.length > 0) await base.query(`DROP OWNED BY "${role}"; DROP ROLE "${role}"`);
@@ -267,6 +270,50 @@ describe("stratum doctor --target 2.0 on a correct database", () => {
     const run = doctor(["--database-url", login(APP, database), "--admin-database-url", login(ADMIN, database)]);
     expect(run.code, run.out).toBe(0);
     expect(run.out.slice(run.out.indexOf("Readiness for 2.0")).match(/✓/g)).toHaveLength(12);
+  });
+
+  it.each([
+    ["a copy of the table tenants in another schema", "CREATE SCHEMA backup; CREATE TABLE backup.tenants AS TABLE public.tenants"],
+    [
+      "an application schema with tables config_entries and permission_policies",
+      "CREATE SCHEMA shop; CREATE TABLE shop.config_entries (id int); CREATE TABLE shop.permission_policies (id int)",
+    ],
+    [
+      "names of the application in _migrations",
+      "INSERT INTO _migrations (name) VALUES ('20240101_init.sql'), ('2024_orders.sql'), ('add-users')",
+    ],
+  ])("exits with 0 and passes the 12 checks: %s", async (_name, sql) => {
+    await base.query(`DROP DATABASE IF EXISTS "${COPY_DB}" WITH (FORCE)`);
+    await base.query(`CREATE DATABASE "${COPY_DB}" TEMPLATE "${PUBLIC_DB}" OWNER "${ADMIN}"`);
+    const client = new pg.Client({ connectionString: urlFor({ database: COPY_DB }) });
+    await client.connect();
+    await client.query(sql);
+    await client.end();
+    const run = doctor(["--database-url", login(APP, COPY_DB), "--admin-database-url", login(ADMIN, COPY_DB)]);
+    expect(run.code, run.out).toBe(0);
+    expect(run.out.slice(run.out.indexOf("Readiness for 2.0")).match(/✓/g)).toHaveLength(12);
+  });
+
+  it("names the schemas that the checks skip because they are on the 2.0 schema", async () => {
+    await su.query("INSERT INTO tenant_states_b._migrations (name) VALUES ('100_schema_20.sql')");
+    const run = doctor();
+    await su.query("DELETE FROM tenant_states_b._migrations WHERE name = '100_schema_20.sql'");
+    expect(run.out).toContain('Not checked, because it is on the 2.0 schema: schema "tenant_states_b"');
+    expect(run.out).not.toContain("The database is migrated");
+    expect(run.code, run.out).toBe(0);
+    expect(doctor().out).not.toContain("Not checked, because");
+  });
+
+  it.each(STARTING_POINTS.filter((p) => !p.controlRole))("finds the schema of an early release: $name", async (point) => {
+    await base.query(`DROP DATABASE IF EXISTS "${COPY_DB}" WITH (FORCE)`);
+    await base.query(`CREATE DATABASE "${COPY_DB}"`);
+    const connectionString = urlFor({ database: COPY_DB });
+    await restoreStoredDatabase(point, connectionString);
+    const client = new pg.Client({ connectionString });
+    await client.connect();
+    const schemas = await stratumSchemas(client);
+    await client.end();
+    expect(schemas).toEqual(["public"]);
   });
 
   it("passes with a policy of the application on a Stratum table", async () => {

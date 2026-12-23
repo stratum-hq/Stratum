@@ -47,6 +47,9 @@ export interface ReadinessOptions {
 
 const KEY_ROTATION_DOCS = "https://docs.stratum-hq.org/guides/hardening-roles/#api-key-hashes";
 
+/** The form of the names of the 1.x migrations. A name of another form is from the application. */
+const MIGRATION_1X_NAME = /^0\d{2}_/;
+
 /** The names that `db roles` and `db lock` accept for a schema or a login. */
 const PLAIN_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 
@@ -167,7 +170,9 @@ async function migrationFindings(client: pg.PoolClient, schema: string): Promise
   const applied = new Set(res.rows.map((r) => r.name));
   const known = migrationNames();
   const missing = known.filter((n) => !applied.has(n));
-  const unknown = [...applied].filter((n) => !known.includes(n) && !RENAMED_MIGRATION_NAMES.includes(n)).sort();
+  const unknown = [...applied]
+    .filter((n) => MIGRATION_1X_NAME.test(n) && !known.includes(n) && !RENAMED_MIGRATION_NAMES.includes(n))
+    .sort();
   const findings: Finding[] = [];
   if (missing.length > 0) {
     findings.push({
@@ -318,11 +323,12 @@ async function schemasBelow20(db: pg.Pool, schemas: readonly string[]): Promise<
   return below;
 }
 
-/** Report whether every schema with Stratum tables is on the 2.0 schema. */
-export async function isMigratedTo20({ pool, adminPool }: ReadinessOptions): Promise<boolean> {
+/** Return the schemas that are on the 2.0 schema, and whether these are all schemas with Stratum tables. */
+export async function schemasOn20({ pool, adminPool }: ReadinessOptions): Promise<{ schemas: string[]; all: boolean }> {
   const db = adminPool ?? pool;
-  const schemas = await readOnly(db, stratumSchemas);
-  return schemas.length > 0 && (await schemasBelow20(db, schemas)).length === 0;
+  const found = await readOnly(db, stratumSchemas);
+  const below = await schemasBelow20(db, found);
+  return { schemas: found.filter((s) => !below.includes(s)), all: found.length > 0 && below.length === 0 };
 }
 
 /** Run a check; an error makes it a failure, never a pass. */
