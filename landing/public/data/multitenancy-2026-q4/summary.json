@@ -1,0 +1,113 @@
+{
+ "survey_date": "2026-12-23",
+ "packages_first_published_through": "2026-12-22",
+ "core_total": 2124,
+ "dedicated_total": 443,
+ "broad_total": 3737,
+ "october": {
+  "core_total": 1715,
+  "no_longer_on_npm": 19,
+  "no_longer_match": 12
+ },
+ "older_core_not_in_october": 44,
+ "cohort_oct_2025_to_sep_2026": {
+  "core": {
+   "packages": 1281,
+   "no_longer_on_npm": 15,
+   "released_since_oct_1": 389,
+   "last_release_within_7_days_of_first": 559,
+   "release_90_or_more_days_after_first": {
+    "eligible": 1238,
+    "released_again": 361
+   },
+   "older_packages_release_90_or_more_days_after_first": {
+    "eligible": 434,
+    "released_again": 181
+   },
+   "born_by_quarter": {
+    "2025-10": {
+     "packages": 159,
+     "released_since_oct_1": 15
+    },
+    "2026-01": {
+     "packages": 268,
+     "released_since_oct_1": 55
+    },
+    "2026-04": {
+     "packages": 372,
+     "released_since_oct_1": 103
+    },
+    "2026-07": {
+     "packages": 482,
+     "released_since_oct_1": 216
+    }
+   }
+  },
+  "dedicated": {
+   "packages": 207,
+   "no_longer_on_npm": 4,
+   "released_since_oct_1": 41,
+   "last_release_within_7_days_of_first": 107,
+   "release_90_or_more_days_after_first": {
+    "eligible": 201,
+    "released_again": 43
+   },
+   "older_packages_release_90_or_more_days_after_first": {
+    "eligible": 190,
+    "released_again": 65
+   },
+   "born_by_quarter": {
+    "2025-10": {
+     "packages": 33,
+     "released_since_oct_1": 1
+    },
+    "2026-01": {
+     "packages": 51,
+     "released_since_oct_1": 3
+    },
+    "2026-04": {
+     "packages": 49,
+     "released_since_oct_1": 17
+    },
+    "2026-07": {
+     "packages": 74,
+     "released_since_oct_1": 20
+    }
+   }
+  }
+ },
+ "placeholder": {
+  "core_created_in_window": 397,
+  "with_placeholder": 372
+ },
+ "first_21_days": {
+  "jul_to_sep": {
+   "packages": 488,
+   "one_version_in_first_21_days": 115
+  },
+  "oct_to_nov": {
+   "packages": 253,
+   "one_version_in_first_21_days": 63
+  }
+ },
+ "rls_in_name_description_or_keywords": {
+  "oct_2025_to_sep_2026": {
+   "packages": 1293,
+   "matches": 73
+  },
+  "oct_1_to_dec_22_2026": {
+   "packages": 397,
+   "matches": 40
+  }
+ },
+ "no_github_link_dedicated": {
+  "oct_2025_to_sep_2026": [
+   44,
+   207
+  ],
+  "oct_1_to_dec_22_2026": [
+   17,
+   49
+  ]
+ }
+}

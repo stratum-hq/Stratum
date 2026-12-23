@@ -1,0 +1,13 @@
+{
+ "group": "repositories behind new dedicated packages, Oct 1 to Dec 22, 2026",
+ "repositories": 29,
+ "exist": 25,
+ "ci_present": 21,
+ "ci_green_90d": 18,
+ "test_files": 24,
+ "license": 23,
+ "two_or_more_humans": 2,
+ "agent_config_files": 8,
+ "ai_coauthor_trailers_last_100_commits": 10,
+ "either_ai_signal": 15
+}
