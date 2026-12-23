@@ -34,30 +34,25 @@ export const APP_READ_TABLES: readonly string[] = Object.freeze([
 ]);
 
 /** Tables whose rows hold credentials or infrastructure; the application role reads none of them. */
-const CREDENTIAL_TABLES = ["api_keys", "webhooks", "regions", "stratum_security", "tenant_domains"];
+const CREDENTIAL_TABLES = ["api_keys", "webhooks", "regions", "tenant_domains"];
 
 /** Functions of the Stratum migrations, which the application role must not own. */
 export const STRATUM_FUNCTIONS = [
   "update_updated_at_column",
-  "maintain_ancestry_ltree",
-  "propagate_ancestry_ltree",
   "refuse_tenant_parent_cycle",
   "refuse_tenant_tree_column_change",
   "stratum_subtree_tenant_ids",
-  "stratum_legacy_bypass",
   "stratum_apply_control_role",
 ];
 
 /**
  * The md5 of the body (pg_proc.prosrc) of each Stratum function that
- * stratum_apply_control_role() does not re-create, as the migrations define
- * it last. A unit test derives them from the migration files.
+ * stratum_apply_control_role() does not re-create, as baseline.sql and the
+ * migrations define it. A unit test derives them from those files.
  */
 export const STRATUM_FUNCTION_BODY_MD5: Readonly<Record<string, string>> = Object.freeze({
   update_updated_at_column: "301a884953d37769916294bb60562e05",
-  maintain_ancestry_ltree: "ddce857b77ffe5dad27239825949c886",
-  propagate_ancestry_ltree: "a79bc2cb286893cb622c336876491759",
-  stratum_apply_control_role: "c5b73cf28506850bd4fce4b02a7442e2",
+  stratum_apply_control_role: "90f9e37815bfdb949c64c99bf0827eef",
 });
 
 /**
@@ -65,9 +60,7 @@ export const STRATUM_FUNCTION_BODY_MD5: Readonly<Record<string, string>> = Objec
  * check accepts them, so that `stratum db roles` also runs on a database that
  * has not run the newer migration yet.
  */
-export const SUPERSEDED_FUNCTION_BODY_MD5: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  stratum_apply_control_role: ["78e5309852d1a441403e8d7f743b9446"],
-});
+export const SUPERSEDED_FUNCTION_BODY_MD5: Readonly<Record<string, readonly string[]>> = Object.freeze({});
 
 export interface BootstrapRolesOptions {
   /** The admin login to make a member of the control role. Omit to skip that grant. */
@@ -653,12 +646,28 @@ async function controlPlanePolicyExists(pool: pg.Pool): Promise<boolean> {
 }
 
 /**
- * Whether migration 032 ran but the control role is not applied: the
- * stratum_security table exists and no stratum_control_plane policy does.
+ * Whether the Stratum tables exist but the control role is not applied: no
+ * stratum_control_plane policy exists.
  */
 async function hardeningInactive(pool: pg.Pool): Promise<boolean> {
-  if ((await schemaOfTable(pool, "stratum_security")) === null) return false;
+  if ((await schemaOfTable(pool)) === null) return false;
   return !(await controlPlanePolicyExists(pool));
+}
+
+/**
+ * Whether the schema of `tenants` has stratum_apply_control_role(), which
+ * migration 032 and the 2.0 schema create. The catalog is readable by each login.
+ */
+async function hasControlRoleModel(pool: pg.Pool): Promise<boolean> {
+  const schema = await schemaOfTable(pool);
+  if (schema === null) return false;
+  const res = await pinnedQuery<{ found: boolean }>(
+    pool,
+    `SELECT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                     WHERE n.nspname = $1::text AND p.proname = 'stratum_apply_control_role') AS found`,
+    [schema],
+  );
+  return res.rows[0]?.found === true;
 }
 
 /** Warns, or with `strict` throws, when the application login can create objects in the Stratum schema. */
@@ -701,8 +710,8 @@ export async function checkRoleModel(options: RoleModelCheckOptions): Promise<vo
 
   if (await hardeningInactive(adminPool ?? appPool)) {
     logger.warn(
-      "Stratum control-role hardening is not active: migration 032 could not apply the control role, " +
-        "so this database keeps the pre-1.8 behavior. Run the SQL from bootstrapRolesSql() as a superuser " +
+      "Stratum control-role hardening is not active: the control role is not applied to the Stratum tables. " +
+        "Run the SQL from bootstrapRolesSql() as a superuser " +
         "(or `stratum db roles`) to activate it.",
     );
     // With adminPool and strict, an application login that can create
@@ -755,7 +764,7 @@ export async function checkRoleModel(options: RoleModelCheckOptions): Promise<vo
 
 /** What {@link inspectRoleModel} found. */
 export interface RoleModelReport {
-  /** Whether migration 032 ran (the stratum_security table exists). */
+  /** Whether the schema has the control role model: migration 032 or the 2.0 schema. */
   migrated: boolean;
   /** Whether the control role is applied: stratum_control_plane policies exist. */
   hardeningActive: boolean;
@@ -766,7 +775,8 @@ export interface RoleModelReport {
   /** Problems with the application login, or null when no appPool was given. */
   appIssues: string[] | null;
   /**
-   * Whether the legacy app.bypass_rls switch is on. Null when it cannot be
+   * Whether the legacy app.bypass_rls switch is on. It is false on a 2.0
+   * schema, which has no switch. On a 1.x schema it is null when it cannot be
    * read: before 032, without an adminPool, or when the admin login cannot
    * see the stratum_security row.
    */
@@ -821,7 +831,8 @@ export async function inspectRoleModel(options: InspectRoleModelOptions): Promis
     options.adminRole !== undefined ? { pool, role: options.adminRole } : adminPool ? { pool: adminPool } : undefined;
   const switchReader = adminPool ?? options.pool;
 
-  const migrated = (await schemaOfTable(pool, "stratum_security")) !== null;
+  const migrated = await hasControlRoleModel(pool);
+  const hasSwitch = (await schemaOfTable(pool, "stratum_security")) !== null;
   const hardeningActive = await controlPlanePolicyExists(pool);
   const control = options.controlRole ?? (await databaseControlRole(pool)) ?? STRATUM_CONTROL_ROLE;
 
@@ -831,7 +842,7 @@ export async function inspectRoleModel(options: InspectRoleModelOptions): Promis
     controlRole: control,
     adminIssues: adminSubject ? await adminRoleIssues(adminSubject, control) : null,
     appIssues: appSubject ? await appRoleIssues(appSubject, control) : null,
-    legacyBypass: switchReader && migrated ? await legacyBypassOn(switchReader) : null,
+    legacyBypass: !hasSwitch ? (migrated ? false : null) : switchReader ? await legacyBypassOn(switchReader) : null,
     controlMembers: await controlRoleMembers(pool, control),
     adminLogin: options.adminRole ?? (adminPool ? await currentLogin(adminPool) : null),
     searchPathIssue: appSubject && adminSubject ? await searchPathShadowIssue(appSubject, adminSubject) : null,
@@ -842,9 +853,9 @@ export async function inspectRoleModel(options: InspectRoleModelOptions): Promis
 export function warnNoAdminPool(): void {
   warnDeprecated(
     "STRATUM_NO_ADMIN_POOL",
-    "Stratum was created without adminPool, so the library uses the legacy app.bypass_rls path. " +
-      "Pass adminPool, a login that is a member of the control role, and keep pool for the application role. " +
-      "adminPool becomes required in 2.0.",
+    "Stratum was created without adminPool. The 2.0 schema has no legacy app.bypass_rls path, so a login " +
+      "that is not a superuser has no access across tenants. Pass adminPool, a login that is a member of " +
+      "the control role, and keep pool for the application role.",
   );
 }
 

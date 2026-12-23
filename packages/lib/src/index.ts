@@ -29,7 +29,6 @@ export {
   type InspectRoleModelOptions,
 } from "./role-model.js";
 export {
-  RENAMED_MIGRATION_NAMES,
   ancestryLtreeDependents,
   changedLegacyPolicies,
   controlRoleBlockers,
@@ -44,6 +43,7 @@ export {
   readsEveryRow,
   stratumSchemas,
 } from "./readiness.js";
+export { RENAMED_MIGRATION_NAMES } from "./migration-names.js";
 export { withClient, withTransaction } from "./pool-helpers.js";
 export {
   runScopedJob,

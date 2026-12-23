@@ -14,9 +14,6 @@ import { quoteIdentifier } from "./pinned-query.js";
 import { STRATUM_RLS_TABLES, stratumPolicies, type PolicyDifference } from "./stratum-policies.js";
 import { STRATUM_TABLES } from "./stratum-tables.js";
 
-/** Migration names that an earlier 1.x release recorded and no file has now. */
-export const RENAMED_MIGRATION_NAMES: readonly string[] = Object.freeze(["002_sort_order.sql"]);
-
 /** The triggers of the Stratum migrations on tenants that can use ancestry_ltree. */
 const TENANT_LTREE_TRIGGERS = [
   "maintain_tenant_ancestry_ltree",

@@ -1,30 +1,33 @@
 import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
-import { assertRoleName, isSuperuser, migrationSql, setApplyControlRole, setControlRole } from "./migration-sql.js";
+import { assertRoleName, setApplyControlRole, setControlRole } from "./migration-sql.js";
+import { MIGRATIONS_1X, SCHEMA_20_MIGRATION } from "./migration-names.js";
+import { assertPreconditions20 } from "./preconditions.js";
 import { defaultLogger } from "./logger.js";
 import { quoteIdentifier } from "./pinned-query.js";
 
 export interface MigrateOptions {
   pool: pg.Pool;
-  /** When true, SET stratum.enforce_rls = 'on' before running migrations (hard-fail on BYPASSRLS). */
+  /** When true, refuse a login of `pool` that has BYPASSRLS. */
   enforceRls?: boolean;
   /**
-   * The name of the NOLOGIN control role that migration 032 creates and names
-   * in its policies. Default: the stratum.control_role setting of the session
+   * The name of the NOLOGIN control role that a new database gets and that the
+   * policies name. A 1.x database keeps the role that it has. Default: the stratum.control_role setting of the session
    * (for example from ALTER DATABASE ... SET), then the role the database
    * already uses, then `stratum_control`. Roles are cluster-wide, so set it
    * when several databases on one server need separate control roles.
    */
   controlRole?: string;
   /**
-   * Lets migration 032 create the control role and grant it to the login of
-   * `pool`, then apply it. Set it only when `pool` is the library's admin
-   * login (the login behind adminPool), never the application's: a member
-   * of the control role passes every Stratum policy. Stratum's autoMigrate
-   * sets it when it runs on adminPool. Without it, 032 applies the control
-   * role only when that grants nothing new (a superuser, or a login that is
-   * already a member), and otherwise warns with the SQL to run.
+   * Lets migrate() create the control role in a new database, grant it to the
+   * login of `pool` and apply it. Set it only when `pool` is the library's
+   * admin login (the login behind adminPool), never the application's: a
+   * member of the control role passes every Stratum policy. Stratum's
+   * autoMigrate sets it when it runs on adminPool. Without it, a new database
+   * gets its schema only when that grants nothing new (a superuser, or a
+   * login that is already a member), and otherwise migrate() throws with the
+   * SQL to run.
    */
   applyControlRole?: boolean;
 }
@@ -92,121 +95,109 @@ export async function is20Schema(db: pg.Pool | pg.ClientBase, schema: string): P
   return (await find20Migration(db, schema)) !== undefined;
 }
 
-/** Logs the one line that says why a schema gets no 1.x migration. */
-export function log20Schema(schema: string, migration: string): void {
-  defaultLogger.warn("no migration runs on a schema that has a 2.0 migration", { schema, migration });
-}
-
 export async function migrate(options: MigrateOptions): Promise<void> {
-  const { pool, enforceRls, controlRole, applyControlRole } = options;
+  const { pool, enforceRls, controlRole } = options;
   if (controlRole !== undefined) assertRoleName(controlRole, "control role");
 
   if (enforceRls) {
     await assertRoleSubjectToRls(pool);
   }
 
-  // The migrations create their objects in the first schema of the search
-  // path; the tracking table lives there too, named with that schema.
-  const current = await pool.query<{ schema: string | null }>("SELECT pg_catalog.current_schema() AS schema");
-  const schema = current.rows[0]?.schema;
-  if (!schema) {
-    throw new Error("[stratum] migrate: no schema on the search path of the migrating login to create the Stratum tables in");
-  }
-  const migrationsTable = `${quoteIdentifier(schema)}._migrations`;
-
-  // Create migrations tracking table, under the migration lock: concurrent
-  // CREATE TABLE IF NOT EXISTS statements can fail with a unique violation.
-  const setup = await pool.connect();
+  const client = await pool.connect();
+  let upgraded: string | undefined;
   try {
-    await setup.query("BEGIN");
-    await setup.query(LOCK_SQL);
-    // Before CREATE TABLE, which needs CREATE on the schema even when the table
-    // exists. A login without it must not get an error from a 2.0 schema.
-    const found = await find20Migration(setup, schema);
-    if (found) {
-      await setup.query("COMMIT");
-      log20Schema(schema, found);
-      return;
+    await client.query("BEGIN");
+    await client.query(LOCK_SQL);
+    // The Stratum objects are in the first schema of the search path.
+    const current = await client.query<{ schema: string | null }>("SELECT pg_catalog.current_schema() AS schema");
+    const schema = current.rows[0]?.schema;
+    if (!schema) {
+      throw new Error("[stratum] migrate: no schema on the search path of the migrating login to create the Stratum tables in");
     }
-    await setup.query(`
-      CREATE TABLE IF NOT EXISTS ${migrationsTable} (
-        id SERIAL PRIMARY KEY,
-        name TEXT NOT NULL UNIQUE,
-        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      )
-    `);
-    await setup.query("COMMIT");
+    if (await migrateSchema(client, schema, options)) upgraded = schema;
+    await client.query("COMMIT");
   } catch (err) {
-    try { await setup.query("ROLLBACK"); } catch { /* ignore rollback failure */ }
+    try { await client.query("ROLLBACK"); } catch { /* ignore rollback failure */ }
     throw err;
   } finally {
-    setup.release();
+    client.release();
   }
+  if (upgraded !== undefined) logExtensionsUnused(upgraded);
+}
 
-  // Get migration files
-  const migrationsDir = path.resolve(__dirname, "migrations");
-  if (!fs.existsSync(migrationsDir)) {
-    throw new Error(
-      `Migration files not found at ${migrationsDir}. Ensure the package was built with 'npm run build'.`,
-    );
+/** Logs, after the 2.0 migration of a schema, that the extensions of 1.x are free. */
+export function logExtensionsUnused(schema: string): void {
+  defaultLogger.warn(
+    "Stratum no longer uses the extensions ltree and uuid-ossp. It does not drop them, and other objects can use them.",
+    { schema },
+  );
+}
+
+/** Return the SQL of a file of this package, or throw when the build did not copy it. */
+function packageSql(...file: string[]): string {
+  const location = path.resolve(__dirname, ...file);
+  if (!fs.existsSync(location)) {
+    throw new Error(`Migration file not found at ${location}. Ensure the package was built with 'npm run build'.`);
   }
+  return fs.readFileSync(location, "utf-8");
+}
 
-  const files = fs
-    .readdirSync(migrationsDir)
-    .filter((f) => f.endsWith(".sql"))
-    .sort();
+/**
+ * Bring one schema to the newest 2.x schema, in the open transaction of
+ * `client`. A schema without the table tenants gets baseline.sql. A 1.x schema
+ * gets the preconditions and the 2.0 migration. A schema on 2.0 gets the later
+ * 2.x migrations that it does not have.
+ *
+ * The caller holds the migration lock and rolls back when this function throws.
+ * It sets the search path of the transaction to `schema`.
+ *
+ * @returns `true` when the schema went from 1.x to 2.0.
+ */
+export async function migrateSchema(
+  client: pg.ClientBase,
+  schema: string,
+  options: Pick<MigrateOptions, "controlRole" | "applyControlRole">,
+): Promise<boolean> {
+  const quoted = quoteIdentifier(schema);
+  const table = `${quoted}._migrations`;
+  // pg_catalog is searched first when the path does not name it. No other
+  // schema can supply an object to the SQL files.
+  await client.query(`SET LOCAL search_path = ${quoted}, pg_temp`);
 
-  // Migrations 029 and 031 created helper functions with `SET app.*` clauses,
-  // which PostgreSQL accepts only from a superuser (or a role granted SET on
-  // the parameter). For any other migrating role, migrationSql() drops those
-  // clause lines from these two files only; migration 032 then re-creates
-  // both functions without them when it applies the control role. Until it
-  // does, they see only what their caller sees, which can only narrow what
-  // they return. See migration-sql.ts.
-  const superuser = await isSuperuser(pool);
+  const files = fs.readdirSync(path.resolve(__dirname, "migrations")).filter((f) => f.endsWith(".sql")).sort();
+  const record = async (name: string): Promise<void> => {
+    await client.query(`INSERT INTO ${table} (name) VALUES ($1) ON CONFLICT (name) DO NOTHING`, [name]);
+  };
 
-  for (const file of files) {
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-
-      // Acquire advisory lock to prevent concurrent migrations
-      await client.query(LOCK_SQL);
-
-      // The lock is free between two files, so a 2.0 migration can arrive there.
-      const found = await find20Migration(client, schema);
-      if (found) {
-        await client.query("COMMIT");
-        log20Schema(schema, found);
-        return;
-      }
-
-      // Re-check if already applied (after lock, to prevent TOCTOU race)
-      const { rows } = await client.query(
-        `SELECT 1 FROM ${migrationsTable} WHERE name = $1`,
-        [file],
-      );
-      if (rows.length > 0) {
-        await client.query("COMMIT");
-        continue;
-      }
-
-      // Set RLS enforcement mode if requested
-      if (enforceRls) {
-        await client.query("SET LOCAL stratum.enforce_rls = 'on'");
-      }
-      await setControlRole(client, controlRole);
-      await setApplyControlRole(client, applyControlRole);
-
-      const sql = migrationSql(file, fs.readFileSync(path.join(migrationsDir, file), "utf-8"), superuser);
-      await client.query(sql);
-      await client.query(`INSERT INTO ${migrationsTable} (name) VALUES ($1)`, [file]);
-      await client.query("COMMIT");
-    } catch (err) {
-      try { await client.query("ROLLBACK"); } catch { /* ignore rollback failure */ }
-      throw err;
-    } finally {
-      client.release();
+  const on20 = (await find20Migration(client, schema)) !== undefined;
+  if (!on20) {
+    const tenants = await client.query<{ found: boolean }>("SELECT pg_catalog.to_regclass($1) IS NOT NULL AS found", [
+      `${quoted}.tenants`,
+    ]);
+    if (!tenants.rows[0]?.found) {
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS ${table} (
+          id SERIAL PRIMARY KEY,
+          name TEXT NOT NULL UNIQUE,
+          applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+      `);
+      await setControlRole(client, options.controlRole);
+      await setApplyControlRole(client, options.applyControlRole);
+      await client.query(packageSql("baseline.sql"));
+      for (const name of [...MIGRATIONS_1X, ...files]) await record(name);
+      return false;
     }
+    await assertPreconditions20(client, schema);
   }
+
+  const { rows } = await client.query<{ name: string }>(`SELECT name FROM ${table}`);
+  const applied = new Set(rows.map((r) => r.name));
+  for (const file of files) {
+    // A schema on 2.0 never runs the 1.x to 2.0 step again.
+    if (applied.has(file) || (on20 && file === SCHEMA_20_MIGRATION)) continue;
+    await client.query(packageSql("migrations", file));
+    await record(file);
+  }
+  return !on20;
 }
