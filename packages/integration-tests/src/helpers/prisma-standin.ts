@@ -19,6 +19,9 @@ import pg from "pg";
  *   - Table names are schema-qualified with the datasource URL's `schema`
  *     parameter (default "public"), so `search_path` never routes them.
  *
+ *   - A `client` extension replaces `$transaction` on the extended client, and
+ *     an operation of the extended client starts only when it is awaited.
+ *
  * It models a single `widget` model with `findMany` and `create`.
  */
 
@@ -166,13 +169,22 @@ export class PrismaStandIn {
     };
   }
 
-  $extends(extension: { query: { $allOperations: AllOperationsHook } }) {
+  $extends(extension: {
+    client?: { $transaction?: (arg: unknown, options?: unknown) => Promise<unknown> };
+    query: { $allOperations: AllOperationsHook };
+  }) {
     const hook = extension.query.$allOperations;
-    const dispatch = (operation: Operation) => (args: unknown) =>
-      hook({ model: "Widget", operation, args, query: (a) => this.op(operation, a) });
+    // Lazy, like a PrismaPromise: the array form of $transaction starts it.
+    const dispatch = (operation: Operation) => (args: unknown): PromiseLike<unknown> => {
+      let started: Promise<unknown> | undefined;
+      return {
+        then: (ok, fail) =>
+          (started ??= hook({ model: "Widget", operation, args, query: (a) => this.op(operation, a) })).then(ok, fail),
+      };
+    };
     return {
       widget: { findMany: dispatch("findMany"), create: dispatch("create") },
-      $transaction: (arg: unknown) => this.$transaction(arg),
+      $transaction: extension.client?.$transaction ?? ((arg: unknown) => this.$transaction(arg)),
       $executeRaw: (s: TemplateStringsArray, ...v: unknown[]) => this.$executeRaw(s, ...v),
       $executeRawUnsafe: (t: string, ...v: unknown[]) => this.$executeRawUnsafe(t, ...v),
       $extends: (e: { query: { $allOperations: AllOperationsHook } }) => this.$extends(e),
