@@ -59,9 +59,12 @@ import EarthBand from '../../../../assets/ansi/EarthBand.astro';
 
       <h3>Configuration for Stratum</h3>
       <p>
-        Stratum uses <code>SET app.current_tenant</code> via <code>set_config()</code> to pass tenant
-        context to PostgreSQL for RLS policies. This requires <strong>transaction-mode pooling</strong>
-        with specific settings to ensure <code>set_config</code> values are scoped correctly.
+        Stratum passes the tenant to the RLS policies with
+        <code>set_config('app.current_tenant_id', tenantId, true)</code> inside a transaction. The value
+        ends with the transaction, so it works with <strong>transaction-mode pooling</strong>. Use
+        PgBouncer 1.26.2 or later. The
+        <a href="https://docs.stratum-hq.org/guides/connection-poolers/">connection poolers page</a>
+        of the docs says what Stratum tests, and covers Neon, Supabase and Amazon RDS Proxy.
       </p>
 
       <div class="code-block">
@@ -86,10 +89,7 @@ pool_mode = transaction
 default_pool_size = 20
 max_client_conn = 200
 min_pool_size = 5
-
-<span class="cm">;; Reset session state between transactions</span>
-<span class="cm">;; This clears set_config values after each transaction</span>
-server_reset_query = DISCARD ALL</pre>
+</pre>
       </div>
 
       <h3>Stratum configuration</h3>
@@ -172,19 +172,19 @@ server_reset_query = DISCARD ALL</pre>
     <section class="guide-section">
       <h2>Transaction-mode pooling and set_config</h2>
       <p>
-        Stratum's RLS isolation sets a session variable (<code>app.current_tenant</code>) using
-        PostgreSQL's <code>set_config()</code> function. This variable is read by RLS policies to
-        filter rows to the current tenant.
+        Stratum's RLS isolation sets <code>app.current_tenant_id</code> with PostgreSQL's
+        <code>set_config()</code> function. The RLS policies read this setting to filter rows to the
+        current tenant.
       </p>
       <p>
         In <strong>transaction mode</strong>, the pooler assigns a server connection for the duration
-        of each transaction and returns it to the pool afterward. Session-level settings like
-        <code>set_config()</code> are cleared between transactions by <code>server_reset_query</code>.
+        of each transaction and returns it to the pool afterward. PgBouncer does not run
+        <code>server_reset_query</code> in this mode, so a setting for the session stays on the server
+        connection.
       </p>
       <p>
-        Stratum handles this correctly by calling <code>set_config('app.current_tenant', tenantId, true)</code>
-        with the <code>is_local</code> parameter set to <code>true</code>. This scopes the setting
-        to the current transaction, which is the correct behavior with transaction-mode pooling.
+        Stratum calls <code>set_config('app.current_tenant_id', tenantId, true)</code>. The third
+        argument, <code>true</code>, limits the setting to the current transaction.
       </p>
 
       <h3>What to avoid</h3>
@@ -199,9 +199,9 @@ server_reset_query = DISCARD ALL</pre>
           transactions, which Stratum requires for tenant operations.
         </li>
         <li>
-          <strong>Removing <code>server_reset_query</code>.</strong> Without <code>DISCARD ALL</code>,
-          session state from one transaction can leak into the next. This is a security risk in
-          multi-tenant applications.
+          <strong>A <code>SET</code> for the session.</strong> Do not set the tenant with
+          <code>SET</code> or with <code>set_config(..., false)</code>. A different client can get the
+          same server connection and read that tenant's rows.
         </li>
       </ul>
     </section>
@@ -223,8 +223,8 @@ server_reset_query = DISCARD ALL</pre>
         <div class="guide-check-item">
           <span class="guide-check-marker"></span>
           <div>
-            <strong><code>server_reset_query = DISCARD ALL</code></strong>
-            <p>Clears session state between transactions. Prevents tenant context leaking.</p>
+            <strong>The tenant context is local to a transaction</strong>
+            <p>Your own queries use <code>set_config</code> with <code>true</code>, or a helper of <code>@stratum-hq/db-adapters</code>.</p>
           </div>
         </div>
         <div class="guide-check-item">

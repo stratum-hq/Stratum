@@ -50,6 +50,19 @@ MYSQL_URL=mysql://root@localhost:3306 \
 The MongoDB and MySQL suites skip when `MONGODB_URL` or `MYSQL_URL` is unset, so
 `DATABASE_URL` alone runs the PostgreSQL suites.
 
+The pooler tests skip when `PGBOUNCER_URL` is unset. To run them, start PgBouncer in front
+of `test-db`, from the repository root:
+
+```bash
+docker build -t stratum-pgbouncer packages/integration-tests/pgbouncer
+docker run -d --name stratum-pgbouncer -p 6432:6432 \
+  -e UPSTREAM_HOST=host.docker.internal stratum-pgbouncer
+```
+
+Then add
+`PGBOUNCER_URL=postgresql://stratum_test:stratum_test@localhost:6432/stratum_test` to the
+command above. On Linux, use `--network host` in place of `-p` and `-e`.
+
 ## The Verification Gate
 
 `npm run verify` runs four of the five checks CI runs, in order. CI also

@@ -1,0 +1,86 @@
+---
+title: Connection poolers
+description: Use Stratum with PgBouncer, Neon, Supabase or Amazon RDS Proxy, and keep the tenant context local to one transaction.
+---
+
+import { Aside } from "@astrojs/starlight/components";
+
+A connection pooler lets many client connections share a smaller number of PostgreSQL connections. In **transaction mode**, the pooler gives a server connection to a client for one transaction only. The next transaction of that server connection can belong to a different client and a different tenant.
+
+This page says what that means for tenant isolation. Stratum runs tests through PgBouncer. The statements about Neon, Supabase and Amazon RDS Proxy come from the documentation of each vendor, and Stratum does not test them.
+
+## Keep the tenant context local to a transaction
+
+Row-level security reads the tenant from the setting `app.current_tenant_id`. Stratum sets it with `set_config('app.current_tenant_id', <tenant>, true)` inside a transaction. The third argument, `true`, makes the value end with the transaction, the same as `SET LOCAL`.
+
+<Aside type="danger" title="Do not use SET for a session">
+`SET app.current_tenant_id = ...` and `set_config(..., false)` are not safe with transaction pooling. The value stays on the server connection after your transaction ends. A different client can then get that connection and read the rows of your tenant.
+</Aside>
+
+The same rule applies to each other session state that decides what a query reads, such as `SET ROLE` and `SET search_path`. Connect with the application login itself, and do not change the role after you connect.
+
+For your own queries, use a helper of `@stratum-hq/db-adapters`. It opens the transaction and sets the tenant for you:
+
+```ts
+import pg from "pg";
+import { withTenantContext } from "@stratum-hq/db-adapters";
+
+// The connection string of the pooler, with the application login.
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+const orders = await withTenantContext(pool, tenantId, async (client) => {
+  const res = await client.query("SELECT * FROM orders");
+  return res.rows;
+});
+```
+
+`RawAdapter` sends `RESET app.current_tenant_id` after `COMMIT`. That statement is outside the transaction, so it can reach a different server connection. Isolation does not depend on it, because the tenant context already ended with the transaction.
+
+## What Stratum tests
+
+An integration test runs PgBouncer 1.26.2 or later with `pool_mode = transaction` and `default_pool_size = 1`. All clients of one login then share one PostgreSQL session, which is the hardest case for isolation.
+
+Through this setup, the tests show these results:
+
+- Each tenant reads only its own rows with `RawAdapter`, `withTenantContext`, `drizzleWithTenant`, `sequelizeWithTenantScope`, `prismaWithTenant` and `SchemaRawAdapter`. The Prisma test uses a stand-in for the generated client, not Prisma itself.
+- The library, with `pool` and `adminPool` both on PgBouncer, keeps the config and the descendants of two tenant trees apart. `initialize()` with `enforceRls: true` passes, and `runScopedJob` reads the rows of one tenant.
+- A `SET` for the session by one client lets a second client read the rows of that tenant.
+- PgBouncer refuses the startup parameters `options` and `statement_timeout`.
+
+The test runs the migrations on a direct connection. Stratum does not test the migrations, the CLI or the control plane through a pooler.
+
+## Migrations and the CLI
+
+Run `migrate()`, `stratum migrate` and the `stratum db` commands on a direct connection to PostgreSQL, not through a pooler. Leave `autoMigrate` off when `adminPool` or `pool` connects through a pooler. `stratum db roles` sends the startup parameter `options`, which PgBouncer refuses by default.
+
+## PgBouncer
+
+Use PgBouncer 1.26.2 or later. Version 1.26.2 fixes ten security problems, one of which affects transaction pooling ([changelog](https://www.pgbouncer.org/changelog.html)).
+
+```ini
+[pgbouncer]
+pool_mode = transaction
+```
+
+- **The default `pool_mode` is `session`.** Set `transaction` to share server connections between transactions.
+- **`server_reset_query` does not run in transaction mode** ([configuration](https://www.pgbouncer.org/config.html)). Do not rely on it to remove a tenant context.
+- **Startup parameters.** `pg` sends `statement_timeout` and `options` as startup parameters when you set them in the pool configuration, and PgBouncer refuses them. Set a timeout on the database role instead, with `ALTER ROLE ... SET statement_timeout`. If you add a parameter to `ignore_startup_parameters`, PgBouncer drops it, and the setting has no effect.
+- **Session features.** `LISTEN`, session advisory locks and SQL `PREPARE` do not work in transaction mode ([features](https://www.pgbouncer.org/features.html)).
+
+## Neon
+
+The pooled connection string of Neon goes through PgBouncer in transaction mode. Its hostname has the suffix `-pooler`. Neon says to use `set_config(..., true)` inside a transaction for a tenant ID, and to use the direct connection string for migrations ([Neon: connection pooling](https://neon.com/docs/connect/connection-pooling)).
+
+## Supabase
+
+Supabase has two poolers: the shared pooler, Supavisor, and a dedicated PgBouncer pooler on paid plans. Port `6543` is transaction mode. On the shared pooler, port `5432` is session mode. Transaction mode does not keep session state, and the shared pooler does not support prepared statements in it. Supabase says to use the direct connection for migrations ([Supabase: connecting to Postgres](https://supabase.com/docs/guides/database/connecting-to-postgres)).
+
+## Amazon RDS Proxy
+
+RDS Proxy **pins** a client connection when the client calls `set_config`, also with `true` as the third argument. A pinned connection keeps one database connection until the client disconnects. `SET LOCAL` inside a transaction does not pin, but `set_config(..., true)` does ([AWS: avoiding pinning](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy-pinning.html)).
+
+Stratum uses `set_config` to set the tenant. Therefore, expect each client connection that runs tenant queries to be pinned. The proxy then does not share those connections between clients, so plan the number of database connections as if there is no proxy. The metric `DatabaseConnectionsCurrentlySessionPinned` shows how many connections are pinned.
+
+## Related
+
+- [Hardening: separate admin and app roles](/guides/hardening-roles/)
