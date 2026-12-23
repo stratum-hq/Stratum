@@ -14,6 +14,7 @@ export {
   type PolicyDriftOptions,
 } from "./stratum-policies.js";
 export {
+  adminLoginIssues,
   bootstrapRolesSql,
   inspectRoleModel,
   APP_READ_TABLES,
@@ -21,6 +22,18 @@ export {
   type RoleModelReport,
   type InspectRoleModelOptions,
 } from "./role-model.js";
+export {
+  RENAMED_MIGRATION_NAMES,
+  ancestryLtreeDependents,
+  controlRoleApplied,
+  integrityProblems,
+  legacyBypassReferences,
+  legacySwitchOn,
+  migrationNames,
+  ownerStatements,
+  readsEveryRow,
+  stratumSchemas,
+} from "./readiness.js";
 export { withClient, withTransaction } from "./pool-helpers.js";
 export {
   runScopedJob,

@@ -11,6 +11,7 @@ import {
 import { DEFAULT_CONTROL_ROLE, evaluatePolicies, type PolicyRow } from "../utils/policy-check.js";
 import { roleModelChecks } from "../utils/role-model.js";
 import { patchedPostgresCheck } from "../utils/patched-postgres.js";
+import { isMigratedTo20, readinessChecks } from "./readiness.js";
 import { ansi } from "../utils/log.js";
 
 // ── ANSI Colors (none when NO_COLOR is set) ──────────────────────────
@@ -649,9 +650,26 @@ async function checkTreeDepth(
   return { status: "pass", label: "Tree depth", summary };
 }
 
+/** The values that --target accepts. */
+const TARGETS = ["2.0"];
+
+/**
+ * Return the value of --target, or undefined without the flag. An unknown
+ * value ends the process with exit code 2.
+ */
+function targetFlag(flags: Record<string, string | boolean>): string | undefined {
+  const value = flags["target"];
+  if (value === undefined) return undefined;
+  if (typeof value === "string" && TARGETS.includes(value)) return value;
+  const given = typeof value === "string" ? `Unknown target "${value}"` : "--target needs a value";
+  console.error(`${given}. Valid values: ${TARGETS.join(", ")}`);
+  process.exit(2);
+}
+
 // ── Main doctor command ──────────────────────────────────────────────
 
 export async function doctor(flags: Record<string, string | boolean>): Promise<void> {
+  const target = targetFlag(flags);
   const separator = `${DIM}${"═".repeat(42)}${RESET}`;
 
   console.log();
@@ -685,8 +703,17 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
   }
 
   const results: CheckResult[] = [];
+  const readiness: CheckResult[] = [];
+  let migrated = false;
 
   try {
+    migrated = await isMigratedTo20({ pool, adminPool }).catch(() => false);
+    if (migrated && target !== undefined) {
+      console.log(`  The database is migrated to ${target}.`);
+      console.log();
+      return;
+    }
+
     // a. Database connectivity
     results.push(await checkConnectivity(pool));
     const patchLevel = await checkPatchLevel(pool);
@@ -751,6 +778,14 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
         await dataCheck(run, "Tree depth", "tenant tree depth", (client, schema) => checkTreeDepth(client, schema, depthWarning)),
       );
     }
+
+    // k. Readiness for 2.0. Without --target, a failure is a warning.
+    if (!migrated) {
+      const checks = await readinessChecks({ pool, adminPool, controlRole });
+      readiness.push(
+        ...checks.map((c) => (c.status === "fail" && target === undefined ? { ...c, status: "warn" as const } : c)),
+      );
+    }
   } finally {
     await pool.end();
     await adminPool?.end();
@@ -760,6 +795,13 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
   for (const result of results) {
     printResult(result);
   }
+  console.log();
+  console.log(`  ${BOLD}Readiness for 2.0${RESET}`);
+  if (migrated) console.log("  The database is migrated to 2.0.");
+  for (const result of readiness) {
+    printResult(result);
+  }
+  results.push(...readiness);
 
   // Summary
   const passed = results.filter((r) => r.status === "pass").length;

@@ -36,7 +36,7 @@ export const APP_READ_TABLES: readonly string[] = Object.freeze([
 const CREDENTIAL_TABLES = ["api_keys", "webhooks", "regions", "stratum_security", "tenant_domains"];
 
 /** Functions of the Stratum migrations, which the application role must not own. */
-const STRATUM_FUNCTIONS = [
+export const STRATUM_FUNCTIONS = [
   "update_updated_at_column",
   "maintain_ancestry_ltree",
   "propagate_ancestry_ltree",
@@ -433,6 +433,14 @@ async function adminRoleIssues(subject: RoleSubject, control: string): Promise<s
     `the admin role "${row.me}" is not a member of the control role "${control}" with INHERIT; run: ` +
       `GRANT ${quote(control)} TO ${quoteIdentifier(row.me)}${row.pg16 ? " WITH INHERIT TRUE, SET TRUE" : ""};`,
   ];
+}
+
+/**
+ * Return why the login of `pool` cannot act as the control plane, with the
+ * statement that repairs it. Empty when it can.
+ */
+export async function adminLoginIssues(pool: pg.Pool, controlRole: string): Promise<string[]> {
+  return adminRoleIssues({ pool }, controlRole);
 }
 
 /** Why the application login is not limited to the application's share. Empty when it is. */

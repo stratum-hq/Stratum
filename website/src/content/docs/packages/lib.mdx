@@ -480,6 +480,9 @@ import {
   APP_READ_TABLES,     // readonly string[]: the Stratum tables the application login may read
   bootstrapRolesSql,   // bootstrapRolesSql({ adminRole?, appRole?, controlRole?, schema? }): role setup SQL
   inspectRoleModel,    // inspectRoleModel({ appPool?, adminPool? }): the role-model checks as data
+  adminLoginIssues,    // adminLoginIssues(pool, controlRole): why the login cannot act as the control plane
+  stratumSchemas,      // stratumSchemas(client): the schemas that have Stratum tables
+  migrationNames,      // migrationNames(): the migrations of this release
   runScopedJob,        // runScopedJob(pool, tenantId, fn): tenant-scoped background job
   verifyWebhookSignature,
   signWebhookPayload,

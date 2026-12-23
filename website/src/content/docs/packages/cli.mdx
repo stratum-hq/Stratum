@@ -90,8 +90,43 @@ Checks:
 - Expired API keys that are not revoked
 - The `STRATUM_ENCRYPTION_KEY` setting
 - Tree depth: the maximum depth of an active tenant (advisory)
+- The checks in [Readiness for 2.0](#readiness-for-20)
 
 The data checks read the Stratum tables across tenants. With `--admin-database-url` (or `DATABASE_ADMIN_URL`), a member of the control role, they run on that login and set nothing. Without it, they use the legacy `app.bypass_rls` setting and print a warning; once `stratum db lock` has closed that path, each data check reports that it could not run instead of a pass. The role-model checks are warnings in 1.x. If a check fails, the command exits with code 1. A warning does not change the exit code.
+
+#### Readiness for 2.0
+
+`doctor` also reports if the database is ready for 2.0. Without `--target`, a failed readiness check is a warning and does not change the exit code. With `--target 2.0`, it is a failure and `doctor` exits with code 1:
+
+```bash
+stratum doctor --target 2.0 --admin-database-url postgres://stratum_admin:pass@host:5432/mydb
+```
+
+Run it with the admin login. Each failed check prints the action that repairs it.
+
+| Check | Fails when | Action in the output |
+|---|---|---|
+| Migrations | A 1.x migration is missing, or a name in `_migrations` is not known | Run the migrations of 1.11, or use a newer release |
+| Admin login | The login is not a superuser and not a member of the control role | The `GRANT` statement |
+| Owner | The login is not a superuser and not a member of the owner of each Stratum table | The statements that change the owner |
+| Integrity | The integrity check of `db roles` finds an object | The list of the objects |
+| Control role | The control role is not applied | `stratum db roles --apply` |
+| Legacy switch | The switch is on | `stratum db lock` |
+| Policies | A policy or function that the Stratum migrations did not create reads `app.bypass_rls` or calls `stratum_legacy_bypass()` | The names of the policies and functions |
+| Legacy key hashes | An active API key has a legacy hash, and `STRATUM_API_KEY_HMAC_SECRET` is set | The number of keys, and the link to the rotation steps |
+| Path column | An object outside Stratum depends on `tenants.ancestry_ltree` | The names of the objects |
+| Server version | The server is older than PostgreSQL 16 | Upgrade the server |
+| Webhooks | A webhook subscribes to `tenant.purged`, which is deprecated and never emitted | The IDs of the webhooks |
+| Node.js version | Node.js is older than 22.12 | Upgrade Node.js |
+
+- The checks cover each schema that has Stratum tables, and the output names the schema. The check of the policies covers all schemas of the database.
+- A check that cannot run fails. With the application login alone, `doctor` cannot read the API keys or the webhooks: pass `--admin-database-url`.
+- Set `STRATUM_API_KEY_HMAC_SECRET` as the application has it. Without it, the check of the key hashes passes.
+- Node.js is the version that runs the CLI. Check the version that runs your application too.
+- PostgreSQL does not record that the body of a function, or a query of your application, uses a column. Search both for `ancestry_ltree`.
+- The readiness checks only read, in read-only transactions.
+- On a database that is on the 2.0 schema, `--target 2.0` says that the database is migrated and exits with code 0.
+- An unknown target exits with code 2.
 
 #### Patched PostgreSQL versions
 
@@ -367,7 +402,7 @@ The generated secrets are for development. Outside development and test (any oth
 | Command | Exit code 0 | Exit code 1 |
 |------|-------------|-------------|
 | `health` | Every check passed, or only warnings | A check failed, or the database connection failed |
-| `doctor` | Every check passed, or only warnings | A check failed, or the database connection failed |
+| `doctor` | Every check passed, or only warnings | A check failed, or the database connection failed. With `--target 2.0`, also a failed readiness check. An unknown target exits with code 2 |
 | `scan` | The scan ran, whether or not tables need migration | The database connection or a query failed |
 | `migrate` | The migration ran, or you declined it | An error, stdin closed at a prompt, or (`--all`) a table keeps a policy that does not filter by tenant |
 | `db roles --apply` | The control role is applied | The SQL failed, or the control role is not applied |
