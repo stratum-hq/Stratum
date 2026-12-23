@@ -11,7 +11,13 @@ import {
 import { DEFAULT_CONTROL_ROLE, evaluatePolicies, type PolicyRow } from "../utils/policy-check.js";
 import { roleModelChecks } from "../utils/role-model.js";
 import { patchedPostgresCheck } from "../utils/patched-postgres.js";
-import { isMigratedTo20, readinessChecks } from "./readiness.js";
+import {
+  SEPARATE_LOGIN,
+  isMigratedTo20,
+  readinessChecks,
+  schemasOutsidePublic,
+  sharesAppLogin,
+} from "./readiness.js";
 import { ansi } from "../utils/log.js";
 
 // ── ANSI Colors (none when NO_COLOR is set) ──────────────────────────
@@ -719,14 +725,28 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
     const patchLevel = await checkPatchLevel(pool);
     if (patchLevel) results.push(patchLevel);
 
-    // b. Schema exists
-    const schemaResult = await checkSchema(pool);
-    results.push(schemaResult);
+    // b. Schema exists. The checks below read public, so with --target they
+    // do not fail a database whose Stratum tables are all in other schemas.
+    const elsewhere =
+      target === undefined ? [] : await schemasOutsidePublic({ pool, adminPool }).catch(() => []);
+    let hasCoreSchema = false;
+    if (elsewhere.length > 0) {
+      results.push({
+        status: "warn",
+        label: "Checks of public",
+        summary:
+          "Not done: schema tables, RLS, role model, index, tenant data and tree depth checks. They read only " +
+          `the public schema, and the Stratum tables are in schema ${elsewhere.map((s) => `"${s}"`).join(", ")}`,
+      });
+    } else {
+      const schemaResult = await checkSchema(pool);
+      results.push(schemaResult);
 
-    // Only run table-dependent checks if we have at least the core tables
-    const hasCoreSchema =
-      schemaResult.status === "pass" ||
-      (schemaResult.status === "fail" && !schemaResult.summary.includes("No Stratum tables"));
+      // Only run table-dependent checks if we have at least the core tables
+      hasCoreSchema =
+        schemaResult.status === "pass" ||
+        (schemaResult.status === "fail" && !schemaResult.summary.includes("No Stratum tables"));
+    }
 
     // The data checks read Stratum tables that have FORCE RLS. They run as
     // the control role on the admin login, or under the legacy bypass;
@@ -744,7 +764,12 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
       results.push(await checkStratumPolicies(pool, controlRole));
 
       // d2. Control-role hardening and the role model (migration 032)
-      results.push(...(await checkRoleModel(pool, adminPool, controlRole)));
+      const roleModel = await checkRoleModel(pool, adminPool, controlRole);
+      // With --target, print no GRANT that would name the application login.
+      const shared = target !== undefined && (await sharesAppLogin({ pool, adminPool }).catch(() => false));
+      results.push(
+        ...roleModel.map((c) => (shared && c.label === "Admin role" && c.details ? { ...c, details: [SEPARATE_LOGIN] } : c)),
+      );
 
       // e. Missing indexes
       results.push(await checkMissingIndexes(pool));

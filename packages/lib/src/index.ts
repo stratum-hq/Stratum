@@ -25,7 +25,8 @@ export {
 export {
   RENAMED_MIGRATION_NAMES,
   ancestryLtreeDependents,
-  controlRoleApplied,
+  changedLegacyPolicies,
+  controlPolicyGaps,
   integrityProblems,
   legacyBypassReferences,
   legacySwitchOn,
@@ -33,6 +34,7 @@ export {
   ownerStatements,
   readsEveryRow,
   stratumSchemas,
+  type ControlPolicyGap,
 } from "./readiness.js";
 export { withClient, withTransaction } from "./pool-helpers.js";
 export {

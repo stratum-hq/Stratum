@@ -170,6 +170,30 @@ export interface PolicyDriftOptions {
 export async function stratumPolicyDrift(pool: pg.Pool, options: PolicyDriftOptions = {}): Promise<string[]> {
   const nsp = await schemaOfTable(pool);
   if (!nsp) return ["the tenants table was not found; run the Stratum migrations"];
+  return (await comparePolicies(pool, nsp, options)).issues;
+}
+
+/** A Stratum policy whose expressions are not the canonical ones. */
+export interface ChangedPolicy {
+  table: string;
+  name: string;
+  /** The USING and WITH CHECK expressions of the live policy. */
+  expressions: string;
+}
+
+/**
+ * Return the Stratum policies of the schema `schema` whose expressions differ
+ * from the canonical ones. It compares as stratumPolicyDrift() does.
+ */
+export async function changedStratumPolicies(pool: pg.Pool, schema: string): Promise<ChangedPolicy[]> {
+  return (await comparePolicies(pool, schema, {})).changed;
+}
+
+async function comparePolicies(
+  pool: pg.Pool,
+  nsp: string,
+  options: PolicyDriftOptions,
+): Promise<{ issues: string[]; changed: ChangedPolicy[] }> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -192,6 +216,7 @@ export async function stratumPolicyDrift(pool: pg.Pool, options: PolicyDriftOpti
       );
 
     const issues: string[] = [];
+    const changed: ChangedPolicy[] = [];
     const flags = await client.query<{ relname: string; on: boolean; forced: boolean }>(
       `SELECT c.relname, c.relrowsecurity AS on, c.relforcerowsecurity AS forced FROM pg_class c
         WHERE c.relnamespace = (SELECT n.oid FROM pg_namespace n WHERE n.nspname = $1::text) AND c.relname = ANY ($2::text[])`,
@@ -243,9 +268,12 @@ export async function stratumPolicyDrift(pool: pg.Pool, options: PolicyDriftOpti
         l.qual !== c.qual ||
         l.chk !== c.chk;
       if (differs) issues.push(`${c.tbl}: policy ${c.name} differs from the Stratum policy`);
+      if (l.qual !== c.qual || l.chk !== c.chk) {
+        changed.push({ table: c.tbl, name: c.name, expressions: `${l.qual ?? ""} ${l.chk ?? ""}` });
+      }
     }
     for (const l of liveByKey.values()) issues.push(`${l.tbl}: policy ${l.name} is not a Stratum policy`);
-    return issues;
+    return { issues, changed };
   } finally {
     await client.query("ROLLBACK").catch(() => undefined);
     client.release();

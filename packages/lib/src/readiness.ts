@@ -11,7 +11,7 @@ import path from "node:path";
 import type pg from "pg";
 import { integrityChecksPlpgsql, STRATUM_FUNCTIONS } from "./role-model.js";
 import { quoteIdentifier } from "./pinned-query.js";
-import { stratumPolicies } from "./stratum-policies.js";
+import { changedStratumPolicies, stratumPolicies } from "./stratum-policies.js";
 import { STRATUM_TABLES } from "./stratum-tables.js";
 
 /** Migration names that an earlier 1.x release recorded and no file has now. */
@@ -93,15 +93,55 @@ export async function ownerStatements(db: pg.ClientBase, schema: string): Promis
   return res.rows.map((r) => r.statement);
 }
 
-/** Report whether the control role is applied to the Stratum tables of `schema`. */
-export async function controlRoleApplied(db: pg.ClientBase, schema: string): Promise<boolean> {
-  const res = await db.query<{ applied: boolean }>(
-    `SELECT EXISTS (SELECT 1 FROM pg_policies
-                     WHERE schemaname = $1::text AND tablename = 'tenants'
-                       AND policyname = 'stratum_control_plane') AS applied`,
-    [schema],
+/** A Stratum table that the policy of the control role does not cover. */
+export interface ControlPolicyGap {
+  table: string;
+  /** True when the policy exists, but for another role. */
+  otherRole: boolean;
+}
+
+/**
+ * Return each Stratum table of `schema` that should have the policy
+ * stratum_control_plane for `controlRole` only, and does not.
+ */
+export async function controlPolicyGaps(
+  db: pg.ClientBase,
+  schema: string,
+  controlRole: string,
+): Promise<ControlPolicyGap[]> {
+  const tables = stratumPolicies()
+    .filter((p) => p.to === "control")
+    .map((p) => p.table);
+  const res = await db.query<ControlPolicyGap>(
+    `SELECT c.relname::text AS table, p.oid IS NOT NULL AS "otherRole"
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       LEFT JOIN pg_policy p ON p.polrelid = c.oid AND p.polname = 'stratum_control_plane'
+      WHERE n.nspname = $1::text AND c.relname = ANY ($2::text[]) AND c.relkind IN ('r', 'p')
+        AND (p.oid IS NULL OR p.polroles <> ARRAY(SELECT oid FROM pg_roles WHERE rolname = $3::text))
+      ORDER BY c.relname`,
+    [schema, tables, controlRole],
   );
-  return res.rows[0]?.applied === true;
+  return res.rows;
+}
+
+/**
+ * Return the Stratum policies of `schema` that somebody changed so that they
+ * read app.bypass_rls or call stratum_legacy_bypass().
+ *
+ * It takes a pool, because it creates temporary tables in its own
+ * transaction, which it rolls back. The login needs the TEMP privilege.
+ */
+export async function changedLegacyPolicies(pool: pg.Pool, schema: string): Promise<string[]> {
+  const shown = /^[a-z_][a-z0-9_]*$/.test(schema) ? schema : quoteIdentifier(schema);
+  // Without the function of migration 032, no canonical policy can exist.
+  const migrated = await pool.query<{ found: boolean }>("SELECT pg_catalog.to_regprocedure($1) IS NOT NULL AS found", [
+    `${quoteIdentifier(schema)}.stratum_legacy_bypass()`,
+  ]);
+  if (!migrated.rows[0]?.found) return [];
+  const pattern = new RegExp(LEGACY_BYPASS_PATTERN, "i");
+  return (await changedStratumPolicies(pool, schema))
+    .filter((p) => pattern.test(p.expressions))
+    .map((p) => `policy ${p.name} on ${shown}.${p.table}`);
 }
 
 /**

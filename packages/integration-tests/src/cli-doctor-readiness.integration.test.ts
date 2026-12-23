@@ -268,6 +268,19 @@ describe("stratum doctor --target 2.0 on one schema", () => {
     expectReady();
   });
 
+  it("admin login: prints no statement for the login of --database-url", () => {
+    const args = ["doctor", "--database-url", appUrl, "--admin-database-url", appUrl];
+    const run = doctor(undefined, {}, args);
+    for (const label of ["Admin login", "Owner"]) {
+      expectFail(run, label);
+      expect(check(run.out, label)).toContain("must be a login of its own");
+      expect(check(run.out, label)).toContain("https://docs.stratum-hq.org/guides/hardening-roles/");
+    }
+    expect(run.out).not.toContain("GRANT");
+    expect(run.out).not.toContain("ALTER TABLE");
+    expect(run.out).not.toContain(`--admin-role ${APP}`);
+  });
+
   it("integrity: names the object and passes after its removal", async () => {
     await su.query('CREATE RULE "Ready Rule" AS ON INSERT TO regions DO ALSO NOTIFY ready');
     const run = doctor();
@@ -323,10 +336,15 @@ describe("stratum doctor --target 2.0 on one schema", () => {
     expect(run.out).not.toContain(KEY_HASH);
     expect(run.out).not.toContain(PASSWORD);
     expectWarning("Legacy key hashes");
-    // Without the HMAC secret, 2.0 refuses no key.
-    expectPass(doctor(undefined, { STRATUM_API_KEY_HMAC_SECRET: "" }), "Legacy key hashes");
+    // Without the variable, the CLI cannot know if the application has a secret.
+    const unset = doctor(undefined, { STRATUM_API_KEY_HMAC_SECRET: "" });
+    expectFail(unset, "Legacy key hashes");
+    expect(check(unset.out, "Legacy key hashes")).toContain(
+      "Set STRATUM_API_KEY_HMAC_SECRET to the value that the application uses, and run this command again",
+    );
     await su.query("UPDATE api_keys SET revoked_at = now() WHERE key_hash = $1", [KEY_HASH]);
     expectReady();
+    expectPass(doctor(undefined, { STRATUM_API_KEY_HMAC_SECRET: "" }), "Legacy key hashes");
   });
 
   it("path column: names the objects that use ancestry_ltree", async () => {
@@ -426,6 +444,33 @@ describe("stratum doctor --target 2.0 on a tenant schema", () => {
     expectReady();
   });
 
+  it("control role: names each table without the policy of the control role", async () => {
+    await su.query(`DROP POLICY stratum_control_plane ON ${TENANT_SCHEMA}.config_entries`);
+    await su.query(`ALTER POLICY stratum_control_plane ON ${TENANT_SCHEMA}.usage_events TO ${quote(AUDITOR)}`);
+    const run = doctor();
+    expectFail(run, "Control role");
+    expect(check(run.out, "Control role")).toContain(`schema "${TENANT_SCHEMA}": config_entries, usage_events`);
+    expectWarning("Control role");
+    // db roles refuses a database with two control roles, so the output drops the wrong policy first.
+    const lines = details(run.out, "Control role");
+    for (const line of lines.filter((l) => l.startsWith("Run as a superuser first: "))) {
+      await su.query(line.replace("Run as a superuser first: ", ""));
+    }
+    runPrinted(lines.find((l) => l.startsWith("Run: stratum"))!);
+    expectReady();
+  });
+
+  it("policies: reports a Stratum policy that somebody changed to read app.bypass_rls", async () => {
+    await su.query(`ALTER POLICY tenant_isolation ON ${TENANT_SCHEMA}.config_entries
+      USING (current_setting('app.bypass_rls', true) = 'on')`);
+    const run = doctor();
+    expectFail(run, "Policies");
+    expect(check(run.out, "Policies")).toContain(`policy tenant_isolation on ${TENANT_SCHEMA}.config_entries`);
+    expectWarning("Policies");
+    runPrinted(details(run.out, "Policies").find((l) => l.startsWith("Run: stratum"))!);
+    expectReady();
+  });
+
   it("fails on a query error in one schema and keeps the result of the others", async () => {
     await su.query(`ALTER TABLE ${TENANT_SCHEMA}.webhooks RENAME COLUMN events TO ready_events`);
     const run = doctor();
@@ -458,6 +503,61 @@ describe("stratum doctor --target 2.0 on a schema with a name that needs quotes"
     await su.query(statement("Control role"));
     await admin.query(statement("Legacy switch"));
     expectReady();
+  });
+});
+
+describe("stratum doctor on Stratum in a schema other than public", () => {
+  const otherDb = scratchDatabase("doctor_readiness_schema");
+  const schema = "stratum_app";
+  const args = [
+    "doctor",
+    "--database-url",
+    urlFor({ user: APP, password: PASSWORD, database: otherDb }),
+    "--admin-database-url",
+    urlFor({ user: ADMIN, password: PASSWORD, database: otherDb }),
+  ];
+
+  beforeAll(async () => {
+    const otherSu = urlFor({ database: otherDb });
+    const otherAdmin = urlFor({ user: ADMIN, password: PASSWORD, database: otherDb });
+    await base.query(`DROP DATABASE IF EXISTS "${otherDb}" WITH (FORCE)`);
+    await base.query(`CREATE DATABASE "${otherDb}" OWNER "${ADMIN}"`);
+    const setup = new pg.Client({ connectionString: otherSu });
+    await setup.connect();
+    await setup.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS ltree`);
+    await setup.end();
+    const pool = new pg.Pool({ connectionString: otherAdmin, max: 2, options: `-c search_path=${schema},public` });
+    try {
+      await pool.query(`CREATE SCHEMA ${schema}`);
+      await migrate({ pool });
+    } finally {
+      await pool.end();
+    }
+    for (const command of [
+      ["db", "roles", "--apply", "--schema", schema, "--database-url", otherSu, "--admin-role", ADMIN, "--app-role", APP],
+      ["db", "lock", "--schema", schema, "--admin-database-url", otherAdmin],
+    ]) {
+      const run = runCli(command);
+      expect(run.code, run.out).toBe(0);
+    }
+  }, 120_000);
+
+  afterAll(async () => {
+    await base.query(`DROP DATABASE IF EXISTS "${otherDb}" WITH (FORCE)`);
+  });
+
+  it("exits with 0 and says which checks of the public schema were not done", () => {
+    const run = doctor(undefined, {}, args);
+    expect(run.out).toContain(`read only the public schema, and the Stratum tables are in schema "${schema}"`);
+    expect(run.out).not.toContain("✗");
+    expect(run.code, run.out).toBe(0);
+  });
+
+  it("keeps the output and the exit code of the older checks without --target", () => {
+    const run = doctor([], {}, args);
+    expect(run.out).toContain("No Stratum tables found; run migrations first");
+    expect(run.code, run.out).toBe(1);
+    if (BASE_CLI) expect(runCli(args, {}, BASE_CLI).code).toBe(run.code);
   });
 });
 

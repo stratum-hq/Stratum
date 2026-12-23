@@ -10,7 +10,8 @@ import {
   STRATUM_CONTROL_ROLE,
   adminLoginIssues,
   ancestryLtreeDependents,
-  controlRoleApplied,
+  changedLegacyPolicies,
+  controlPolicyGaps,
   integrityProblems,
   is20Schema,
   legacyBypassReferences,
@@ -45,6 +46,11 @@ const KEY_ROTATION_DOCS = "https://docs.stratum-hq.org/guides/hardening-roles/#a
 const PLAIN_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 
 const NEEDS_ADMIN = "Pass --admin-database-url <url> with the admin login, a member of the control role";
+
+/** The action when a GRANT or an owner change would name the application login. */
+export const SEPARATE_LOGIN =
+  "The admin login must be a login of its own, not the login of --database-url. " +
+  "See https://docs.stratum-hq.org/guides/hardening-roles/";
 
 async function readOnly<T>(db: pg.Pool, fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
   const client = await db.connect();
@@ -160,7 +166,30 @@ async function migrationFindings(client: pg.PoolClient, schema: string): Promise
   return findings;
 }
 
-async function adminLoginCheck(db: pg.Pool, control: string): Promise<ReadinessResult> {
+/**
+ * Report whether --admin-database-url has the login of --database-url and that
+ * login is not a superuser. A grant to it would give the application the
+ * rights of the admin login.
+ */
+export async function sharesAppLogin({ pool, adminPool }: ReadinessOptions): Promise<boolean> {
+  if (adminPool === undefined) return false;
+  const sql = "SELECT current_user::text AS name, rolsuper AS superuser FROM pg_catalog.pg_roles WHERE rolname = current_user";
+  const [app, admin] = await Promise.all(
+    [pool, adminPool].map((p) => p.query<{ name: string; superuser: boolean }>(sql)),
+  );
+  return !admin.rows[0].superuser && app.rows[0].name === admin.rows[0].name;
+}
+
+/**
+ * Return the schemas that have Stratum tables when public is not one of them,
+ * else an empty list.
+ */
+export async function schemasOutsidePublic({ pool, adminPool }: ReadinessOptions): Promise<string[]> {
+  const schemas = await readOnly(adminPool ?? pool, stratumSchemas);
+  return schemas.includes("public") ? [] : schemas;
+}
+
+async function adminLoginCheck(db: pg.Pool, control: string, shared: boolean): Promise<ReadinessResult> {
   const label = "Admin login";
   const res = await readOnly(db, (client) =>
     client.query<{ found: boolean }>("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1) AS found", [control]),
@@ -171,9 +200,11 @@ async function adminLoginCheck(db: pg.Pool, control: string): Promise<ReadinessR
     status: "fail",
     label,
     summary: "The admin login cannot act as the control role",
-    details: res.rows[0].found
-      ? issues
-      : [`The control role ${quoteIdent(control)} does not exist. Run: stratum db roles --apply (as a superuser)`],
+    details: !res.rows[0].found
+      ? [`The control role ${quoteIdent(control)} does not exist. Run: stratum db roles --apply (as a superuser)`]
+      : shared
+        ? [SEPARATE_LOGIN]
+        : issues,
   };
 }
 
@@ -244,12 +275,16 @@ export async function readinessChecks(options: ReadinessOptions): Promise<Readin
   let control = options.controlRole ?? STRATUM_CONTROL_ROLE;
   let me: { name: string; superuser: boolean; admin: boolean } | undefined;
   let setupError: string | undefined;
+  let shared = false;
   try {
+    shared = await sharesAppLogin(options);
     schemas = await schemasBelow20(db, await readOnly(db, stratumSchemas));
     await readOnly(db, async (client) => {
       const res = await client.query<{ role: string | null; name: string; superuser: boolean }>(
-        `SELECT (SELECT min(r::text) FROM pg_policies p, unnest(p.roles) r
-                  WHERE p.policyname = 'stratum_control_plane') AS role,
+        // The most frequent role, so that one changed policy does not decide it.
+        `SELECT (SELECT r::text FROM pg_policies p, unnest(p.roles) r
+                  WHERE p.policyname = 'stratum_control_plane' AND r <> 'public'
+                  GROUP BY r ORDER BY count(*) DESC, r LIMIT 1) AS role,
                 current_user::text AS name, rolsuper AS superuser
            FROM pg_roles WHERE rolname = current_user`,
       );
@@ -280,15 +315,18 @@ export async function readinessChecks(options: ReadinessOptions): Promise<Readin
   const items = (action: string, schema: string, found: string[]): Finding[] =>
     found.length === 0 ? [] : [{ action, items: found.map((f) => `schema ${quoteIdent(schema)}: ${f}`) }];
 
-  const adminRole = adminPool !== undefined && me && !me.superuser ? me.name : undefined;
+  const adminRole = adminPool !== undefined && me && !me.superuser && !shared ? me.name : undefined;
+  const apply = (schema: string) => applyAction(schema, control, options.controlRole !== undefined, adminRole);
 
   return [
     await perSchema("Migrations", "All 1.x migrations are applied", migrationFindings),
-    await needsLogin("Admin login", () => adminLoginCheck(db, control)),
+    await needsLogin("Admin login", () => adminLoginCheck(db, control, shared)),
     await needsLogin("Owner", () =>
       perSchema("Owner", "The admin login owns the Stratum tables", async (client, schema) => {
         const statements = await ownerStatements(client, schema);
-        return statements.length === 0 ? [] : [{ action: "Run as a superuser:", items: statements }];
+        if (statements.length === 0) return [];
+        if (!shared) return [{ action: "Run as a superuser:", items: statements }];
+        return items(SEPARATE_LOGIN, schema, [`${statements.length} Stratum table(s) with another owner`]);
       }),
     ),
     await perSchema("Integrity", "No object that Stratum did not create", async (client, schema) =>
@@ -298,11 +336,20 @@ export async function readinessChecks(options: ReadinessOptions): Promise<Readin
         await integrityProblems(client, schema),
       ),
     ),
-    await perSchema("Control role", "Applied", async (client, schema) =>
-      (await controlRoleApplied(client, schema))
-        ? []
-        : [{ action: applyAction(schema, control, options.controlRole !== undefined, adminRole), items: [] }],
-    ),
+    await perSchema("Control role", "Applied", async (client, schema) => {
+      const gaps = await controlPolicyGaps(client, schema, control);
+      if (gaps.length === 0) return [];
+      // db roles refuses a database whose policies name two control roles.
+      const drops = gaps
+        .filter((g) => g.otherRole)
+        .map((g) => ({
+          action:
+            "Run as a superuser first: " +
+            `DROP POLICY stratum_control_plane ON ${quoteIdent(schema)}.${quoteIdent(g.table)};`,
+          items: [],
+        }));
+      return [...drops, ...items(apply(schema), schema, [gaps.map((g) => g.table).join(", ")])];
+    }),
     await perSchema("Legacy switch", "Off", async (client, schema) => {
       await assertReadsEveryRow(client, schema, "stratum_security");
       return (await legacySwitchOn(client, schema)) ? [{ action: lockAction(schema), items: [] }] : [];
@@ -312,17 +359,19 @@ export async function readinessChecks(options: ReadinessOptions): Promise<Readin
       const found = await readOnly(db, async (client) =>
         legacyBypassReferences(client, await stratumSchemas(client)),
       );
+      const details =
+        found.length === 0
+          ? []
+          : ["Change or drop each one, so that it does not read app.bypass_rls or call stratum_legacy_bypass():", ...found];
+      let count = found.length;
+      for (const schema of schemas) {
+        const changed = await changedLegacyPolicies(db, schema);
+        if (changed.length > 0) details.push(apply(schema), ...changed);
+        count += changed.length;
+      }
       const label = "Policies";
-      if (found.length === 0) return { status: "pass", label, summary: "No policy or function uses the legacy path" };
-      return {
-        status: "fail",
-        label,
-        summary: `${found.length} object(s) use the legacy path`,
-        details: [
-          "Change or drop each one, so that it does not read app.bypass_rls or call stratum_legacy_bypass():",
-          ...found,
-        ],
-      };
+      if (count === 0) return { status: "pass", label, summary: "No policy or function uses the legacy path" };
+      return { status: "fail", label, summary: `${count} object(s) use the legacy path`, details };
     }),
     await perSchema("Legacy key hashes", "No active API key needs rotation", async (client, schema) => {
       // The key count is read first, so that a login that cannot read the keys
@@ -333,8 +382,13 @@ export async function readinessChecks(options: ReadinessOptions): Promise<Readin
           WHERE hash_version = 1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())`,
       );
       const { count } = res.rows[0];
-      if (count === 0 || !process.env.STRATUM_API_KEY_HMAC_SECRET) return [];
-      return items(`Rotate these keys: ${KEY_ROTATION_DOCS}`, schema, [`${count} active key(s) with a legacy hash`]);
+      if (count === 0) return [];
+      // The CLI cannot know whether the application has a secret.
+      const action = process.env.STRATUM_API_KEY_HMAC_SECRET
+        ? `Rotate these keys: ${KEY_ROTATION_DOCS}`
+        : "Set STRATUM_API_KEY_HMAC_SECRET to the value that the application uses, and run this command again. " +
+          "If the application has no secret, set one for it first";
+      return items(action, schema, [`${count} active key(s) with a legacy hash`]);
     }),
     await perSchema("Path column", "Nothing outside Stratum uses ancestry_ltree", async (client, schema) =>
       items(
