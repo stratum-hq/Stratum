@@ -13,8 +13,10 @@ export { STRATUM_TABLES } from "./stratum-tables.js";
 export { STRATUM_CONTROL_ROLE } from "./migration-sql.js";
 export { PINNED_SEARCH_PATH, pinnedQuery, schemaOfTable, withPinnedSearchPath } from "./pinned-query.js";
 export {
+  policyDifferences,
   stratumPolicyDrift,
   STRATUM_RLS_TABLES,
+  type PolicyDifference,
   type PolicyDriftOptions,
 } from "./stratum-policies.js";
 export {
@@ -30,15 +32,17 @@ export {
   RENAMED_MIGRATION_NAMES,
   ancestryLtreeDependents,
   changedLegacyPolicies,
-  controlPolicyGaps,
+  controlRoleBlockers,
+  controlRoleProblems,
   integrityProblems,
   legacyBypassReferences,
   legacySwitchOn,
+  membershipRevokes,
   migrationNames,
+  missingObjects,
   ownerStatements,
   readsEveryRow,
   stratumSchemas,
-  type ControlPolicyGap,
 } from "./readiness.js";
 export { withClient, withTransaction } from "./pool-helpers.js";
 export {

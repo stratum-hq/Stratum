@@ -259,7 +259,7 @@ describe("stratum doctor --target 2.0 on one schema", () => {
     expectFail(before, "Admin login");
     await su.query(/run: (GRANT .*;)/.exec(check(before.out, "Admin login"))![1]);
     const after = doctor(undefined, {}, args);
-    for (const statement of details(after.out, "Owner").filter((l) => l.startsWith("ALTER TABLE"))) {
+    for (const statement of details(after.out, "Owner").filter((l) => l.startsWith("ALTER "))) {
       await su.query(statement);
     }
     expectReady(args);

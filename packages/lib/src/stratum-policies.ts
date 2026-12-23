@@ -170,30 +170,65 @@ export interface PolicyDriftOptions {
 export async function stratumPolicyDrift(pool: pg.Pool, options: PolicyDriftOptions = {}): Promise<string[]> {
   const nsp = await schemaOfTable(pool);
   if (!nsp) return ["the tenants table was not found; run the Stratum migrations"];
-  return (await comparePolicies(pool, nsp, options)).issues;
+  return (await comparePolicies(pool, nsp, options, false)).map((d) => d.message);
 }
 
-/** A Stratum policy whose expressions are not the canonical ones. */
-export interface ChangedPolicy {
+/** One difference between the row-level security of a Stratum table and the canonical set. */
+export interface PolicyDifference {
   table: string;
-  name: string;
-  /** The USING and WITH CHECK expressions of the live policy. */
-  expressions: string;
+  /** "unknown" is a policy that is not from Stratum. */
+  kind: "table missing" | "rls" | "policy missing" | "policy changed" | "unknown policy";
+  /** The policy, for the kinds that concern one. */
+  policy?: string;
+  /** The USING and WITH CHECK expressions of a changed policy, unless they are the canonical ones. */
+  expressions?: string;
+  message: string;
 }
 
 /**
- * Return the Stratum policies of the schema `schema` whose expressions differ
- * from the canonical ones. It compares as stratumPolicyDrift() does.
+ * Return every difference between the row-level security of the Stratum
+ * tables of `schema` and the canonical set with the policies of
+ * `controlRole`. It compares as stratumPolicyDrift() does, with three
+ * differences: the control policies are always expected, a missing table is a
+ * difference, and a missing role, table or function makes each policy that
+ * needs it a difference and not an error.
  */
-export async function changedStratumPolicies(pool: pg.Pool, schema: string): Promise<ChangedPolicy[]> {
-  return (await comparePolicies(pool, schema, {})).changed;
+export async function policyDifferences(
+  pool: pg.Pool,
+  schema: string,
+  controlRole: string,
+): Promise<PolicyDifference[]> {
+  return comparePolicies(pool, schema, { controlRole }, true);
+}
+
+/**
+ * Return the policies of `expected` that the server can create for `schema`:
+ * the control role, tables and functions that they name exist.
+ */
+async function creatablePolicies(
+  client: pg.PoolClient,
+  schema: string,
+  control: string,
+  expected: readonly StratumPolicy[],
+): Promise<Set<StratumPolicy>> {
+  const named = (p: StratumPolicy): string[] => [...p.using.matchAll(/%1\$I\.(\w+)/g)].map((m) => m[1]);
+  const res = await client.query<{ role: boolean; names: string[] }>(
+    `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $2::text) AS role,
+            ARRAY(SELECT c.relname::text FROM pg_class c WHERE c.relnamespace = n.oid
+                  UNION SELECT p.proname::text FROM pg_proc p WHERE p.pronamespace = n.oid AND p.pronargs = 0) AS names
+       FROM pg_namespace n WHERE n.nspname = $1::text`,
+    [schema, control],
+  );
+  const { role, names } = res.rows[0];
+  return new Set(expected.filter((p) => (p.to !== "control" || role) && named(p).every((n) => names.includes(n))));
 }
 
 async function comparePolicies(
   pool: pg.Pool,
   nsp: string,
   options: PolicyDriftOptions,
-): Promise<{ issues: string[]; changed: ChangedPolicy[] }> {
+  strict: boolean,
+): Promise<PolicyDifference[]> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -201,7 +236,7 @@ async function comparePolicies(
     const ns = await client.query<{ control: string | null }>(
       `SELECT (SELECT min(r::text) FROM pg_policies p, unnest(p.roles) r WHERE p.policyname = 'stratum_control_plane') AS control`,
     );
-    const applied = ns.rows[0].control !== null;
+    const applied = strict || ns.rows[0].control !== null;
     const control = options.controlRole ?? ns.rows[0].control ?? STRATUM_CONTROL_ROLE;
     const expected = stratumPolicies().filter((p) => applied || p.to !== "control");
 
@@ -215,8 +250,7 @@ async function comparePolicies(
         [namespace, STRATUM_RLS_TABLES],
       );
 
-    const issues: string[] = [];
-    const changed: ChangedPolicy[] = [];
+    const found: PolicyDifference[] = [];
     const flags = await client.query<{ relname: string; on: boolean; forced: boolean }>(
       `SELECT c.relname, c.relrowsecurity AS on, c.relforcerowsecurity AS forced FROM pg_class c
         WHERE c.relnamespace = (SELECT n.oid FROM pg_namespace n WHERE n.nspname = $1::text) AND c.relname = ANY ($2::text[])`,
@@ -227,7 +261,11 @@ async function comparePolicies(
       // without FORCE, so that its owner's definer function can read it.
       const forceExpected = applied || f.relname !== "stratum_security";
       if (!f.on || (forceExpected && !f.forced)) {
-        issues.push(`${f.relname}: row-level security is not enabled${forceExpected ? " and forced" : ""}`);
+        found.push({
+          table: f.relname,
+          kind: "rls",
+          message: `${f.relname}: row-level security is not enabled${forceExpected ? " and forced" : ""}`,
+        });
       }
     }
     const live = (await policyQuery(nsp)).rows;
@@ -240,12 +278,19 @@ async function comparePolicies(
         GROUP BY c.relname`,
       [nsp, STRATUM_RLS_TABLES],
     );
+    const present = new Set(columns.rows.map((t) => t.relname));
+    if (strict) {
+      for (const table of STRATUM_RLS_TABLES.filter((t) => !present.has(t))) {
+        found.push({ table, kind: "table missing", message: `${table}: the table is missing` });
+      }
+    }
+    const creatable = strict ? await creatablePolicies(client, nsp, control, expected) : new Set(expected);
     for (const t of columns.rows) {
       await client.query(`CREATE TEMP TABLE pg_temp."${t.relname}" (${t.cols}) ON COMMIT DROP`);
     }
     for (const p of expected) {
-      if (!columns.rows.some((t) => t.relname === p.table)) continue;
-      const to = p.to === "control" ? ` AS PERMISSIVE FOR ALL TO "${control}"` : ` FOR ${p.cmd}`;
+      if (!present.has(p.table) || !creatable.has(p)) continue;
+      const to = p.to === "control" ? ` AS PERMISSIVE FOR ALL TO ${quoteIdentifier(control)}` : ` FOR ${p.cmd}`;
       const check = p.check === null ? "" : ` WITH CHECK (${inSchema(p.check, nsp)})`;
       await client.query(`CREATE POLICY ${p.name} ON pg_temp."${p.table}"${to} USING (${inSchema(p.using, nsp)})${check}`);
     }
@@ -254,10 +299,20 @@ async function comparePolicies(
 
     const key = (r: { tbl: string; name: string }) => `${r.tbl}.${r.name}`;
     const liveByKey = new Map(live.map((r) => [key(r), r]));
+    const missing = (table: string, policy: string) =>
+      found.push({ table, policy, kind: "policy missing", message: `${table}: policy ${policy} is missing` });
+    const changed = (l: { tbl: string; name: string; qual: string | null; chk: string | null }, sameText: boolean) =>
+      found.push({
+        table: l.tbl,
+        policy: l.name,
+        kind: "policy changed",
+        expressions: sameText ? undefined : `${l.qual ?? ""} ${l.chk ?? ""}`,
+        message: `${l.tbl}: policy ${l.name} differs from the Stratum policy`,
+      });
     for (const c of canonical) {
       const l = liveByKey.get(key(c));
       if (!l) {
-        issues.push(`${c.tbl}: policy ${c.name} is missing`);
+        missing(c.tbl, c.name);
         continue;
       }
       liveByKey.delete(key(c));
@@ -267,13 +322,28 @@ async function comparePolicies(
         l.roles.join(",") !== c.roles.join(",") ||
         l.qual !== c.qual ||
         l.chk !== c.chk;
-      if (differs) issues.push(`${c.tbl}: policy ${c.name} differs from the Stratum policy`);
-      if (l.qual !== c.qual || l.chk !== c.chk) {
-        changed.push({ table: c.tbl, name: c.name, expressions: `${l.qual ?? ""} ${l.chk ?? ""}` });
+      if (differs) changed(l, l.qual === c.qual && l.chk === c.chk);
+    }
+    // Nothing can show that a policy without its canonical form is correct.
+    for (const p of expected) {
+      if (!present.has(p.table) || creatable.has(p)) continue;
+      const l = liveByKey.get(`${p.table}.${p.name}`);
+      if (l) {
+        liveByKey.delete(key(l));
+        changed(l, false);
+      } else {
+        missing(p.table, p.name);
       }
     }
-    for (const l of liveByKey.values()) issues.push(`${l.tbl}: policy ${l.name} is not a Stratum policy`);
-    return { issues, changed };
+    for (const l of liveByKey.values()) {
+      found.push({
+        table: l.tbl,
+        policy: l.name,
+        kind: "unknown policy",
+        message: `${l.tbl}: policy ${l.name} is not a Stratum policy`,
+      });
+    }
+    return found;
   } finally {
     await client.query("ROLLBACK").catch(() => undefined);
     client.release();

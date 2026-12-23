@@ -11,13 +11,7 @@ import {
 import { DEFAULT_CONTROL_ROLE, evaluatePolicies, type PolicyRow } from "../utils/policy-check.js";
 import { roleModelChecks } from "../utils/role-model.js";
 import { patchedPostgresCheck } from "../utils/patched-postgres.js";
-import {
-  SEPARATE_LOGIN,
-  isMigratedTo20,
-  readinessChecks,
-  schemasOutsidePublic,
-  sharesAppLogin,
-} from "./readiness.js";
+import { isMigratedTo20, readinessChecks, replacementForAdminGrant, schemasOutsidePublic } from "./readiness.js";
 import { ansi } from "../utils/log.js";
 
 // ── ANSI Colors (none when NO_COLOR is set) ──────────────────────────
@@ -765,10 +759,10 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
 
       // d2. Control-role hardening and the role model (migration 032)
       const roleModel = await checkRoleModel(pool, adminPool, controlRole);
-      // With --target, print no GRANT that would name the application login.
-      const shared = target !== undefined && (await sharesAppLogin({ pool, adminPool }).catch(() => false));
+      // With --target, print no GRANT that would give a right to the application login.
+      const instead = target === undefined ? undefined : await replacementForAdminGrant({ pool, adminPool });
       results.push(
-        ...roleModel.map((c) => (shared && c.label === "Admin role" && c.details ? { ...c, details: [SEPARATE_LOGIN] } : c)),
+        ...roleModel.map((c) => (instead && c.label === "Admin role" && c.details ? { ...c, details: instead } : c)),
       );
 
       // e. Missing indexes

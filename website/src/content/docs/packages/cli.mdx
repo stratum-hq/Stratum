@@ -106,13 +106,13 @@ Run it with the admin login. Each failed check prints the action that repairs it
 
 | Check | Fails when | Action in the output |
 |---|---|---|
-| Migrations | A 1.x migration is missing, or a name in `_migrations` is not known | Run the migrations of 1.11, or use a newer release |
+| Migrations | A 1.x migration is missing, a name in `_migrations` is not known, or a Stratum table or function of a recorded migration is missing | Run the migrations of 1.11, use a newer release, or restore the object from a backup |
 | Admin login | The login is not a superuser and not a member of the control role | The `GRANT` statement |
-| Owner | The login is not a superuser and not a member of the owner of each Stratum table | The statements that change the owner |
+| Owner | The login is not a superuser and not a member of the owner of each Stratum table and function | The statements that change the owner |
 | Integrity | The integrity check of `db roles` finds an object | The list of the objects |
-| Control role | A Stratum table does not have the policy `stratum_control_plane` for the control role | The names of the tables, and `stratum db roles --apply` |
+| Control role | The row-level security of a Stratum table, or a function or right of the control role, is not as `stratum db roles --apply` creates it. The check also fails when the login of `--database-url` is the control role or a member of it | The names of the tables, the statements to run first, and `stratum db roles --apply` |
 | Legacy switch | The switch is on | `stratum db lock` |
-| Policies | A policy or function that the Stratum migrations did not create reads `app.bypass_rls` or calls `stratum_legacy_bypass()` | The names of the policies and functions. For a changed Stratum policy, `stratum db roles --apply` |
+| Policies | A policy or function that the Stratum migrations did not create reads `app.bypass_rls` or calls `stratum_legacy_bypass()` | The names of the policies, the functions, and other objects that use the function, such as views. For a changed Stratum policy, `stratum db roles --apply` |
 | Legacy key hashes | An active API key has a legacy hash | The number of keys, and the link to the rotation steps. Without the variable, the action is to set it |
 | Path column | An object outside Stratum depends on `tenants.ancestry_ltree` | The names of the objects |
 | Server version | The server is older than PostgreSQL 16 | Upgrade the server |
@@ -122,12 +122,15 @@ Run it with the admin login. Each failed check prints the action that repairs it
 - The checks cover each schema that has Stratum tables, and the output names the schema. The check of the policies covers all schemas of the database.
 - A check that cannot run fails. With the application login alone, `doctor` cannot read the API keys or the webhooks: pass `--admin-database-url`.
 - Set `STRATUM_API_KEY_HMAC_SECRET` as the application has it. Without it, `doctor` cannot know if the application has a secret, so an active key with a legacy hash fails the check.
-- The admin login must be a login of its own. If `--admin-database-url` has the login of `--database-url`, `doctor` prints no `GRANT` and no owner change for it. See [Hardening: separate admin and app roles](/guides/hardening-roles/).
+- The admin login must be a login of its own. `doctor` prints no `GRANT` and no owner change that would give a right to the login of `--database-url`. If you pass only `--database-url`, it tells you to pass `--admin-database-url`. See [Hardening: separate admin and app roles](/guides/hardening-roles/).
+- Do the printed actions from top to bottom, then run the command again. A check can say that you must repair the control role first.
+- The checks of the legacy switch, the API keys and the webhooks pass only when the login can read every row of the table.
+- A policy that is not from Stratum does not fail the check of the control role. `stratum db roles --apply` drops each policy on a Stratum table that is not from Stratum.
 - A Stratum policy that somebody changed to read `app.bypass_rls` fails the check of the policies.
 - The checks before this section read the `public` schema. With `--target 2.0`, if `public` has no Stratum tables and another schema has them, `doctor` does not do those checks and prints one line that says so.
 - Node.js is the version that runs the CLI. Check the version that runs your application too.
 - PostgreSQL does not record that the body of a function, or a query of your application, uses a column. Search both for `ancestry_ltree`.
-- The readiness checks change nothing. They read in read-only transactions. To compare the Stratum policies, they create temporary tables in a transaction that they roll back, so the login needs the `TEMP` privilege.
+- The readiness checks change nothing. They read in read-only transactions. To compare the Stratum policies, they create temporary tables in a transaction that they roll back, so the login needs the `TEMPORARY` privilege on the database. Without it, `doctor` prints the `GRANT` statement.
 - On a database that is on the 2.0 schema, `--target 2.0` says that the database is migrated and exits with code 0.
 - An unknown target exits with code 2.
 

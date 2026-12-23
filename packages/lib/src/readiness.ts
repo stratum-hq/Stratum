@@ -9,9 +9,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import type pg from "pg";
-import { integrityChecksPlpgsql, STRATUM_FUNCTIONS } from "./role-model.js";
+import { integrityChecksPlpgsql, STRATUM_FUNCTION_BODY_MD5, STRATUM_FUNCTIONS } from "./role-model.js";
 import { quoteIdentifier } from "./pinned-query.js";
-import { changedStratumPolicies, stratumPolicies } from "./stratum-policies.js";
+import { STRATUM_RLS_TABLES, stratumPolicies, type PolicyDifference } from "./stratum-policies.js";
 import { STRATUM_TABLES } from "./stratum-tables.js";
 
 /** Migration names that an earlier 1.x release recorded and no file has now. */
@@ -35,20 +35,36 @@ export function migrationNames(): string[] {
     .sort();
 }
 
+function migrationText(name: string): string {
+  return fs.readFileSync(path.resolve(__dirname, "migrations", name), "utf8");
+}
+
 /**
  * Return the schemas that have Stratum tables, in name order.
  *
  * A schema counts when its table tenants has the tree and isolation columns of
- * Stratum, so a table of the application with the name tenants does not.
+ * Stratum, so a table of the application with the name tenants does not. A
+ * schema without that table also counts when it has another object that only
+ * Stratum creates, so that a lost table tenants does not hide the schema.
  */
 export async function stratumSchemas(db: pg.ClientBase): Promise<string[]> {
   const res = await db.query<{ schema: string }>(
     `SELECT n.nspname::text AS schema
-       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE c.relname = 'tenants' AND c.relkind IN ('r', 'p') AND c.relpersistence <> 't'
-        AND (SELECT count(*) FROM pg_attribute a
-              WHERE a.attrelid = c.oid AND NOT a.attisdropped
-                AND a.attname IN ('parent_id', 'ancestry_path', 'isolation_strategy')) = 3
+       FROM pg_namespace n
+      WHERE n.nspname NOT LIKE 'pg\\_%' AND (
+        EXISTS (
+          SELECT 1 FROM pg_class c
+           WHERE c.relnamespace = n.oid AND c.relname = 'tenants' AND c.relkind IN ('r', 'p')
+             AND (SELECT count(*) FROM pg_attribute a
+                   WHERE a.attrelid = c.oid AND NOT a.attisdropped
+                     AND a.attname IN ('parent_id', 'ancestry_path', 'isolation_strategy')) = 3)
+        OR EXISTS (SELECT 1 FROM pg_class c
+                    WHERE c.relnamespace = n.oid AND c.relname = 'stratum_security' AND c.relkind IN ('r', 'p'))
+        OR EXISTS (SELECT 1 FROM pg_proc p WHERE p.pronamespace = n.oid
+                    AND p.proname IN ('stratum_apply_control_role', 'stratum_legacy_bypass', 'stratum_subtree_tenant_ids'))
+        OR (SELECT count(*) FROM pg_class c
+             WHERE c.relnamespace = n.oid AND c.relkind IN ('r', 'p')
+               AND c.relname IN ('config_entries', 'permission_policies')) = 2)
       ORDER BY 1`,
   );
   return res.rows.map((r) => r.schema);
@@ -77,8 +93,10 @@ END $integrity$`);
 }
 
 /**
- * Return one ALTER TABLE statement for each Stratum table of `schema` whose
- * owner the login is not a member of. Empty for a superuser.
+ * Return one ALTER statement for each Stratum table of `schema` whose owner
+ * the login is not a member of, and for each such function that the control
+ * role does not own by design: 2.0 changes or drops both. Empty for a
+ * superuser.
  */
 export async function ownerStatements(db: pg.ClientBase, schema: string): Promise<string[]> {
   const res = await db.query<{ statement: string }>(
@@ -87,61 +105,147 @@ export async function ownerStatements(db: pg.ClientBase, schema: string): Promis
       WHERE me.rolname = current_user AND NOT me.rolsuper
         AND n.nspname = $1::text AND c.relname = ANY ($2::text[]) AND c.relkind IN ('r', 'p')
         AND NOT pg_has_role(current_user, c.relowner, 'USAGE')
-      ORDER BY c.relname`,
-    [schema, [...STRATUM_TABLES]],
+     UNION ALL
+     SELECT format('ALTER FUNCTION %I.%I(%s) OWNER TO %I;', n.nspname, p.proname, oidvectortypes(p.proargtypes), current_user)
+       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace, pg_roles me
+      WHERE me.rolname = current_user AND NOT me.rolsuper
+        AND n.nspname = $1::text AND p.proname = ANY ($3::text[])
+        AND NOT pg_has_role(current_user, p.proowner, 'USAGE')
+      ORDER BY 1`,
+    [schema, [...STRATUM_TABLES], Object.keys(STRATUM_FUNCTION_BODY_MD5)],
   );
   return res.rows.map((r) => r.statement);
 }
 
-/** A Stratum table that the policy of the control role does not cover. */
-export interface ControlPolicyGap {
-  table: string;
-  /** True when the policy exists, but for another role. */
-  otherRole: boolean;
+/** Return the text of the newest migration that defines stratum_apply_control_role(). */
+function controlRoleMigration(): string {
+  const texts = migrationNames().map(migrationText);
+  return texts.filter((t) => t.includes("FUNCTION stratum_apply_control_role(")).pop() as string;
 }
 
 /**
- * Return each Stratum table of `schema` that should have the policy
- * stratum_control_plane for `controlRole` only, and does not.
+ * Return what stratum_apply_control_role() gives `schema` besides the
+ * policies, and what is not there: its functions, with the body, the settings
+ * and the owner, and the rights of the control role on the Stratum tables and
+ * on the schema.
  */
-export async function controlPolicyGaps(
+export async function controlRoleProblems(
   db: pg.ClientBase,
   schema: string,
   controlRole: string,
-): Promise<ControlPolicyGap[]> {
-  const tables = stratumPolicies()
-    .filter((p) => p.to === "control")
-    .map((p) => p.table);
-  const res = await db.query<ControlPolicyGap>(
-    `SELECT c.relname::text AS table, p.oid IS NOT NULL AS "otherRole"
-       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-       LEFT JOIN pg_policy p ON p.polrelid = c.oid AND p.polname = 'stratum_control_plane'
-      WHERE n.nspname = $1::text AND c.relname = ANY ($2::text[]) AND c.relkind IN ('r', 'p')
-        AND (p.oid IS NULL OR p.polroles <> ARRAY(SELECT oid FROM pg_roles WHERE rolname = $3::text))
-      ORDER BY c.relname`,
-    [schema, tables, controlRole],
+): Promise<string[]> {
+  const templates = [
+    ...controlRoleMigration().matchAll(
+      /CREATE OR REPLACE FUNCTION %1\$I\.(\w+)\(\)([\s\S]*?)AS \$body\$([\s\S]*?)\$body\$/g,
+    ),
+  ];
+  const problems: string[] = [];
+  for (const [, name, header, body] of templates) {
+    const res = await db.query<{ same: boolean }>(
+      `SELECT p.prosrc = format($3::text, $1::text, $4::text)
+              AND p.prosecdef = $5::boolean AND p.provolatile = $6::"char"
+              AND p.proconfig IS NOT DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']
+              AND pg_get_userbyid(p.proowner) = $4::text AS same
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = $1::text AND p.proname = $2::text AND p.pronargs = 0`,
+      [schema, name, body, controlRole, header.includes("SECURITY DEFINER"), header.includes("STABLE") ? "s" : "v"],
+    );
+    if (res.rows.length === 0) problems.push(`function ${name} is missing`);
+    else if (!res.rows[0].same) problems.push(`function ${name} is not as Stratum creates it for the control role`);
+  }
+  const rights = await db.query<{ what: string }>(
+    `SELECT format('the control role has no %s right on %s', x.priv, c.relname) AS what
+       FROM pg_roles r, pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace,
+            unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS x(priv)
+      WHERE r.rolname = $2::text AND n.nspname = $1::text AND c.relname = ANY ($3::text[]) AND c.relkind IN ('r', 'p')
+        AND NOT has_table_privilege(r.oid, c.oid, x.priv)
+     UNION ALL
+     SELECT format('the control role has no %s right on the schema', x.priv)
+       FROM pg_roles r, pg_namespace n, unnest(ARRAY['USAGE', 'CREATE']) AS x(priv)
+      WHERE r.rolname = $2::text AND n.nspname = $1::text AND NOT has_schema_privilege(r.oid, n.oid, x.priv)
+     ORDER BY 1`,
+    [schema, controlRole, [...STRATUM_RLS_TABLES]],
   );
-  return res.rows;
+  return [...problems, ...rights.rows.map((r) => r.what)];
 }
 
 /**
- * Return the Stratum policies of `schema` that somebody changed so that they
- * read app.bypass_rls or call stratum_legacy_bypass().
- *
- * It takes a pool, because it creates temporary tables in its own
- * transaction, which it rolls back. The login needs the TEMP privilege.
+ * Return the statements that a superuser runs before the control role can be
+ * applied to any schema of the database. stratum_apply_control_role() refuses
+ * a control role that can log in, and a database whose policies name another
+ * control role.
  */
-export async function changedLegacyPolicies(pool: pg.Pool, schema: string): Promise<string[]> {
+export async function controlRoleBlockers(db: pg.ClientBase, controlRole: string): Promise<string[]> {
+  const res = await db.query<{ statement: string }>(
+    `SELECT format('ALTER ROLE %I NOLOGIN NOSUPERUSER NOBYPASSRLS;', rolname) AS statement
+       FROM pg_roles WHERE rolname = $1::text AND (rolcanlogin OR rolsuper OR rolbypassrls)
+     UNION ALL
+     (SELECT format('DROP POLICY stratum_control_plane ON %I.%I;', n.nspname, c.relname)
+        FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE p.polname = 'stratum_control_plane'
+         AND p.polroles <> ARRAY(SELECT oid FROM pg_roles WHERE rolname = $1::text)
+       ORDER BY n.nspname, c.relname)`,
+    [controlRole],
+  );
+  return res.rows.map((r) => r.statement);
+}
+
+/**
+ * Return the statements that end the membership of the login `member` in
+ * `role`, direct or through another role. Empty when it is not a member, or
+ * when it is a superuser.
+ */
+export async function membershipRevokes(db: pg.ClientBase, member: string, role: string): Promise<string[]> {
+  // Since PostgreSQL 16, a REVOKE without the grantor does not find the grant of another role.
+  const res = await db.query<{ statement: string }>(
+    `SELECT format('REVOKE %I FROM %I%s;', g.rolname, m.rolname,
+              CASE WHEN current_setting('server_version_num')::int >= 160000
+                   THEN format(' GRANTED BY %I', pg_get_userbyid(a.grantor)) ELSE '' END) AS statement
+       FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member, pg_roles t
+      WHERE m.rolname = $1::text AND NOT m.rolsuper AND t.rolname = $2::text
+        AND (g.oid = t.oid OR pg_has_role(g.oid, t.oid, 'MEMBER'))
+      ORDER BY 1`,
+    [member, role],
+  );
+  return res.rows.map((r) => r.statement);
+}
+
+/**
+ * Return the Stratum tables of `schema` that do not exist, and the Stratum
+ * functions that `db roles` does not create and that do not exist. An object
+ * of a migration in `unapplied` is not in the list, because that migration
+ * creates it.
+ */
+export async function missingObjects(
+  db: pg.ClientBase,
+  schema: string,
+  unapplied: readonly string[],
+): Promise<string[]> {
+  const res = await db.query<{ tables: string[]; functions: string[] }>(
+    `SELECT ARRAY(SELECT t FROM unnest($2::text[]) t WHERE NOT EXISTS (
+              SELECT 1 FROM pg_class c WHERE c.relnamespace = n.oid AND c.relname = t AND c.relkind IN ('r', 'p'))) AS tables,
+            ARRAY(SELECT f FROM unnest($3::text[]) f WHERE NOT EXISTS (
+              SELECT 1 FROM pg_proc p WHERE p.pronamespace = n.oid AND p.proname = f)) AS functions
+       FROM pg_namespace n WHERE n.nspname = $1::text`,
+    [schema, [...STRATUM_TABLES], Object.keys(STRATUM_FUNCTION_BODY_MD5)],
+  );
+  const pending = unapplied.map(migrationText).join("\n");
+  const created = (kind: string, name: string): boolean =>
+    new RegExp(`CREATE (OR REPLACE )?${kind} (IF NOT EXISTS )?${name}\\b`, "i").test(pending);
+  const { tables, functions } = res.rows[0];
+  return [
+    ...tables.filter((t) => !created("TABLE", t)).map((t) => `table ${t}`),
+    ...functions.filter((f) => !created("FUNCTION", f)).map((f) => `function ${f}`),
+  ];
+}
+
+/** Return the changed Stratum policies in `differences` that use the legacy path. */
+export function changedLegacyPolicies(schema: string, differences: readonly PolicyDifference[]): string[] {
   const shown = /^[a-z_][a-z0-9_]*$/.test(schema) ? schema : quoteIdentifier(schema);
-  // Without the function of migration 032, no canonical policy can exist.
-  const migrated = await pool.query<{ found: boolean }>("SELECT pg_catalog.to_regprocedure($1) IS NOT NULL AS found", [
-    `${quoteIdentifier(schema)}.stratum_legacy_bypass()`,
-  ]);
-  if (!migrated.rows[0]?.found) return [];
   const pattern = new RegExp(LEGACY_BYPASS_PATTERN, "i");
-  return (await changedStratumPolicies(pool, schema))
-    .filter((p) => pattern.test(p.expressions))
-    .map((p) => `policy ${p.name} on ${shown}.${p.table}`);
+  return differences
+    .filter((d) => d.kind === "policy changed" && pattern.test(d.expressions ?? ""))
+    .map((d) => `policy ${d.policy} on ${shown}.${d.table}`);
 }
 
 /**
@@ -181,7 +285,8 @@ export async function legacySwitchOn(db: pg.ClientBase, schema: string): Promise
 /**
  * Return each policy and function of the database that the Stratum migrations
  * did not create and that reads app.bypass_rls or calls
- * stratum_legacy_bypass().
+ * stratum_legacy_bypass(), and each other object, such as a view, that
+ * depends on that function: 2.0 removes it.
  *
  * @param schemas - The schemas that have Stratum tables.
  */
@@ -196,8 +301,9 @@ export async function legacyBypassReferences(db: pg.ClientBase, schemas: readonl
     [LEGACY_BYPASS_PATTERN],
   );
   // A function with a SQL-standard body has an empty prosrc.
-  const functions = await db.query<{ schema: string; name: string; what: string }>(
-    `SELECT n.nspname::text AS schema, p.proname::text AS name, 'function ' || p.oid::regprocedure::text AS what
+  const functions = await db.query<{ schema: string; name: string; args: string; what: string }>(
+    `SELECT n.nspname::text AS schema, p.proname::text AS name, oidvectortypes(p.proargtypes) AS args,
+            'function ' || p.oid::regprocedure::text AS what
        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_temp\\_%'
         AND p.prokind IN ('f', 'p')
@@ -205,11 +311,29 @@ export async function legacyBypassReferences(db: pg.ClientBase, schemas: readonl
       ORDER BY 3`,
     [LEGACY_BYPASS_PATTERN],
   );
+  const dependents = await db.query<{ what: string }>(
+    `SELECT DISTINCT CASE
+              WHEN w.rulename = '_RETURN' THEN
+                CASE v.relkind WHEN 'm' THEN 'materialized view ' ELSE 'view ' END || w.ev_class::regclass::text
+              ELSE pg_describe_object(d.classid, d.objid, d.objsubid)
+            END AS what
+       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+       JOIN pg_depend d ON d.refclassid = 'pg_proc'::regclass AND d.refobjid = p.oid
+       LEFT JOIN pg_rewrite w ON d.classid = 'pg_rewrite'::regclass AND w.oid = d.objid
+       LEFT JOIN pg_class v ON v.oid = w.ev_class
+      WHERE n.nspname = ANY ($1::text[]) AND p.proname = 'stratum_legacy_bypass' AND p.pronargs = 0
+        AND d.classid NOT IN ('pg_policy'::regclass, 'pg_proc'::regclass)
+      ORDER BY 1`,
+    [[...schemas]],
+  );
+  // An overload of a Stratum function is not from Stratum.
+  const signature = (name: string): string => (name === "stratum_apply_control_role" ? "text, text" : "");
   const stratum = new Set(schemas);
   const canonical = new Set(stratumPolicies().map((p) => `${p.table}.${p.name}`));
   return [
     ...policies.rows.filter((r) => !(stratum.has(r.schema) && canonical.has(`${r.table}.${r.name}`))),
-    ...functions.rows.filter((r) => !(stratum.has(r.schema) && STRATUM_FUNCTIONS.includes(r.name))),
+    ...functions.rows.filter((r) => !(stratum.has(r.schema) && STRATUM_FUNCTIONS.includes(r.name) && r.args === signature(r.name))),
+    ...dependents.rows,
   ].map((r) => r.what);
 }
 
