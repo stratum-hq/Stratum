@@ -284,5 +284,49 @@ function isolationSuite(strategy: "collection" | "database"): void {
         ].sort(),
       );
     }, 120_000);
+
+    it("runs db:init again after a complete run, and keeps the access to provisioned tenants", () => {
+      fs.writeFileSync(path.join(dir, "inspect.ts"), INSPECT);
+      const inspect = () => parsed(run("npx", ["tsx", "--env-file=.env", "inspect.ts"], dir), "INSPECT");
+      const before = inspect();
+      run("npm", ["run", "db:init"], dir);
+      expect(inspect()).toEqual(before);
+    }, 120_000);
+
+    it("runs db:init again after a run that created the role but not the user", () => {
+      const env = fs.readFileSync(path.join(dir, ".env"), "utf8");
+      const appUri = new URL(env.match(/^MONGODB_URI=(.*)$/m)![1]);
+      appUri.username = `${dbName}_partial`;
+      const password = appUri.password;
+      const dbInit = () =>
+        spawnSync("npm", ["run", "db:init"], {
+          cwd: dir,
+          encoding: "utf8",
+          env: { ...CHILD_ENV, MONGODB_URI: appUri.toString() },
+        });
+      try {
+        // MongoDB refuses a user without a password, after the script created the role.
+        appUri.password = "";
+        const failed = dbInit();
+        expect(failed.status, failed.stdout + failed.stderr).not.toBe(0);
+
+        appUri.password = password;
+        const again = dbInit();
+        expect(again.status, again.stdout + again.stderr).toBe(0);
+        fs.writeFileSync(path.join(dir, "inspect.ts"), INSPECT);
+        const res = spawnSync("npx", ["tsx", "--env-file=.env", "inspect.ts"], {
+          cwd: dir,
+          encoding: "utf8",
+          env: { ...CHILD_ENV, MONGODB_URI: appUri.toString() },
+        });
+        expect(parsed(res.stdout, "INSPECT")).toMatchObject({
+          roles: [{ role: appUri.username, db: "admin" }],
+          privileges: expect.arrayContaining([`${dbName}_routing.tenants: find`]),
+        });
+      } finally {
+        const args = ["no_root_user", appUri.username, appUri.searchParams.get("authSource") ?? dbName];
+        spawnSync("npx", ["tsx", "drop.ts", ...args], { cwd: dir, encoding: "utf8", env: serverEnv });
+      }
+    }, 120_000);
   });
 }

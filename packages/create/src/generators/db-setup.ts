@@ -955,7 +955,8 @@ const DATA_ACTIONS = ${MONGO_DATA_ACTIONS};`;
 /** scripts/db-init.mjs of the MongoDB presets: creates the app user as the admin user. */
 function mongoDbInitScript(collection: boolean): string {
   return `// Creates the app user in MONGODB_URI, as the admin user in MONGODB_ADMIN_URI.
-// Run it once, after the database starts: npm run db:init
+// Run it after the database starts: npm run db:init. You can run it again: it
+// keeps a role and a user that exist, and adds what is missing.
 //
 // The app user gets a role of its own. It reads the routing records, which
 // npm run tenant:provision keeps, and ${collection ? "it reads and writes the tenants' collections\n// in the app's database" : "it reads and writes each tenant's database,\n// which npm run tenant:provision grants it"}. It cannot drop or rename anything or
@@ -967,29 +968,36 @@ ${MONGO_SCRIPT_SETTINGS}
 const admin = await mongoose.createConnection(process.env.MONGODB_ADMIN_URI).asPromise();
 try {
   // A role that names other databases must be defined in admin.
-  await admin.useDb("admin").db.command({
-    createRole: appUser,
-    privileges: [
-      { resource: { db: routingDb, collection: "tenants" }, actions: ["find"] },${
-        collection
-          ? `
-      { resource: { db: appDb, collection: "" }, actions: DATA_ACTIONS },`
-          : ""
-      }
-    ],
-    roles: [],
-  });
-  await admin.useDb(authDb).db.command({
-    createUser: appUser,
-    pwd: decodeURIComponent(appUri.password),
-    roles: [{ role: appUser, db: "admin" }],
-  });
+  const adminDb = admin.useDb("admin").db;
+  const privileges = [
+    { resource: { db: routingDb, collection: "tenants" }, actions: ["find"] },${
+      collection
+        ? `
+    { resource: { db: appDb, collection: "" }, actions: DATA_ACTIONS },`
+        : ""
+    }
+  ];
+  const { roles } = await adminDb.command({ rolesInfo: appUser });
+  if (roles.length === 0) {
+    await adminDb.command({ createRole: appUser, privileges, roles: [] });
+  } else {
+    // A grant keeps the other privileges of the role, such as those of tenant:provision.
+    await adminDb.command({ grantPrivilegesToRole: appUser, privileges });
+  }
+  const { users } = await admin.useDb(authDb).db.command({ usersInfo: appUser });
+  if (users.length === 0) {
+    await admin.useDb(authDb).db.command({
+      createUser: appUser,
+      pwd: decodeURIComponent(appUri.password),
+      roles: [{ role: appUser, db: "admin" }],
+    });
+  }
   // Each tenant ID and each slug is recorded once.
   await admin.useDb(routingDb).db.collection("tenants").createIndex({ slug: 1 }, { unique: true });
 } finally {
   await admin.close();
 }
-console.log(\`Created the app user \${appUser}\`);
+console.log(\`The app user \${appUser} is ready\`);
 `;
 }
 
