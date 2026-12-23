@@ -3,7 +3,7 @@ import path from "node:path";
 import pg from "pg";
 import { withClient } from "./pool-helpers.js";
 import { assertRoleName, isSuperuser, migrationSql, setApplyControlRole, setControlRole } from "./migration-sql.js";
-import { assertRoleSubjectToRls, is20Schema, log20Schema } from "./migrate.js";
+import { assertRoleSubjectToRls, find20Migration, log20Schema } from "./migrate.js";
 
 export interface MigrateSchemasOptions {
   pool: pg.Pool;
@@ -125,9 +125,10 @@ async function migrateSchema(
       await client.query(`SET LOCAL search_path = ${quoted}, public`);
 
       // In the transaction of each file, because the lock is free between two files.
-      if (await is20Schema(client, schema)) {
+      const found = await find20Migration(client, schema);
+      if (found) {
         await client.query("COMMIT");
-        log20Schema(schema);
+        log20Schema(schema, found);
         return;
       }
 

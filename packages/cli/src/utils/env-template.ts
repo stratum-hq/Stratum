@@ -38,7 +38,8 @@ STRATUM_ENCRYPTION_KEY=${encryptionKey}
 STRATUM_HKDF_SALT=${hkdfSalt}
 STRATUM_API_KEY_HMAC_SECRET=${hmacSecret}
 # The control plane then refuses API keys with a legacy SHA-256 hash, as 2.0
-# does. If your database already has such keys, rotate them first. In your own
-# code, pass allowLegacyKeyHashes: false to new Stratum().
+# does. If your database already has such keys, rotate them first.
+# @stratum-hq/lib does not read this variable: pass allowLegacyKeyHashes: false
+# to new Stratum(), as the code from "stratum init" does.
 STRATUM_ALLOW_LEGACY_KEY_HASHES=false`;
 }

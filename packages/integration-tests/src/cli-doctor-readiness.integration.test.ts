@@ -565,6 +565,7 @@ describe("stratum doctor --target 2.0 on a migrated database", () => {
   it("says that the database is migrated and exits with 0", async () => {
     for (const schema of ["public", TENANT_SCHEMA, ODD_SCHEMA]) {
       await su.query(`INSERT INTO ${quote(schema)}._migrations (name) VALUES ('100_schema_20.sql')`);
+      await su.query(`ALTER TABLE ${quote(schema)}.tenants DROP COLUMN ancestry_ltree CASCADE`);
     }
     const run = doctor();
     expect(run.out).toContain("The database is migrated to 2.0.");

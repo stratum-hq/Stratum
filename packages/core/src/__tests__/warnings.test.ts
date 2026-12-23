@@ -48,6 +48,18 @@ describe("warnDeprecated", () => {
   });
 });
 
+describe("a process.emitWarning that throws", () => {
+  it("does not make the caller fail", () => {
+    const emitWarning = stubNode("20.20.2");
+    emitWarning.mockImplementation(() => {
+      throw new Error("not implemented in this runtime");
+    });
+    expect(() => warnDeprecated("STRATUM_A", "a is deprecated")).not.toThrow();
+    expect(() => warnUnsupportedNode()).not.toThrow();
+    expect(emitWarning).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("warnUnsupportedNode", () => {
   it.each(["20.20.2", "21.7.3", "22.11.0"])("warns one time on Node.js %s", (version) => {
     const emitWarning = stubNode(version);

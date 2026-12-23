@@ -17,7 +17,7 @@ const INDEX = "idx_tenant_ancestry_path_prefix";
 const TENANT_SCHEMA = "tenant_guard";
 
 /** Names that an application can keep in a table _migrations of its own. */
-const APPLICATION_NAMES = ["20240101_init.sql", "2024_orders.sql", "1700000000000_users.sql"];
+const APPLICATION_NAMES = ["100_app_users.sql", "20240101_init.sql", "2024_orders.sql", "1700000000000_users.sql"];
 
 let su: pg.Client;
 const databases: string[] = [];
@@ -56,14 +56,18 @@ async function appliedMigrations(pool: pg.Pool, schema: string): Promise<string[
   return rows.map((r) => r.name);
 }
 
+/** The change to `tenants` that the 2.0 migration makes, which the guard looks for. */
+const dropPathColumn = (schema: string): string => `ALTER TABLE ${schema}.tenants DROP COLUMN ancestry_ltree CASCADE`;
+
 /** Makes the schema a 2.0 schema that does not have one 1.x migration. */
 async function make20(pool: pg.Pool, schema: string): Promise<void> {
   await pool.query(`DELETE FROM ${schema}._migrations WHERE name = $1`, [REMOVED]);
   await pool.query(`DROP INDEX ${schema}.${INDEX}`);
   await pool.query(`INSERT INTO ${schema}._migrations (name) VALUES ('100_test.sql')`);
+  await pool.query(dropPathColumn(schema));
 }
 
-/** Adds a 2.0 migration name in the transaction of the second file, as a concurrent 2.0 migration would. */
+/** Makes the schema a 2.0 schema in the transaction of the second file, as a concurrent 2.0 migration would. */
 async function add20AfterSecondFile(pool: pg.Pool, schema: string): Promise<void> {
   await pool.query(`CREATE TABLE ${schema}._migrations (
     id SERIAL PRIMARY KEY,
@@ -73,6 +77,7 @@ async function add20AfterSecondFile(pool: pg.Pool, schema: string): Promise<void
   await pool.query(`CREATE FUNCTION ${schema}.add_20_migration() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
       INSERT INTO ${schema}._migrations (name) VALUES ('100_test.sql');
+      ${dropPathColumn(schema)};
       RETURN NULL;
     END $$`);
   await pool.query(`CREATE TRIGGER add_20_migration AFTER INSERT ON ${schema}._migrations
@@ -115,6 +120,7 @@ describe("a schema that has a 2.0 migration", () => {
     expect(await schemaDump(pool)).toEqual(schemaBefore);
     expect(await appliedMigrations(pool, "public")).toEqual(namesBefore);
     expect(guardLines(warn, "public")).toHaveLength(1);
+    expect(guardLines(warn, "public")[0]).toContain("100_test.sql");
   });
 
   it("does not change when migrateAllSchemas() runs, and counts as succeeded", async () => {
@@ -225,6 +231,7 @@ describe("is20Schema", () => {
     await pool.query(
       "CREATE TABLE public._migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())",
     );
+    await pool.query("CREATE TABLE public.tenants (id int)");
     const found = async (name: string): Promise<boolean> => {
       await pool.query("DELETE FROM public._migrations");
       await pool.query("INSERT INTO public._migrations (name) VALUES ($1)", [name]);
@@ -236,9 +243,19 @@ describe("is20Schema", () => {
     expect(await found("x_100.sql")).toBe(false);
     expect(await found("100_x.sql")).toBe(true);
     expect(await found("999_x.sql")).toBe(true);
-    for (const name of ["1000_x.sql", "100.sql", "100x.sql", ...APPLICATION_NAMES]) {
+    const others = APPLICATION_NAMES.filter((name) => !name.startsWith("100_"));
+    for (const name of ["1000_x.sql", "100.sql", "100x.sql", ...others]) {
       expect(await found(name), name).toBe(false);
     }
+  });
+
+  it("gives false for a 2.0 name when tenants has the column ancestry_ltree, or does not exist", async () => {
+    await pool.query("DELETE FROM public._migrations");
+    await pool.query("INSERT INTO public._migrations (name) VALUES ('100_app_users.sql')");
+    await pool.query("ALTER TABLE public.tenants ADD COLUMN ancestry_ltree text");
+    expect(await is20Schema(pool, "public")).toBe(false);
+    await pool.query("DROP TABLE public.tenants");
+    expect(await is20Schema(pool, "public")).toBe(false);
   });
 
   it("lets migrate() apply each 1.x migration when the highest name is below 100", async () => {
