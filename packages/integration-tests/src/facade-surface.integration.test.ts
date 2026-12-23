@@ -410,15 +410,19 @@ describe("Stratum facade completeness against real Postgres (integration)", () =
 
       const dump = await stratum.exportTenantData(t.id);
 
-      // The export must carry all nine categories, keyed and typed as expected.
+      // The export must carry every category, keyed and typed as expected.
       expect(Object.keys(dump).sort()).toEqual(
         [
+          "abac_policies",
           "api_keys",
           "audit_logs",
           "config_entries",
           "consent_records",
           "permission_policies",
+          "principal_roles",
+          "roles",
           "tenant",
+          "usage_events",
           "webhook_deliveries",
           "webhook_events",
           "webhooks",

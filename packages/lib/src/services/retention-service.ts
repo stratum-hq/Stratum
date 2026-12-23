@@ -149,9 +149,16 @@ export async function purgeTenant(
   });
 }
 
+/** Replaces the stored ciphertext of a sensitive config entry, like a masked read does. */
+function withholdSensitive<T extends { sensitive?: boolean }>(entry: T): T {
+  return entry.sensitive ? { ...entry, value: null, masked: true } : entry;
+}
+
 /**
  * GDPR Article 20: Right to Data Portability.
- * Export all tenant data as a structured JSON object.
+ * Export everything Stratum stores for the tenant as a structured JSON object.
+ * The value of a sensitive config entry is withheld: `value` is null and
+ * `masked` is true, also where a config.updated webhook event holds the entry.
  */
 export async function exportTenantData(
   pool: pg.Pool,
@@ -170,17 +177,30 @@ export async function exportTenantData(
     );
     const auditLogs = await client.query(`SELECT * FROM audit_logs WHERE tenant_id = $1`, [tenantId]);
     const consentRecords = await client.query(`SELECT * FROM consent_records WHERE tenant_id = $1`, [tenantId]);
+    const usageEvents = await client.query(`SELECT * FROM usage_events WHERE tenant_id = $1`, [tenantId]);
+    const abacPolicies = await client.query(`SELECT * FROM abac_policies WHERE tenant_id = $1`, [tenantId]);
+    const roles = await client.query(`SELECT * FROM roles WHERE tenant_id = $1`, [tenantId]);
+    const principalRoles = await client.query(
+      `SELECT pr.* FROM principal_roles pr JOIN roles r ON pr.role_id = r.id WHERE r.tenant_id = $1`,
+      [tenantId],
+    );
 
     return {
       tenant: tenant.rows[0] ?? null,
-      config_entries: configEntries.rows,
+      config_entries: configEntries.rows.map(withholdSensitive),
       permission_policies: permissions.rows,
       api_keys: apiKeys.rows,
       webhooks: webhooks.rows,
-      webhook_events: webhookEvents.rows,
+      webhook_events: webhookEvents.rows.map((event) =>
+        event.data?.entry ? { ...event, data: { ...event.data, entry: withholdSensitive(event.data.entry) } } : event,
+      ),
       webhook_deliveries: webhookDeliveries.rows,
       audit_logs: auditLogs.rows,
       consent_records: consentRecords.rows,
+      usage_events: usageEvents.rows,
+      abac_policies: abacPolicies.rows,
+      roles: roles.rows,
+      principal_roles: principalRoles.rows,
     };
   });
 }
