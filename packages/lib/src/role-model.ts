@@ -401,11 +401,16 @@ interface RoleSubject {
   role?: string;
 }
 
-/** Why the admin login cannot act as the control plane. Empty when it can. */
+/**
+ * Why the admin login cannot act as the control plane. Empty when it can.
+ * BYPASSRLS is not enough: the triggers of migration 032 let only a member of
+ * the control role change the tree columns.
+ */
 async function adminRoleIssues(subject: RoleSubject, control: string): Promise<string[]> {
-  const res = await pinnedQuery<{ me: string; rolsuper: boolean; rolbypassrls: boolean; exists: boolean; usage: boolean | null }>(
+  const res = await pinnedQuery<{ me: string; rolsuper: boolean; pg16: boolean; exists: boolean; usage: boolean | null }>(
     subject.pool,
-    `SELECT r.rolname::text AS me, r.rolsuper, r.rolbypassrls,
+    `SELECT r.rolname::text AS me, r.rolsuper,
+            current_setting('server_version_num')::int >= 160000 AS pg16,
             EXISTS (SELECT 1 FROM pg_roles c WHERE c.rolname = $1) AS exists,
             (SELECT pg_has_role(r.oid, c.oid, 'USAGE') FROM pg_roles c WHERE c.rolname = $1) AS usage
        FROM pg_roles r WHERE r.rolname = COALESCE($2::text, current_user)`,
@@ -413,9 +418,12 @@ async function adminRoleIssues(subject: RoleSubject, control: string): Promise<s
   );
   const row = res.rows[0];
   if (!row) return [`the admin role "${subject.role}" does not exist`];
-  if (row.rolsuper || row.rolbypassrls || row.usage) return [];
+  if (row.rolsuper || row.usage) return [];
   if (!row.exists) return [`the control role "${control}" does not exist; run the Stratum migrations (032)`];
-  return [`the admin role "${row.me}" is not a member of the control role "${control}" with INHERIT`];
+  return [
+    `the admin role "${row.me}" is not a member of the control role "${control}" with INHERIT; run: ` +
+      `GRANT ${quote(control)} TO ${quoteIdentifier(row.me)}${row.pg16 ? " WITH INHERIT TRUE, SET TRUE" : ""};`,
+  ];
 }
 
 /** Why the application login is not limited to the application's share. Empty when it is. */

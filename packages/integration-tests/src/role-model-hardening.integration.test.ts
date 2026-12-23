@@ -4,7 +4,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { migrate, Stratum, type StratumLogger } from "@stratum-hq/lib";
+import { inspectRoleModel, migrate, Stratum, type StratumLogger } from "@stratum-hq/lib";
 import { BASE_URL, ROLE_PREFIX, dropTestRole, scratchDatabase, urlFor } from "./helpers/role-model.js";
 
 /**
@@ -21,7 +21,9 @@ import { BASE_URL, ROLE_PREFIX, dropTestRole, scratchDatabase, urlFor } from "./
  *   owner;
  * - migration 032 checks the Stratum tables before it applies the control
  *   role, and warns instead of applying it when they carry foreign objects;
- * - autoMigrate refuses an adminPool that logs in as the application login.
+ * - autoMigrate refuses an adminPool that logs in as the application login;
+ * - an admin login with BYPASSRLS still needs the control role, a superuser
+ *   does not.
  */
 
 const DB = scratchDatabase("role_checks");
@@ -105,6 +107,31 @@ describe("initialize() while the control role is not applied", () => {
     } finally {
       await suDb.query(`REVOKE CREATE ON SCHEMA public FROM "${APP}"`);
     }
+  });
+});
+
+describe("an admin login that is not a member of the control role", () => {
+  it("is reported with the grant to run when it has BYPASSRLS", async () => {
+    await su.query(`CREATE ROLE "${CONTROL}" NOLOGIN`);
+    await su.query(`ALTER ROLE "${OWNER}" BYPASSRLS`);
+    try {
+      const before = await inspectRoleModel({ pool: suDb, adminRole: OWNER, controlRole: CONTROL });
+      expect(before.adminIssues).toHaveLength(1);
+      const grant = /GRANT .*;/.exec(before.adminIssues![0])?.[0];
+      expect(grant).toContain(`GRANT "${CONTROL}" TO "${OWNER}"`);
+
+      await suDb.query(grant!);
+      const after = await inspectRoleModel({ pool: suDb, adminRole: OWNER, controlRole: CONTROL });
+      expect(after.adminIssues).toEqual([]);
+    } finally {
+      await su.query(`ALTER ROLE "${OWNER}" NOBYPASSRLS`);
+      await su.query(`DROP ROLE "${CONTROL}"`);
+    }
+  });
+
+  it("is accepted when it is a superuser", async () => {
+    const report = await inspectRoleModel({ pool: suDb, adminRole: SUPERUSER, controlRole: CONTROL });
+    expect(report.adminIssues).toEqual([]);
   });
 });
 
