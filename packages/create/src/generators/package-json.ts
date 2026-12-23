@@ -22,7 +22,7 @@ const DRIZZLE_KIT_OVERRIDES = {
  * release pins a fixed one, so the override moves it to a fixed 3.x release.
  */
 const PRISMA_OVERRIDES = {
-  mysql2: "^3.23.1",
+  mysql2: "^3.27.0",
   "deepmerge-ts": "^8.0.2",
   effect: "^3.22.1",
 };
@@ -80,6 +80,8 @@ export function generatePresetPackageJson(projectName: string, preset: StackPres
 function nodeEngine(preset: StackPreset): string {
   // Prisma 7 supports these Node.js releases. They are all later than 20.9.
   if (preset.orm === "prisma") return "^20.19.0 || ^22.12.0 || >=24.0.0";
+  // Mongoose 9 needs Node.js 20.19 or later.
+  if (preset.orm === "mongoose") return ">=20.19.0";
   // Next.js 16 needs Node.js 20.9 or later.
   return preset.framework === "nextjs" ? ">=20.9.0" : ">=20.0.0";
 }
@@ -111,7 +113,7 @@ function addDatabaseDeps(deps: Record<string, string>, devDeps: Record<string, s
       break;
     case "mysql":
       if (preset.orm === "drizzle" || preset.orm === "pg" || preset.orm === "knex") {
-        deps["mysql2"] = "^3.23.1";
+        deps["mysql2"] = "^3.27.0";
       }
       break;
   }
@@ -138,9 +140,9 @@ function addOrmDeps(deps: Record<string, string>, devDeps: Record<string, string
       }
       break;
     case "sequelize":
-      deps["sequelize"] = "^6.37.0";
+      deps["sequelize"] = "^6.37.8";
       if (preset.database === "mysql") {
-        deps["mysql2"] = "^3.23.1";
+        deps["mysql2"] = "^3.27.0";
       } else {
         deps["pg"] = "^8.11.0";
       }
@@ -149,7 +151,8 @@ function addOrmDeps(deps: Record<string, string>, devDeps: Record<string, string
       deps["knex"] = "^3.1.0";
       break;
     case "mongoose":
-      deps["mongoose"] = "^8.24.7";
+      // Mongoose 8 pins the MongoDB driver 6, which has published advisories and no fixed release.
+      deps["mongoose"] = "^9.13.6";
       break;
     case "pg":
       // pg already handled in addDatabaseDeps
@@ -168,19 +171,19 @@ function addFrameworkDeps(deps: Record<string, string>, devDeps: Record<string, 
       devDeps["@types/express"] = "^4.17.21";
       break;
     case "fastify":
-      deps["fastify"] = "^5.12.5";
+      deps["fastify"] = "^5.12.6";
       break;
     case "nextjs":
-      // Every release before 16.3.0 bundles a postcss with published advisories.
-      deps["next"] = "^16.3.8";
+      // Every release before 16.4.5 has published advisories.
+      deps["next"] = "^16.4.5";
       deps["react"] = "^19.2.0";
       deps["react-dom"] = "^19.2.0";
       devDeps["@types/react"] = "^19.0.0";
       devDeps["@types/react-dom"] = "^19.0.0";
       break;
     case "hono":
-      deps["hono"] = "^4.13.16";
-      deps["@hono/node-server"] = "^1.19.15";
+      deps["hono"] = "^4.13.26";
+      deps["@hono/node-server"] = "^2.1.6";
       break;
     case "nestjs":
       deps["@nestjs/core"] = "^11.1.18";

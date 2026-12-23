@@ -15,15 +15,16 @@ const SAFE_FLOORS: Record<string, string> = {
   "drizzle-orm": "0.45.2", // GHSA-gpj5-g38j-94v9
   "drizzle-kit": "0.31.11",
   express: "4.22.3", // body-parser, path-to-regexp, qs, send, cookie
-  fastify: "5.12.5", // every 4.x release is affected by fastify advisories
-  hono: "4.13.16",
-  "@hono/node-server": "1.19.15",
+  fastify: "5.12.6", // every 4.x release is affected by fastify advisories
+  hono: "4.13.26",
+  "@hono/node-server": "2.1.6",
   "@nestjs/core": "11.1.18", // GHSA-36xv-jgw5-4q75
   "@nestjs/common": "11.1.18", // GHSA-cj7v-w2c7-cp7c
   "@nestjs/platform-express": "11.1.18",
-  mongoose: "8.24.7",
-  mysql2: "3.23.1",
-  next: "16.3.0", // postcss advisories: every release before 16.3.0 bundles an affected postcss
+  mongoose: "9.12.2", // every 8.x release pins an affected MongoDB driver
+  mysql2: "3.25.0", // GHSA-f763-mv98-7rv9
+  next: "16.4.5", // GHSA-2464-fhr4-w9xw, GHSA-673q-mjm6-r5xr
+  sequelize: "6.37.8", // GHSA-6457-6jrx-69cr
   tsx: "4.19.3", // bundled esbuild, GHSA-67mh-4wv8-2f99
 };
 
