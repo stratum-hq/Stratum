@@ -81,14 +81,20 @@ describe.skipIf(!RS_URL)("stratumPlugin watch() with watchDeletes (replica set)"
     return conn.model<Order>(name, schema, collection);
   }
 
-  /** The cluster time now, so a stream sees every write made after this call. */
-  async function clusterTime(): Promise<Timestamp> {
+  /**
+   * The next cluster time, so a stream sees only the writes made after this call.
+   * startAtOperationTime includes the events at that time. MongoDB 8 gives one
+   * cluster time to all the documents of one insertMany, so the time of the last
+   * write would replay the setup inserts.
+   */
+  async function nextClusterTime(): Promise<Timestamp> {
     const res = await conn.db!.command({ ping: 1 });
-    return res.operationTime as Timestamp;
+    const now = res.operationTime as Timestamp;
+    return new mongoose.mongo.Timestamp({ t: now.t, i: now.i + 1 });
   }
 
   async function watch(m: Model<Order>, tenantId: string): Promise<StreamLike> {
-    const startAtOperationTime = await clusterTime();
+    const startAtOperationTime = await nextClusterTime();
     const stream = as(tenantId, () => m.watch([], { startAtOperationTime })) as unknown as StreamLike;
     streams.push(stream);
     return stream;
