@@ -1,0 +1,268 @@
+---
+title: Tenant by host
+description: Select the tenant of a request from a subdomain or from a custom domain, and check that the user can access that tenant.
+---
+
+import { Aside } from "@astrojs/starlight/components";
+
+<Aside type="caution">
+  A host selects a tenant. It does not authenticate a user. A client can send each host that it wants. Authenticate the user in the usual way, and then check that the user is a member of the tenant that the host selects.
+</Aside>
+
+A host selects a tenant in one of two ways:
+
+| Host | Tenant |
+|------|--------|
+| A subdomain, for example `acme.example.app` | The tenant with the slug `acme` |
+| A custom domain, for example `portal.acme.com` | The tenant that has this domain as a verified domain |
+
+The samples import from `./app.js`. That module is your own code:
+
+- `stratum` is your `Stratum` instance.
+- `sessionUserId` returns the ID of the signed-in user, or `null`. It reads your session or your verified JWT.
+- `isMember` tells if a user is a member of a tenant.
+- `tokens` stores one token for each tenant and domain.
+
+## Subdomains
+
+Give your base domains as `baseDomains`. Point the wildcard DNS record, for example `*.example.app`, to your application.
+
+- One label below a base domain is a subdomain.
+- A host name cannot contain `_`, and a slug cannot contain `-`. Stratum changes each `-` in the label to `_`. The host `acme-corp.example.app` gives the tenant with the slug `acme_corp`.
+- On your computer, use the base domain `localhost`. The host `acme.localhost:3000` gives the tenant with the slug `acme`.
+
+The [library reference](/packages/lib/#tenant-by-host) lists all the host rules.
+
+### With the SDK middleware
+
+For Express and Fastify, use [`hostResolver`](/packages/sdk/#tenant-resolver-for-the-host). Also set `tenantHeader: false`. Without it, a tenant header of the request wins over the host.
+
+The API key of the client needs the `read` scope. Use a global key, or a key of a parent of the tenants that the hosts select. A key of one tenant reaches only that tenant and the tenants below it. A key of a suspended tenant, or of a tenant below it, does not authenticate, so it cannot look up its own host.
+
+```typescript
+import express from "express";
+import { StratumClient, expressMiddleware, hostResolver } from "@stratum-hq/sdk";
+import { isMember, sessionUserId } from "./app.js";
+
+const client = new StratumClient({
+  controlPlaneUrl: "http://localhost:3001",
+  apiKey: process.env.STRATUM_API_KEY!,
+});
+
+const app = express();
+
+app.use(expressMiddleware(client, {
+  tenantHeader: false,
+  resolvers: [hostResolver(client, { baseDomains: ["example.app"] })],
+  onError: (err) => console.error(err, err.cause),
+}));
+
+// The membership check. The host selected the tenant, and this step checks the user.
+app.use(async (req, res, next) => {
+  try {
+    const userId = await sessionUserId(req);
+    const { tenant } = req as typeof req & { tenant: { tenant_id: string } };
+    if (!userId || !(await isMember(userId, tenant.tenant_id))) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
+    }
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+```
+
+Do not give `jwtSecret` or `jwtVerify` to this middleware if the host must select the tenant. With them, the tenant claim of a verified token [selects the tenant](/packages/sdk/#tenant-resolution-order), and the middleware does not ask the resolver.
+
+The client does not cache the host lookup. Each request that reaches the resolver sends one request to the control plane. If that call fails, the request gets 500. The reason is in `error.cause`, so log that property.
+
+## Custom domains
+
+A tenant gets a custom domain in four steps: add, check, verify and remove. Stratum stores the domain, but it does no DNS request. Your application checks that the tenant controls the domain.
+
+- Let only an administrator of the tenant add or remove its domains.
+- Convert an international name to its ASCII form with `domainToASCII`.
+- Make a random token for each tenant and domain. The tenant publishes the token in a TXT record with the name `_stratum-verify.<domain>`.
+
+```typescript
+import { randomBytes } from "node:crypto";
+import { NODATA, NOTFOUND, resolveTxt } from "node:dns/promises";
+import { domainToASCII } from "node:url";
+import { stratum, tokens } from "./app.js";
+
+const recordName = (domain: string) => `_stratum-verify.${domain}`;
+
+/** Add the domain, and return the TXT record that the tenant must publish. */
+export async function addDomain(tenantId: string, input: string) {
+  // `domain` is the stored form. Use it in all later calls.
+  const { domain } = await stratum.addTenantDomain(tenantId, domainToASCII(input));
+  const token = randomBytes(32).toString("hex");
+  await tokens.save(tenantId, domain, token);
+  return { domain, recordName: recordName(domain), recordValue: token };
+}
+
+/** Tell if the DNS of the domain has the token of this tenant. */
+export async function hasRecord(tenantId: string, domain: string): Promise<boolean> {
+  const token = await tokens.find(tenantId, domain);
+  if (!token) return false;
+  try {
+    const records = await resolveTxt(recordName(domain));
+    // DNS can split one TXT value into more than one string.
+    return records.some((parts) => parts.join("") === token);
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    if (code === NOTFOUND || code === NODATA) return false;
+    // Another error does not show that the record is gone.
+    throw err;
+  }
+}
+
+export async function verifyDomain(tenantId: string, domain: string): Promise<boolean> {
+  if (!(await hasRecord(tenantId, domain))) return false;
+  await stratum.verifyTenantDomain(tenantId, domain);
+  return true;
+}
+
+export async function removeDomain(tenantId: string, domain: string): Promise<void> {
+  await stratum.removeTenantDomain(tenantId, domain);
+  await tokens.delete(tenantId, domain);
+}
+
+/** Move a verified domain to a tenant that added it and published its own token. */
+export async function moveDomain(fromTenantId: string, toTenantId: string, domain: string): Promise<boolean> {
+  // Check the DNS again before you take the domain from a tenant.
+  if (!(await hasRecord(toTenantId, domain))) return false;
+  await removeDomain(fromTenantId, domain);
+  await stratum.verifyTenantDomain(toTenantId, domain);
+  return true;
+}
+```
+
+The tenant also points the domain itself to your application, for example with a `CNAME` record.
+
+### When the owner of a domain changes
+
+A verification does not expire. The domain selects the same tenant until you remove it, also after the domain has a new owner.
+
+1. Run `hasRecord` on a schedule for each verified domain.
+2. If it returns `false`, remove the domain with `removeDomain`.
+
+Only one tenant can have a domain as a verified domain. A second tenant gets `TenantDomainConflictError` from `verifyTenantDomain`. To give the domain to that tenant, add it for that tenant, wait for the new TXT record, and then call `moveDomain`.
+
+The `StratumClient` has the same four domain methods. Through the control plane, [verify needs a global `admin` key](/api/tenants/#custom-domains).
+
+## Behind a proxy
+
+Stratum reads the host that you give it. `hostResolver` reads only the `Host` header. It never reads `X-Forwarded-Host`, because a client can set that header.
+
+If your proxy changes `Host`, give `getHost`. Read only a header that your proxy always overwrites.
+
+```typescript
+import { hostResolver, type StratumClient } from "@stratum-hq/sdk";
+
+export const resolverBehindProxy = (client: StratumClient) =>
+  hostResolver(client, {
+    baseDomains: ["example.app"],
+    getHost: (req) => (req as { headers: Record<string, string | undefined> }).headers["x-original-host"],
+  });
+```
+
+The same rule applies to the host that you give to `resolveTenantByHost`.
+
+## Hono, NestJS and Next.js
+
+These frameworks have no host resolver. Call [`resolveTenantByHost`](/packages/lib/#tenant-by-host) of the library.
+
+The method returns an active or a suspended tenant, so read `status`. It returns `null` for an unknown host, and for a pending or archived tenant. It does not cache the result. A database error rejects the call.
+
+### Hono
+
+`jwt()` verifies the token of the user first. The second step selects the tenant and checks the membership.
+
+```typescript
+import { Hono } from "hono";
+import { jwt } from "hono/jwt";
+import { isMember, stratum } from "./app.js";
+
+const app = new Hono<{ Variables: { jwtPayload: { sub?: string }; tenantId: string } }>();
+
+app.use("*", jwt({ secret: process.env.JWT_SECRET!, alg: "HS256" }));
+
+app.use("*", async (c, next) => {
+  const tenant = await stratum.resolveTenantByHost(c.req.header("host") ?? "", {
+    baseDomains: ["example.app"],
+  });
+  if (tenant?.status !== "active") return c.json({ error: "Unknown host" }, 404);
+
+  const { sub } = c.get("jwtPayload");
+  if (!sub || !(await isMember(sub, tenant.id))) return c.json({ error: "Forbidden" }, 403);
+
+  c.set("tenantId", tenant.id);
+  await next();
+});
+```
+
+### NestJS
+
+```typescript
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+  type CanActivate,
+  type ExecutionContext,
+} from "@nestjs/common";
+import { isMember, sessionUserId, stratum } from "./app.js";
+
+@Injectable()
+export class TenantHostGuard implements CanActivate {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const req = context.switchToHttp().getRequest<{ headers: { host?: string }; tenantId?: string }>();
+
+    const userId = await sessionUserId(req);
+    if (!userId) throw new UnauthorizedException();
+
+    const tenant = await stratum.resolveTenantByHost(req.headers.host ?? "", {
+      baseDomains: ["example.app"],
+    });
+    if (tenant?.status !== "active") throw new NotFoundException();
+    if (!(await isMember(userId, tenant.id))) throw new ForbiddenException();
+
+    req.tenantId = tenant.id;
+    return true;
+  }
+}
+```
+
+### Next.js
+
+This route handler runs on the server, for example in `app/api/tenant/route.ts`.
+
+```typescript
+import { isMember, sessionUserId, stratum } from "./app.js";
+
+export async function GET(request: Request): Promise<Response> {
+  const userId = await sessionUserId(request);
+  if (!userId) return new Response("Unauthorized", { status: 401 });
+
+  const tenant = await stratum.resolveTenantByHost(request.headers.get("host") ?? "", {
+    baseDomains: ["example.app"],
+  });
+  if (tenant?.status !== "active") return new Response("Unknown host", { status: 404 });
+  if (!(await isMember(userId, tenant.id))) return new Response("Forbidden", { status: 403 });
+
+  return Response.json({ tenantId: tenant.id, name: tenant.name });
+}
+```
+
+The [Next.js example](https://github.com/stratum-hq/Stratum/tree/main/examples/with-nextjs) reads the subdomain in `src/proxy.ts` itself. It does not change `-` to `_`, and it does not know custom domains. To get both, call `resolveTenantByHost` as this sample does.
+
+## Limits
+
+- Stratum makes no TLS certificates. Your proxy or your hosting platform supplies the certificate of each custom domain.
+- A custom domain cannot be a wildcard, for example `*.acme.com`.
+- A slug that ends with `_` has no valid subdomain.
+- A domain below one of your base domains never applies as a custom domain. Stratum reads such a host as a subdomain.
+- A child tenant does not inherit the domains of its parent.
