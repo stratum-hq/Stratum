@@ -18,7 +18,7 @@
       "dependsOn": ["build"],
       "outputs": [],
       "cache": false,
-      "passThroughEnv": ["MONGODB_URL", "MONGODB_TEST_DB", "MONGODB_RS_URL", "MYSQL_URL", "MYSQL_TEST_DB"]
+      "passThroughEnv": ["MONGODB_URL", "MONGODB_TEST_DB", "MONGODB_RS_URL", "MYSQL_URL", "MYSQL_TEST_DB", "PGBOUNCER_URL"]
     },
     "lint": {
       "outputs": []
@@ -31,6 +31,7 @@
         "$TURBO_DEFAULT$",
         "packages/*/package.json",
         "packages/{core,lib,sdk,hono}/src/**",
+        "packages/integration-tests/pgbouncer/**",
         "examples/**",
         "scripts/**"
       ],
