@@ -172,7 +172,7 @@ The same rule applies to the host that you give to `resolveTenantByHost`.
 
 ## Hono, NestJS and Next.js
 
-These frameworks have no host resolver. Call [`resolveTenantByHost`](/packages/lib/#tenant-by-host) of the library.
+For these frameworks, call [`resolveTenantByHost`](/packages/lib/#tenant-by-host) of the library.
 
 The method returns an active or a suspended tenant, so read `status`. It returns `null` for an unknown host, and for a pending or archived tenant. It does not cache the result. A database error rejects the call.
 
