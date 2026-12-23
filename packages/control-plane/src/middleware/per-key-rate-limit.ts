@@ -4,13 +4,12 @@ import { config } from "../config.js";
 /**
  * Per-key rate limit middleware.
  *
- * After auth resolves the API key, this middleware overrides Fastify's
- * global rate limit with per-key limits when configured. Keys without
- * custom limits use the global defaults from config.
+ * After auth resolves the API key, this middleware enforces the limit of
+ * the key. Keys without custom limits use the global defaults from config.
  *
  * Uses a simple in-memory sliding window per key ID. Does NOT replace
- * the global @fastify/rate-limit (which provides IP-based protection),
- * but layers on top with key-scoped enforcement.
+ * the global @fastify/rate-limit (which provides IP-based protection).
+ * That one skips the keys accepted here; see ip-rate-limit.ts.
  */
 
 interface RateLimitEntry {
@@ -93,5 +92,6 @@ export function createPerKeyRateLimitMiddleware(defaults?: { maxRequests: number
     // Set rate limit headers on all responses
     reply.header("X-RateLimit-Limit", String(max));
     reply.header("X-RateLimit-Remaining", String(max - entry.timestamps.length));
+    reply.header("X-RateLimit-Reset", new Date(entry.timestamps[0] + windowMs).toISOString());
   };
 }

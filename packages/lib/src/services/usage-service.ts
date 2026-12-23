@@ -1,5 +1,6 @@
 import pg from "pg";
 import { withClient } from "../pool-helpers.js";
+import { parseInput } from "../validation.js";
 import { loadActiveTenant } from "./tenant-service.js";
 import {
   RecordUsageInputSchema,
@@ -43,7 +44,7 @@ export async function recordUsage(
   tenantId: string,
   input: RecordUsageInput,
 ): Promise<UsageEvent> {
-  const parsed = RecordUsageInputSchema.parse(input);
+  const parsed = parseInput(RecordUsageInputSchema, input);
   return withClient(pool, async (client) => {
     await loadActiveTenant(client, tenantId);
     const res = await client.query<UsageEventRow>(

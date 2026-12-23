@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
-import { Stratum } from "@stratum-hq/lib";
+import { Stratum, ValidationError } from "@stratum-hq/lib";
 import { getPool, closePool, runMigrations, cleanTestData } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
@@ -75,6 +75,22 @@ describe("config writes over the API keep the sensitive flag (integration)", () 
     expect(res.statusCode).toBe(200);
     expect(res.json().sensitive).toBe(false);
     expect(await storedRow("own_secret")).toEqual({ value: "third", sensitive: false });
+  });
+
+  it("PUT without a value returns 400 and leaves the key as it was", async () => {
+    for (const key of ["own_secret", "new_key"]) {
+      const before = await storedRow(key);
+      const res = await put(`/api/v1/tenants/${tenantId}/config/${key}`, { locked: true });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error.code).toBe("VALIDATION_ERROR");
+      expect(res.json().error.details.issues[0].path).toEqual(["value"]);
+      expect(await storedRow(key)).toEqual(before);
+    }
+  });
+
+  it("setConfig accepts null as a value but throws a ValidationError for a missing one", async () => {
+    await expect(stratum.setConfig(tenantId, "nullable", {})).rejects.toBeInstanceOf(ValidationError);
+    expect((await stratum.setConfig(tenantId, "nullable", { value: null })).value).toBeNull();
   });
 
   it("a batch entry without sensitive keeps the tenant's own sensitive key sensitive", async () => {

@@ -1,6 +1,7 @@
 import pg from "pg";
 import { withClient, withTransaction } from "../pool-helpers.js";
 import {
+  RegionAlreadyExistsError,
   RegionInUseError,
   RegionNotActiveError,
   RegionNotFoundError,
@@ -17,6 +18,11 @@ export async function createRegion(pool: pg.Pool, input: CreateRegionInput): Pro
       [input.display_name, input.slug, input.control_plane_url ?? null, input.is_primary ?? false, input.status ?? "active", JSON.stringify(input.metadata ?? {})],
     );
     return res.rows[0] as Region;
+  }).catch((err: unknown) => {
+    if (err instanceof Error && (err as NodeJS.ErrnoException).code === "23505") {
+      throw new RegionAlreadyExistsError(input.slug);
+    }
+    throw err;
   });
 }
 
@@ -97,20 +103,32 @@ export async function updateRegion(pool: pg.Pool, id: string, input: UpdateRegio
 
 export async function deleteRegion(pool: pg.Pool, id: string): Promise<void> {
   return withTransaction(pool, async (client) => {
-    // Ensure no tenants are assigned to this region
-    const tenantCheck = await client.query(
-      `SELECT COUNT(*) as count FROM tenants WHERE region_id = $1 AND status = 'active'`,
-      [id],
-    );
-    if (parseInt(tenantCheck.rows[0].count as string, 10) > 0) {
-      throw new RegionInUseError(id);
-    }
-
     const res = await client.query(`DELETE FROM regions WHERE id = $1`, [id]);
     if (res.rowCount === 0) {
       throw new RegionNotFoundError(id);
     }
+  }).catch((err: unknown) => {
+    // The foreign key of tenants.region_id refuses the delete for a tenant in
+    // any status, including one that a concurrent transaction moves in.
+    if (err instanceof Error && (err as NodeJS.ErrnoException).code === "23503") {
+      throw new RegionInUseError(id);
+    }
+    throw err;
   });
+}
+
+/**
+ * Requires the region that a tenant is about to be assigned to to be active.
+ * FOR SHARE holds its status until commit, so a concurrent drain or delete waits.
+ */
+export async function assertRegionActive(client: pg.PoolClient, id: string): Promise<void> {
+  const res = await client.query<{ status: string }>(`SELECT status FROM regions WHERE id = $1 FOR SHARE`, [id]);
+  if (res.rows.length === 0) {
+    throw new RegionNotFoundError(id);
+  }
+  if (res.rows[0].status !== "active") {
+    throw new RegionNotActiveError(id);
+  }
 }
 
 export async function migrateRegion(pool: pg.Pool, tenantId: string, newRegionId: string): Promise<void> {
@@ -121,14 +139,7 @@ export async function migrateRegion(pool: pg.Pool, tenantId: string, newRegionId
       throw new TenantNotFoundError(tenantId);
     }
 
-    // Verify target region exists and is active
-    const regionRes = await client.query(`SELECT id, status FROM regions WHERE id = $1`, [newRegionId]);
-    if (regionRes.rows.length === 0) {
-      throw new RegionNotFoundError(newRegionId);
-    }
-    if ((regionRes.rows[0] as { status: string }).status !== "active") {
-      throw new RegionNotActiveError(newRegionId);
-    }
+    await assertRegionActive(client, newRegionId);
 
     await client.query(
       `UPDATE tenants SET region_id = $2, updated_at = now() WHERE id = $1`,

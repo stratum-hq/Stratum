@@ -9,7 +9,7 @@ Stratum provides built-in tooling for GDPR compliance: data export (Article 20),
 
 ## Data export (Article 20)
 
-Export all data belonging to a tenant as a structured JSON archive:
+Export everything Stratum stores for a tenant as a structured JSON archive:
 
 ```typescript
 const archive = await stratum.exportTenantData("tenant-uuid");
@@ -22,12 +22,12 @@ curl http://localhost:3001/api/v1/tenants/TENANT_UUID/export \
   -H "X-API-Key: YOUR_ADMIN_KEY"
 ```
 
-The export includes:
+The export has one key per category:
 
-| Table | Contents |
+| Key | Contents |
 |-------|----------|
 | `tenant` | Tenant record (name, slug, metadata, status) |
-| `config_entries` | All config key-value pairs |
+| `config_entries` | All config key-value pairs, with sensitive values withheld |
 | `permission_policies` | All permission policies |
 | `api_keys` | Key metadata (no plaintext secrets) |
 | `webhooks` | Webhook registrations |
@@ -35,8 +35,16 @@ The export includes:
 | `webhook_deliveries` | Delivery history |
 | `audit_logs` | Full audit trail |
 | `consent_records` | Consent records with purposes |
+| `usage_events` | Recorded usage events |
+| `abac_policies` | ABAC policies |
+| `roles` | Roles that belong to the tenant |
+| `principal_roles` | Assignments of those roles to principals. Assignments of global roles belong to no tenant and are not included |
 
-API keys are exported without plaintext secrets for security.
+API keys are exported without plaintext secrets for security. A sensitive config value is withheld: the entry has `value: null` and `masked: true`, in `config_entries` and in the `config.updated` events of `webhook_events`. To keep these values, read them with `resolveConfig` before you purge the tenant.
+
+<Aside type="caution">
+  The export does not include your application's data: the rows in your own tables, and the contents of the tenant's own schema or database. `purgeTenant` drops that schema or database, so export it yourself first.
+</Aside>
 
 ## Tenant purge (Article 17)
 

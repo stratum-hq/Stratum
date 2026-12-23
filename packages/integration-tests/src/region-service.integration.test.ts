@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
-import { Stratum } from "@stratum-hq/lib";
+import { RegionInUseError, RegionNotActiveError, Stratum } from "@stratum-hq/lib";
 import type { AuditContext } from "@stratum-hq/core";
 import {
   getPool,
@@ -9,6 +9,7 @@ import {
   getAdminPool,
 } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
+import { track, waitForLockWaiters } from "./helpers/interleave.js";
 
 /**
  * The whole region surface of the Stratum facade is unexercised by any real-DB
@@ -61,7 +62,7 @@ describe("region service against real Postgres (integration)", () => {
     await stratum.createRegion({ display_name: "First", slug });
     await expect(
       stratum.createRegion({ display_name: "Second", slug }),
-    ).rejects.toThrow(/duplicate key|unique/i);
+    ).rejects.toThrow(/already exists/i);
   });
 
   it("getRegion throws for an unknown id", async () => {
@@ -144,11 +145,40 @@ describe("region service against real Postgres (integration)", () => {
     await stratum.migrateRegion(tenant.id, region.id);
 
     await expect(stratum.deleteRegion(region.id)).rejects.toThrow(
-      /active tenants are still assigned/i,
+      RegionInUseError,
     );
 
     // The region is still there.
     expect((await stratum.getRegion(region.id)).id).toBe(region.id);
+  });
+
+  it.each(["suspended", "archived", "pending"])(
+    "refuses to delete a region while a tenant that is %s is assigned to it",
+    async (status) => {
+      const region = await stratum.createRegion({ display_name: "InUse", slug: uniqueSlug("inuse") });
+      const tenant = await stratum.createTenant({ name: "T", slug: uniqueSlug("rt") });
+      await stratum.migrateRegion(tenant.id, region.id);
+      await getPool().query(`UPDATE tenants SET status = $2 WHERE id = $1`, [tenant.id, status]);
+
+      await expect(stratum.deleteRegion(region.id)).rejects.toThrow(RegionInUseError);
+    },
+  );
+
+  it("refuses to delete a region that a tenant moves into at the same moment", async () => {
+    const region = await stratum.createRegion({ display_name: "Race", slug: uniqueSlug("race") });
+    const tenant = await stratum.createTenant({ name: "T", slug: uniqueSlug("rt") });
+
+    const mover = await getPool().connect();
+    try {
+      await mover.query("BEGIN");
+      await mover.query(`UPDATE tenants SET region_id = $2 WHERE id = $1`, [tenant.id, region.id]);
+      const deletion = track(stratum.deleteRegion(region.id));
+      await waitForLockWaiters(getPool(), 1, deletion);
+      await mover.query("COMMIT");
+      expect(await deletion.result).toMatchObject({ ok: false, error: { code: "REGION_IN_USE" } });
+    } finally {
+      mover.release();
+    }
   });
 
   it("migrateRegion assigns the tenant's region_id and is reflected in the row", async () => {
@@ -191,6 +221,34 @@ describe("region service against real Postgres (integration)", () => {
     await expect(stratum.migrateRegion(tenant.id, region.id)).rejects.toThrow(
       /region is not active/i,
     );
+  });
+
+  it.each(["draining", "inactive"] as const)("creates no tenant in a region that is %s", async (status) => {
+    const region = await stratum.createRegion({ display_name: "Closed", slug: uniqueSlug("closed"), status });
+    const slug = uniqueSlug("ct");
+    const input = { name: "T", slug, region_id: region.id };
+
+    await expect(stratum.createTenant(input)).rejects.toThrow(RegionNotActiveError);
+    const batch = await stratum.batchCreateTenants([input]);
+    expect(batch.created).toEqual([]);
+    expect(batch.errors).toEqual([{ index: 0, slug, error: expect.stringMatching(/region is not active/) }]);
+    await expect(stratum.getTenantBySlug(slug)).rejects.toThrow(/tenant not found/i);
+  });
+
+  it("refuses a child that inherits a draining region, unless the caller names an active one", async () => {
+    const draining = await stratum.createRegion({ display_name: "Old", slug: uniqueSlug("old") });
+    const active = await stratum.createRegion({ display_name: "New", slug: uniqueSlug("new") });
+    const parent = await stratum.createTenant({ name: "P", slug: uniqueSlug("p"), region_id: draining.id });
+    await stratum.updateRegion(draining.id, { status: "draining" });
+    const child = () => ({ name: "C", slug: uniqueSlug("c"), parent_id: parent.id });
+
+    await expect(stratum.createTenant(child())).rejects.toThrow(RegionNotActiveError);
+    expect((await stratum.batchCreateTenants([child()])).errors[0].error).toMatch(/region is not active/);
+
+    const named = await stratum.createTenant({ ...child(), region_id: active.id });
+    expect(named.region_id).toBe(active.id);
+    const batch = await stratum.batchCreateTenants([{ ...child(), region_id: active.id }]);
+    expect(batch.created[0].region_id).toBe(active.id);
   });
 
   it("migrateRegion throws when the tenant or the region is unknown", async () => {

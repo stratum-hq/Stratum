@@ -154,9 +154,10 @@ For production, you should also set:
 | `STRATUM_HKDF_SALT` | HKDF salt for the encryption key, as a non-empty, even-length hex string; a value in any other format is refused in every environment. Required, and not the built-in development salt, whenever `NODE_ENV` is not `development` or `test` |
 | `STRATUM_API_KEY_HMAC_SECRET` | HMAC secret for API key hashing (optional; when set, at least 32 bytes whenever `NODE_ENV` is not `development` or `test`). Without it, new keys are hashed with unkeyed SHA-256 |
 | `ALLOWED_ORIGINS` | CORS origins (comma-separated) |
+| `TRUST_PROXY` | Control plane only. Set it when the server runs behind a reverse proxy: a comma-separated list of the proxy's IP addresses or CIDR ranges. The IP rate limit and the audit log then use the client address from `X-Forwarded-For`. Off by default |
 | `REDIS_URL` | Control plane only, optional. Keeps the per-key rate limit counters in Redis. While Redis is unreachable, each instance falls back to its in-memory per-key limiter. The global rate limit stays in memory either way |
 
-`@stratum-hq/lib` checks the encryption key, the salt and the HMAC secret when it loads, so outside `development` and `test` your application or the control plane refuses to start with a missing key or salt, or a value that breaks these rules. The control plane reads more variables, such as `PORT` and the rate limits (`RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW`). See the [configuration table](https://github.com/stratum-hq/Stratum/tree/main/packages/control-plane#configuration) in its README. The CLI's variables are on the [CLI page](/packages/cli/#environment).
+`@stratum-hq/lib` checks the encryption key, the salt and the HMAC secret when it loads, so outside `development` and `test` your application or the control plane refuses to start with a missing key or salt, or a value that breaks these rules. The control plane reads more variables, such as `PORT` and the rate limits (`RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW`), which apply per key and per IP address. See the [configuration table](https://github.com/stratum-hq/Stratum/tree/main/packages/control-plane#configuration) in its README. The CLI's variables are on the [CLI page](/packages/cli/#environment).
 
 ## Verify installation
 

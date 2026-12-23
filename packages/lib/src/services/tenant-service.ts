@@ -20,6 +20,7 @@ import {
   parseAncestryPath,
   getAncestorIds,
 } from "@stratum-hq/core";
+import { assertRegionActive } from "./region-service.js";
 
 /**
  * Serialize changes to the tree's shape on one advisory key. A move takes it
@@ -85,7 +86,8 @@ export async function createTenant(pool: pg.Pool, input: CreateTenantInput): Pro
       const ancestry_path = appendToPath(parent.ancestry_path, parent.id);
 
       // Inherit region_id from parent if not explicitly provided
-      const regionId = (input as Record<string, unknown>).region_id ?? (parent as Record<string, unknown>).region_id ?? null;
+      const regionId = input.region_id ?? parent.region_id ?? null;
+      if (regionId) await assertRegionActive(client, regionId);
 
       const res = await client.query<TenantNode>(
         `INSERT INTO tenants (parent_id, ancestry_path, depth, name, slug, config, metadata, isolation_strategy, status, region_id)
@@ -108,7 +110,8 @@ export async function createTenant(pool: pg.Pool, input: CreateTenantInput): Pro
       return res.rows[0];
     } else {
       // Root tenant: no parent lock needed
-      const rootRegionId = (input as Record<string, unknown>).region_id ?? null;
+      const rootRegionId = input.region_id ?? null;
+      if (rootRegionId) await assertRegionActive(client, rootRegionId);
 
       const res = await client.query<TenantNode>(
         `INSERT INTO tenants (parent_id, ancestry_path, depth, name, slug, config, metadata, isolation_strategy, status, region_id)
@@ -612,7 +615,8 @@ export async function batchCreateTenants(
           }
 
           const ancestry_path = appendToPath(parentNode.ancestry_path, parentNode.id);
-          const regionId = (input as Record<string, unknown>).region_id ?? (parentNode as Record<string, unknown>).region_id ?? null;
+          const regionId = input.region_id ?? parentNode.region_id ?? null;
+          if (regionId) await assertRegionActive(client, regionId);
 
           const res = await client.query<TenantNode>(
             `INSERT INTO tenants (parent_id, ancestry_path, depth, name, slug, config, metadata, isolation_strategy, status, region_id)
@@ -636,7 +640,8 @@ export async function batchCreateTenants(
           slugMap.set(tenant.slug, tenant);
         } else {
           // Root tenant
-          const rootRegionId = (input as Record<string, unknown>).region_id ?? null;
+          const rootRegionId = input.region_id ?? null;
+          if (rootRegionId) await assertRegionActive(client, rootRegionId);
           const res = await client.query<TenantNode>(
             `INSERT INTO tenants (parent_id, ancestry_path, depth, name, slug, config, metadata, isolation_strategy, status, region_id)
              VALUES (NULL, '/', 0, $1, $2, $3, $4, $5, $6, $7)

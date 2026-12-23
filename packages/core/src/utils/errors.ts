@@ -16,12 +16,14 @@ export enum ErrorCode {
   ISOLATION_STRATEGY_UNSUPPORTED = "ISOLATION_STRATEGY_UNSUPPORTED",
   PERMISSION_LOCKED = "PERMISSION_LOCKED",
   PERMISSION_NOT_FOUND = "PERMISSION_NOT_FOUND",
+  PERMISSION_ALREADY_EXISTS = "PERMISSION_ALREADY_EXISTS",
   PERMISSION_REVOCATION_DENIED = "PERMISSION_REVOCATION_DENIED",
   CONFIG_LOCKED = "CONFIG_LOCKED",
   CONFIG_NOT_FOUND = "CONFIG_NOT_FOUND",
   VALIDATION_ERROR = "VALIDATION_ERROR",
   UNAUTHORIZED = "UNAUTHORIZED",
   FORBIDDEN = "FORBIDDEN",
+  REGION_ALREADY_EXISTS = "REGION_ALREADY_EXISTS",
   REGION_IN_USE = "REGION_IN_USE",
   REGION_NOT_ACTIVE = "REGION_NOT_ACTIVE",
   WEBHOOK_NOT_FOUND = "WEBHOOK_NOT_FOUND",
@@ -249,6 +251,17 @@ export class PermissionNotFoundError extends StratumError {
   }
 }
 
+export class PermissionAlreadyExistsError extends StratumError {
+  constructor(tenantId: string, key: string) {
+    super(
+      ErrorCode.PERMISSION_ALREADY_EXISTS,
+      `Permission '${key}' already exists for tenant ${tenantId}`,
+      409,
+    );
+    this.name = "PermissionAlreadyExistsError";
+  }
+}
+
 export class PermissionRevocationDeniedError extends StratumError {
   constructor(key: string) {
     super(
@@ -304,15 +317,26 @@ export class ForbiddenError extends StratumError {
   }
 }
 
+export class RegionAlreadyExistsError extends StratumError {
+  constructor(slug: string) {
+    super(
+      ErrorCode.REGION_ALREADY_EXISTS,
+      `Region with slug '${slug}' already exists`,
+      409,
+    );
+    this.name = "RegionAlreadyExistsError";
+  }
+}
+
 /**
- * Raised when a region cannot be deleted because active tenants are still
- * assigned to it.
+ * Raised when a region cannot be deleted because tenants, in any status, are
+ * still assigned to it.
  */
 export class RegionInUseError extends StratumError {
   constructor(regionId: string) {
     super(
       ErrorCode.REGION_IN_USE,
-      `Cannot delete region ${regionId}: active tenants are still assigned to it`,
+      `Cannot delete region ${regionId}: tenants are still assigned to it`,
       409,
       { region_id: regionId },
     );
@@ -321,13 +345,13 @@ export class RegionInUseError extends StratumError {
 }
 
 /**
- * Raised when a tenant migrates to a region whose status is not `active`.
+ * Raised when a tenant is created in or migrates to a region whose status is not `active`.
  */
 export class RegionNotActiveError extends StratumError {
   constructor(regionId: string) {
     super(
       ErrorCode.REGION_NOT_ACTIVE,
-      `Cannot migrate to region ${regionId}: region is not active`,
+      `Cannot assign a tenant to region ${regionId}: region is not active`,
       409,
       { region_id: regionId },
     );

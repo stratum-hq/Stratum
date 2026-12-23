@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
-import { Stratum } from "@stratum-hq/lib";
+import { PermissionAlreadyExistsError, RegionAlreadyExistsError, Stratum } from "@stratum-hq/lib";
 import { getPool, closePool, runMigrations, cleanTestData, getAdminPool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
-// A caller must be able to tell a region conflict from a server fault, so the
+// A caller must be able to tell a conflict from a server fault, so the
 // control plane answers 409 with a typed code, not 500 (#414).
 
 process.env.JWT_SECRET = "integration-test-jwt-secret";
@@ -32,7 +32,7 @@ function send(method: "DELETE" | "POST", url: string, payload?: Record<string, u
   return app.inject({ method, url, headers: { "x-api-key": operatorKey }, ...(payload ? { payload } : {}) });
 }
 
-describe("control-plane region conflict (integration)", () => {
+describe("control-plane region and permission conflicts (integration)", () => {
   beforeAll(async () => {
     await runMigrations();
     stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
@@ -67,6 +67,33 @@ describe("control-plane region conflict (integration)", () => {
     expect(res.json().error.message).toContain(region.id);
     // The region is still there.
     expect((await stratum.getRegion(region.id)).id).toBe(region.id);
+  });
+
+  it("answers 409 to a second region with the same slug", async () => {
+    operatorKey = await makeOperatorKey();
+    const slug = uniqueSlug("r637");
+    const payload = { display_name: "Twice", slug };
+    expect((await send("POST", "/api/v1/regions", payload)).statusCode).toBe(201);
+
+    const res = await send("POST", "/api/v1/regions", payload);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe("REGION_ALREADY_EXISTS");
+    await expect(stratum.createRegion(payload)).rejects.toBeInstanceOf(RegionAlreadyExistsError);
+  });
+
+  it("answers 409 to a second permission policy for the same key", async () => {
+    operatorKey = await makeOperatorKey();
+    const slug = uniqueSlug("p637");
+    const tenant = await stratum.createTenant({ name: slug, slug });
+    const url = `/api/v1/tenants/${tenant.id}/permissions`;
+    expect((await send("POST", url, { key: "reports.view" })).statusCode).toBe(201);
+
+    const res = await send("POST", url, { key: "reports.view" });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe("PERMISSION_ALREADY_EXISTS");
+    await expect(stratum.createPermission(tenant.id, { key: "reports.view" })).rejects.toBeInstanceOf(
+      PermissionAlreadyExistsError,
+    );
   });
 
   it("answers 409 REGION_NOT_ACTIVE when a tenant migrates to a region that is not active", async () => {

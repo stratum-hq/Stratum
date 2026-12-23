@@ -48,6 +48,24 @@ describe("Stratum on PGlite", () => {
     expect(descendants.map((t) => t.id).sort()).toEqual([msp.id, client.id].sort());
   });
 
+  it("exports every table that holds tenant data", async () => {
+    const tenant = await stratum.createTenant({ name: "Export", slug: "x_export" });
+    const exported = Object.keys(await stratum.exportTenantData(tenant.id));
+
+    // A table is tenant-owned when it has a tenant_id column, or a foreign key
+    // to a tenant-owned table other than tenants.
+    const { rows } = await pool.query<{ name: string }>(`
+      WITH RECURSIVE owned AS (
+        SELECT a.attrelid AS oid FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+         WHERE a.attname = 'tenant_id' AND c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace
+        UNION
+        SELECT f.conrelid FROM pg_constraint f JOIN owned o ON o.oid = f.confrelid WHERE f.contype = 'f'
+      )
+      SELECT c.relname::text AS name FROM owned o JOIN pg_class c ON c.oid = o.oid`);
+    expect(rows.map((r) => r.name)).toContain("webhook_deliveries");
+    expect(exported.sort()).toEqual(["tenant", ...rows.map((r) => r.name)].sort());
+  });
+
   it("creates a global API key, with tenant_id null, when tenantId is null", async () => {
     const created = await stratum.createApiKey(null, { name: "global-service" });
     expect(created.tenant_id).toBeNull();

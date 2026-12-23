@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { Stratum, withClient } from "@stratum-hq/lib";
 import { PermissionMode, RevocationMode } from "@stratum-hq/core";
 import {
@@ -122,6 +122,18 @@ describe("retention + consent (integration)", () => {
     expect(listed[0].revoked_at).not.toBeNull();
   });
 
+  it("audits a revocation with the subject and purpose, and only when a consent was revoked", async () => {
+    const t = await stratum.createTenant({ name: "T", slug: uniqueSlug("caud") });
+    const actor = { actor_id: "admin-1", actor_type: "system" as const };
+    await stratum.grantConsent(t.id, { subject_id: "subj-1", purpose: "marketing" });
+
+    expect(await stratum.revokeConsent(t.id, "someone-else", "marketing", actor)).toBe(false);
+    expect(await stratum.revokeConsent(t.id, "subj-1", "marketing", actor)).toBe(true);
+
+    const entries = await stratum.queryAuditLogs({ tenant_id: t.id, action: "consent.revoked", limit: 50 });
+    expect(entries.map((e) => e.after_state)).toEqual([{ subject_id: "subj-1", purpose: "marketing" }]);
+  });
+
   it("treats an expired consent as inactive via the expires_at > now() predicate", async () => {
     const t = await stratum.createTenant({
       name: "T",
@@ -172,5 +184,46 @@ describe("retention + consent (integration)", () => {
     expect((data.config_entries as unknown[]).length).toBe(1);
     expect((data.permission_policies as unknown[]).length).toBe(1);
     expect((data.consent_records as unknown[]).length).toBe(1);
+  });
+
+  it("exports usage events, roles, principal roles and ABAC policies of the tenant only", async () => {
+    const t = await stratum.createTenant({ name: "T", slug: uniqueSlug("exp") });
+    const other = await stratum.createTenant({ name: "O", slug: uniqueSlug("exo") });
+    for (const { id } of [other, t]) {
+      await stratum.recordUsage(id, { metric: "api.calls", quantity: 3 });
+      await stratum.createAbacPolicy(id, {
+        name: "docs", resource_type: "document", action: "read", effect: "allow", conditions: [],
+      });
+      const role = await stratum.createRole({ name: "editor", scopes: ["read"], tenant_id: id });
+      await stratum.assignRole("user", `user-of-${id}`, role.id, id);
+    }
+
+    const data = await stratum.exportTenantData(t.id);
+    expect(data.usage_events).toMatchObject([{ tenant_id: t.id, metric: "api.calls" }]);
+    expect(data.abac_policies).toMatchObject([{ tenant_id: t.id, name: "docs" }]);
+    expect(data.roles).toMatchObject([{ tenant_id: t.id, name: "editor" }]);
+    expect(data.principal_roles).toMatchObject([{ principal_type: "user", principal_id: `user-of-${t.id}` }]);
+  });
+
+  it("marks sensitive config values as withheld in the export, also in webhook events", async () => {
+    const t = await stratum.createTenant({ name: "T", slug: uniqueSlug("exs") });
+    await stratum.setConfig(t.id, "secret", { value: "s3cret", sensitive: true });
+    await stratum.setConfig(t.id, "plain", { value: "visible" });
+    const stored = await getPool().query<{ value: string }>(
+      `SELECT value FROM config_entries WHERE tenant_id = $1 AND key = 'secret'`,
+      [t.id],
+    );
+    // The config.updated events are written in the background.
+    await vi.waitFor(async () => {
+      const events = (await stratum.exportTenantData(t.id)).webhook_events as { type: string }[];
+      expect(events.filter((e) => e.type === "config.updated")).toHaveLength(2);
+    });
+
+    const data = await stratum.exportTenantData(t.id);
+    const entries = data.config_entries as { key: string }[];
+    expect(entries.find((e) => e.key === "secret")).toMatchObject({ value: null, sensitive: true, masked: true });
+    expect(entries.find((e) => e.key === "plain")).toMatchObject({ value: "visible" });
+    expect(entries.find((e) => e.key === "plain")).not.toHaveProperty("masked");
+    expect(JSON.stringify(data)).not.toContain(stored.rows[0].value);
   });
 });

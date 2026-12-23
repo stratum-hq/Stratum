@@ -113,7 +113,7 @@ describe("exportTenantData", () => {
       .mockResolvedValueOnce({ rows: [] })             // webhook_events
       .mockResolvedValueOnce({ rows: [] })             // webhook_deliveries
       .mockResolvedValueOnce({ rows: [] })             // audit_logs
-      .mockResolvedValueOnce({ rows: [] });            // consent_records
+      .mockResolvedValue({ rows: [] });                // consent_records and later
 
     vi.mocked(poolHelpers.withClient).mockImplementation(async (_pool, fn) => {
       const client = { query: mockQuery } as unknown as import("pg").PoolClient;
@@ -145,8 +145,9 @@ describe("exportTenantData", () => {
     const result = await retentionService.exportTenantData(pool, "nonexistent");
 
     expect(result.tenant).toBeNull();
-    // 9 queries: tenant, config, permissions, api_keys, webhooks,
-    // webhook_events, webhook_deliveries, audit_logs, consent_records
-    expect(mockQuery).toHaveBeenCalledTimes(9);
+    // 13 queries: tenant, config, permissions, api_keys, webhooks,
+    // webhook_events, webhook_deliveries, audit_logs, consent_records,
+    // usage_events, abac_policies, roles, principal_roles
+    expect(mockQuery).toHaveBeenCalledTimes(13);
   });
 });

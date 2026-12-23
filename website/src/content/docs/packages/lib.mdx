@@ -158,6 +158,7 @@ stratum.batchComputeDrift(parentId, childIds): Promise<BatchDriftResult>
 - `setConfig(tenantId, key, input, audit?)`: an override of a key that an ancestor marked sensitive is stored sensitive whatever `input.sensitive` says. When `input.sensitive` is omitted, the key keeps its current flag; an explicit `false` clears a flag that the tenant set itself. `batchSetConfig` applies the same rules to each entry. When a key is stored as sensitive, the overrides of that key in the tenant's descendants are stored sensitive and encrypted in the same transaction; with `audit`, a `config.sensitive_applied` entry lists their tenant IDs and keys, never their values.
 - `batchSetConfig(tenantId, entries, audit?)`: atomic. If any key is locked by an ancestor, invalid, or named more than once, nothing is written and the result has `rolled_back: true` and `succeeded: 0`. Every result then has status `error`: the keys that caused the rollback carry their own reason, and the rest say they were not applied.
 - `computeDrift(parentId, childId)`: classify each resolved config key on the child against the parent as `ok` / `override` / `missing` / `conflict` (a `conflict` is a child value that diverges from a **locked** parent key), with per-key detail and a rolled-up worst status.
+  A key that a tenant between the two overrode counts as an `override` of the child. A masked sensitive value cannot be compared, so such a key is `ok` only when both values come from the same tenant.
 - `batchComputeDrift(parentId, childIds)`: `computeDrift` fanned out over many children, with a per-status summary count.
 
 ### Permissions
@@ -168,6 +169,8 @@ stratum.createPermission(tenantId, input, audit?): Promise<PermissionPolicy>
 stratum.updatePermission(tenantId, policyId, input, audit?): Promise<PermissionPolicy>
 stratum.deletePermission(tenantId, policyId, audit?): Promise<void>
 ```
+
+`createPermission` throws `PermissionAlreadyExistsError` (code `PERMISSION_ALREADY_EXISTS`, HTTP 409) when the tenant already has a policy for the key.
 
 ### ABAC (attribute-based access control)
 
@@ -267,10 +270,11 @@ stratum.deleteRegion(id, audit?): Promise<void>
 stratum.migrateRegion(tenantId, newRegionId, audit?): Promise<void>
 ```
 
-`getRegion`, `updateRegion`, `deleteRegion` and `migrateRegion` throw `RegionNotFoundError` (code `REGION_NOT_FOUND`, HTTP 404) when the region does not exist. `migrateRegion` throws `TenantNotFoundError` when the tenant does not exist. The errors for two conflicts carry status code 409:
+`getRegion`, `updateRegion`, `deleteRegion` and `migrateRegion` throw `RegionNotFoundError` (code `REGION_NOT_FOUND`, HTTP 404) when the region does not exist. `migrateRegion` throws `TenantNotFoundError` when the tenant does not exist. The errors for these conflicts carry status code 409:
 
-- `deleteRegion(id)`: throws `RegionInUseError` (code `REGION_IN_USE`, HTTP 409) when active tenants are still assigned to the region.
-- `migrateRegion(tenantId, newRegionId)`: throws `RegionNotActiveError` (code `REGION_NOT_ACTIVE`, HTTP 409) when the status of the target region is not `active`.
+- `createRegion(input)`: throws `RegionAlreadyExistsError` (code `REGION_ALREADY_EXISTS`, HTTP 409) when the slug is taken.
+- `deleteRegion(id)`: throws `RegionInUseError` (code `REGION_IN_USE`, HTTP 409) when tenants in any status are still assigned to the region.
+- `migrateRegion(tenantId, newRegionId)`: throws `RegionNotActiveError` (code `REGION_NOT_ACTIVE`, HTTP 409) when the status of the target region is not `active`. `createTenant` throws the same error for the region that the new tenant names or inherits.
 
 ### Roles (RBAC)
 

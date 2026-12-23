@@ -432,7 +432,7 @@ describe("StratumClient", () => {
   describe("region conflict mapping", () => {
     it("throws RegionInUseError on a 409 with code REGION_IN_USE", async () => {
       const client = makeClient();
-      const message = "Cannot delete region r-1: active tenants are still assigned to it";
+      const message = "Cannot delete region r-1: tenants are still assigned to it";
       (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
         mockFetchResponse({ error: { code: "REGION_IN_USE", message, details: { region_id: "r-1" } } }, 409),
       );
@@ -443,13 +443,13 @@ describe("StratumClient", () => {
       expect((err as RegionInUseError).details).toEqual({ region_id: "r-1" });
     });
 
-    // The control plane sends REGION_NOT_ACTIVE from POST /api/v1/tenants/{id}/migrate-region.
-    // The SDK has no method for that route yet. The mapping reads only the status and
+    // The control plane sends REGION_NOT_ACTIVE from POST /api/v1/tenants and from
+    // POST /api/v1/tenants/{id}/migrate-region. The SDK has no method for the second route yet. The mapping reads only the status and
     // the code, so this test sends the response through updateRegion. A future
     // migrateRegion method gets the same mapping without a change.
     it("throws RegionNotActiveError on a 409 with code REGION_NOT_ACTIVE from any route", async () => {
       const client = makeClient();
-      const message = "Cannot migrate to region r-1: region is not active";
+      const message = "Cannot assign a tenant to region r-1: region is not active";
       (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
         mockFetchResponse({ error: { code: "REGION_NOT_ACTIVE", message, details: { region_id: "r-1" } } }, 409),
       );

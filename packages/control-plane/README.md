@@ -67,12 +67,22 @@ Run it after the server has started once, so the tables exist. Without `DATABASE
 | `JWT_AUDIENCE` | none | Optional; when set, Bearer tokens must carry this `aud` claim (for example `stratum-control-plane`). Recommended whenever `JWT_SECRET` is shared with another application; the server warns at startup when it is unset and `NODE_ENV` is not `development` or `test` |
 | `JWT_ISSUER` | none | Optional; when set, Bearer tokens must carry this `iss` claim |
 | `ALLOWED_ORIGINS` | `localhost:3000,3300` | Comma-separated CORS allowlist |
-| `RATE_LIMIT_MAX` | `100` | Requests per window |
+| `RATE_LIMIT_MAX` | `100` | Requests per window, for each IP address and for each key without its own limit. See [Rate limits](#rate-limits) |
 | `RATE_LIMIT_WINDOW` | `1 minute` | Rate-limit window |
+| `TRUST_PROXY` | `false` | The reverse proxies whose `X-Forwarded-For` header the server believes: a comma-separated list of IP addresses, CIDR ranges, or the names `loopback`, `linklocal` and `uniquelocal`. `true` believes any sender, so use it only when clients cannot reach the server except through a proxy that overwrites the header. Behind a proxy, set it: otherwise all clients share the IP limit of the proxy, and the audit log records the proxy's address |
 | `REDIS_URL` | none | Optional; enables distributed per-key rate limiting. While Redis is unreachable the client keeps reconnecting and per-key limits are counted in memory per process |
 | `STRATUM_ENCRYPTION_KEY` | dev fallback | Field-level encryption key, **required** (at least 32 bytes) whenever `NODE_ENV` is not `development` or `test` |
 | `STRATUM_HKDF_SALT` | dev fallback | Hex-encoded HKDF salt, **required** whenever `NODE_ENV` is not `development` or `test` |
 | `NODE_ENV` | `development` | Environment. Any value other than `development` or `test` (staging and preview included) enforces the `JWT_SECRET` checks, requires real encryption key material, and runs migrations with RLS enforcement (refusing a `BYPASSRLS` role). Unset counts as `development` |
+
+### Rate limits
+
+Two limits work together:
+
+- **Per key.** Each API key, and each JWT subject of a tenant, may send `rate_limit_max` requests per `rate_limit_window`. Without values of its own, a key gets `RATE_LIMIT_MAX` and `RATE_LIMIT_WINDOW`.
+- **Per IP address.** `RATE_LIMIT_MAX` requests per `RATE_LIMIT_WINDOW`, counted before authentication. It covers requests without a valid credential, and the health and documentation routes.
+
+Once a request with a credential passes authentication and its per-key limit, later requests with that credential count only against the per-key limit, so a key can have a limit above `RATE_LIMIT_MAX`. When a request with it is refused, for example with 401, 403 or 429, the next request counts against the IP limit again. The first request of a credential on each server process always does. The IP limit is kept in memory in each process, also with `REDIS_URL`.
 
 Security middleware (`@fastify/helmet`, CORS, rate limiting) is enabled by default.
 

@@ -13,6 +13,7 @@ import {
   ConfigNotFoundError,
   TenantNotFoundError,
   TenantArchivedError,
+  ValidationError,
   parseAncestryPath,
   appendToPath,
 } from "@stratum-hq/core";
@@ -222,7 +223,7 @@ async function applySensitiveToDescendants(
 
 /**
  * Set (upsert) a config key for a tenant.
- * Rejects if the key is locked by an ancestor.
+ * Rejects if the key is locked by an ancestor, or if the input has no value.
  *
  * When the key is stored as sensitive, the overrides of the key in the
  * tenant's descendants are stored as sensitive in the same transaction, and
@@ -235,6 +236,11 @@ export async function setConfig(
   input: SetConfigInput,
   applied: AppliedSensitiveFlag[] = [],
 ): Promise<ConfigEntry> {
+  if (input.value === undefined) {
+    throw new ValidationError("Validation failed", {
+      issues: [{ path: ["value"], message: "Required", code: "invalid_type" }],
+    });
+  }
   return withTransaction(pool, async (client) => {
     const tenant = await loadActiveTenant(client, tenantId);
 

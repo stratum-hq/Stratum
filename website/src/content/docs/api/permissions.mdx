@@ -145,6 +145,7 @@ Behavior depends on the policy's revocation mode:
 | Code | Status | Description |
 |------|--------|-------------|
 | `PERMISSION_LOCKED` | 409 | Permission is locked by an ancestor |
+| `PERMISSION_ALREADY_EXISTS` | 409 | The tenant already has a policy for this key |
 | `PERMISSION_REVOCATION_DENIED` | 403 | Permission has PERMANENT revocation mode |
 | `TENANT_NOT_FOUND` | 404 | Tenant ID does not exist |
 | `NOT_FOUND` | 404 | Permission policy not found |

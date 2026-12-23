@@ -67,6 +67,18 @@ curl -X POST http://localhost:3001/api/v1/regions \
   }'
 ```
 
+## Creating tenants in a region
+
+Pass `region_id` to `createTenant` or `batchCreateTenants`. A child tenant without a `region_id` gets the region of its parent:
+
+```typescript
+const parent = await stratum.createTenant({ name: "Acme", slug: "acme", region_id: eu.id });
+const child = await stratum.createTenant({ name: "Acme Labs", slug: "acme_labs", parent_id: parent.id });
+// child.region_id === eu.id
+```
+
+The region must be `active`. For any other status, also when the child inherits the region, `createTenant` throws `RegionNotActiveError`, and the control plane answers `409` with the code `REGION_NOT_ACTIVE`. `batchCreateTenants` creates nothing and returns the message in `errors`. To add a child below a tenant in a draining region, name another region in `region_id`.
+
 ## Migrating tenants
 
 Move a tenant to a different region:
@@ -116,7 +128,7 @@ curl -X PATCH http://localhost:3001/api/v1/regions/REGION_UUID \
 
 ### Delete
 
-If active tenants are still assigned to the region, the deletion fails with `RegionInUseError`. The control plane answers `409` with the code `REGION_IN_USE`:
+If tenants are still assigned to the region, in any status, the deletion fails with `RegionInUseError`. The control plane answers `409` with the code `REGION_IN_USE`:
 
 ```bash
 curl -X DELETE http://localhost:3001/api/v1/regions/REGION_UUID \

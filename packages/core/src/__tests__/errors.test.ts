@@ -131,7 +131,7 @@ describe("error hierarchy", () => {
     expect(err).toBeInstanceOf(StratumError);
     expect(err.code).toBe(ErrorCode.REGION_IN_USE);
     expect(err.statusCode).toBe(409);
-    expect(err.message).toBe("Cannot delete region region-id: active tenants are still assigned to it");
+    expect(err.message).toBe("Cannot delete region region-id: tenants are still assigned to it");
   });
 
   it("RegionNotActiveError has 409 status and names the region", () => {
@@ -139,7 +139,7 @@ describe("error hierarchy", () => {
     expect(err).toBeInstanceOf(StratumError);
     expect(err.code).toBe(ErrorCode.REGION_NOT_ACTIVE);
     expect(err.statusCode).toBe(409);
-    expect(err.message).toBe("Cannot migrate to region region-id: region is not active");
+    expect(err.message).toBe("Cannot assign a tenant to region region-id: region is not active");
   });
 
   it("ForbiddenError accepts custom message", () => {

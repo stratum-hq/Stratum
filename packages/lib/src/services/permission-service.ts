@@ -10,6 +10,7 @@ import {
   RevocationMode,
   PermissionLockedError,
   PermissionNotFoundError,
+  PermissionAlreadyExistsError,
   PermissionRevocationDeniedError,
   ForbiddenError,
   TenantNotFoundError,
@@ -140,7 +141,8 @@ function assertAncestorsAllowMode(
 
 /**
  * Create a new permission policy for a tenant.
- * Rejects if the key is already LOCKED by an ancestor.
+ * Rejects if the key is already LOCKED by an ancestor, or if the tenant
+ * already has a policy for it.
  */
 export async function createPermission(
   pool: pg.Pool,
@@ -182,6 +184,11 @@ export async function createPermission(
     );
 
     return res.rows[0];
+  }).catch((err: unknown) => {
+    if (err instanceof Error && (err as NodeJS.ErrnoException).code === "23505") {
+      throw new PermissionAlreadyExistsError(tenantId, input.key);
+    }
+    throw err;
   });
 }
 
