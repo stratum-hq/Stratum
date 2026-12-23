@@ -31,7 +31,7 @@ Checks connectivity, PostgreSQL version, the `uuid-ossp` and `ltree` extensions,
 
 ### `stratum doctor`
 
-Deep diagnostic of a database that runs Stratum: RLS and policies, the role model of migration 032 (control role applied, application login limited, admin login, legacy switch), indexes, orphaned tenants, parent cycles, stale and expired keys, encryption key, tree depth. Pass the admin login with `--admin-database-url` (or `DATABASE_ADMIN_URL`) so the data checks read Stratum's tables as the control role. `--depth-warning <n>` sets the tree depth above which it warns (default: `STRATUM_DOCTOR_DEPTH_WARNING`, else 20). Exits with code 1 when a check fails; warnings keep exit code 0.
+Deep diagnostic of a database that runs Stratum: RLS and policies, the role model of migration 032 (control role applied, application login limited, admin login, legacy switch), indexes, orphaned tenants, parent cycles, stale and expired keys, encryption key, tree depth. Pass the admin login with `--admin-database-url` (or `DATABASE_ADMIN_URL`) so the data checks read Stratum's tables as the control role. `--depth-warning <n>` sets the tree depth above which it warns (default: `STRATUM_DOCTOR_DEPTH_WARNING`, else 20). Exits with code 1 when a check fails; warnings keep exit code 0. `doctor` warns when the PostgreSQL server is older than 16.16, 17.12, 18.7 or 19.0 (for its major version), because it then misses a fix for row-level security. The warning does not change the exit code.
 
 ### `stratum scan`
 
