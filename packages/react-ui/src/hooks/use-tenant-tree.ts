@@ -7,6 +7,11 @@ export interface TenantTreeNode extends TenantNode {
   expanded: boolean;
 }
 
+/** The order that the control plane keeps siblings in: the saved position, then the creation time. */
+function bySavedOrder(a: TenantNode, b: TenantNode): number {
+  return a.sort_order - b.sort_order || Date.parse(a.created_at) - Date.parse(b.created_at) || 0;
+}
+
 export function useTenantTree(rootId?: string) {
   const { apiCall } = useStratum();
   const [tree, setTree] = useState<TenantTreeNode[]>([]);
@@ -26,6 +31,8 @@ export function useTenantTree(rootId?: string) {
       if (!map.has(parentKey)) map.set(parentKey, []);
       map.get(parentKey)!.push(treeNode);
     }
+
+    for (const siblings of map.values()) siblings.sort(bySavedOrder);
 
     function attachChildren(parent: TenantTreeNode): void {
       const children = map.get(parent.id) || [];
