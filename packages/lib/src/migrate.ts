@@ -73,11 +73,14 @@ export async function find20Migration(db: pg.Pool | pg.ClientBase, schema: strin
   const { rows } = await db.query<{ name: string }>(`SELECT name FROM ${table} ORDER BY name`);
   const name = rows.find((row) => MIGRATION_20_NAME.test(row.name))?.name;
   if (name === undefined) return undefined;
+  // The search path can name the schema, so each operator names pg_catalog.
   const tenants = await db.query<{ removed: boolean }>(
     `SELECT NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
-                         WHERE a.attrelid = c.oid AND a.attname = 'ancestry_ltree' AND NOT a.attisdropped) AS removed
+                         WHERE a.attrelid OPERATOR(pg_catalog.=) c.oid
+                           AND a.attname OPERATOR(pg_catalog.=) 'ancestry_ltree' AND NOT a.attisdropped) AS removed
        FROM pg_catalog.pg_class c
-      WHERE c.oid = pg_catalog.to_regclass($1) AND c.relkind IN ('r', 'p')`,
+      WHERE c.oid OPERATOR(pg_catalog.=) pg_catalog.to_regclass($1)::pg_catalog.oid
+        AND (c.relkind OPERATOR(pg_catalog.=) 'r' OR c.relkind OPERATOR(pg_catalog.=) 'p')`,
     [`${quoteIdentifier(schema)}.tenants`],
   );
   return tenants.rows[0]?.removed ? name : undefined;

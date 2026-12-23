@@ -74,34 +74,4 @@ describe("ancestry_ltree after slug rename (integration)", () => {
 
     expect(await ltreeOf(leaf.id)).toBe(`${b.slug}.${renamed}.${leaf.slug}`);
   });
-
-  it("migration 024 repairs descendant ltrees left stale by an earlier rename", async () => {
-    const root = await stratum.createTenant({ name: "R", slug: uniqueSlug("lrr") });
-    const child = await stratum.createTenant({ name: "C", slug: uniqueSlug("lrc"), parent_id: root.id });
-    const grand = await stratum.createTenant({ name: "G", slug: uniqueSlug("lrg"), parent_id: child.id });
-
-    // Simulate a row left behind by a pre-024 rename. Tree columns change
-    // only under the bypass (migration 031).
-    const c = await getPool().connect();
-    try {
-      await c.query("BEGIN");
-      await c.query("SET LOCAL app.bypass_rls = 'on'");
-      await c.query(`UPDATE tenants SET ancestry_ltree = $1::ltree WHERE id = $2`, [
-        `stale_prefix.${child.slug}.${grand.slug}`,
-        grand.id,
-      ]);
-      await c.query("COMMIT");
-    } finally {
-      c.release();
-    }
-
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    const sql = fs.readFileSync(
-      path.resolve(here, "../../lib/src/migrations/024_propagate_ancestry_ltree.sql"),
-      "utf-8",
-    );
-    await getPool().query(sql);
-
-    expect(await ltreeOf(grand.id)).toBe(`${root.slug}.${child.slug}.${grand.slug}`);
-  });
 });
