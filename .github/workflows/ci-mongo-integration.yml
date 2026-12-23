@@ -11,9 +11,10 @@ permissions:
 jobs:
   mongo-integration:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       mongodb:
-        image: mongo:7
+        image: mongo:8
         ports:
           - 27017:27017
         options: >-
@@ -32,12 +33,18 @@ jobs:
       # mongod arguments, so this step starts a single-node replica set itself.
       - name: Start MongoDB replica set
         run: |
-          docker run -d --name mongo-rs -p 27018:27017 mongo:7 --replSet rs0 --bind_ip_all
+          docker run -d --name mongo-rs -p 27018:27017 mongo:8 --replSet rs0 --bind_ip_all
           for i in $(seq 1 30); do
             if docker exec mongo-rs mongosh --quiet --eval 'try { rs.status().ok } catch (e) { rs.initiate().ok }'; then break; fi
             sleep 2
           done
           docker exec mongo-rs mongosh --quiet --eval 'while (!db.hello().isWritablePrimary) { sleep(500) }'
+      - name: Print the server versions
+        run: |
+          service=$(docker exec ${{ job.services.mongodb.id }} mongosh --quiet --eval 'db.version()')
+          echo "MongoDB server version: $service"
+          replica_set=$(docker exec mongo-rs mongosh --quiet --eval 'db.version()')
+          echo "MongoDB replica set server version: $replica_set"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
