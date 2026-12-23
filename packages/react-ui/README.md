@@ -152,7 +152,8 @@ Set a token on a component root, on `TenantThemeProvider` (its `primaryColor` se
 - **`TenantTree` / `DraggableTenantTree`**: hierarchical tree view with an isolation-strategy badge per tenant and WAI-ARIA tree keyboard support (drag-to-reparent in the draggable variant).
 - **`ConfigEditor`**: edit resolved config with lock and inheritance indicators. It locks and unlocks the keys that the current tenant owns.
 - **`PermissionEditor`**: edit permission policies with mode/revocation selection. It names the tenant that set each policy, and offers Remove only on the current tenant's own policies.
-- **`ConfigInheritanceVisualizer`**, **`WebhookEditor`**, **`AuditLogViewer`**, **`TenantHealthCard`**, plus headless (`HeadlessTenantSwitcher`, …) variants for full styling control.
+- **`WebhookEditor`**: list, test, create and delete the tenant's webhooks. The user enters or generates the signing secret of a new webhook.
+- **`ConfigInheritanceVisualizer`**, **`AuditLogViewer`**, **`TenantHealthCard`**, plus headless (`HeadlessTenantSwitcher`, …) variants for full styling control.
 
 ## Scaffolding
 
