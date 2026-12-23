@@ -21,6 +21,8 @@ Each warning has the type `DeprecationWarning` and a code that starts with `STRA
 | `STRATUM_MYSQL_SET_TENANT_SESSION` | `setTenantSession` | The scoped methods of `MysqlSharedAdapter`. |
 | `STRATUM_NODE_VERSION` | Node.js is older than 22.12, in `@stratum-hq/lib`, the control plane or the CLI | Node.js 22.12 or later. |
 
+The files that `stratum init`, `stratum scaffold docker` and `stratum scaffold env` generate set `STRATUM_ALLOW_LEGACY_KEY_HASHES=false`. If you generate them again for a database that has API keys with a legacy hash, [rotate the keys](/guides/hardening-roles/#api-key-hashes) first, or set the variable to `true`. The control plane refuses such keys with `401`.
+
 `@stratum-hq/sdk` emits no warning where `process.emitWarning` does not exist, as in a browser.
 
 ## APIs that emit no warning
