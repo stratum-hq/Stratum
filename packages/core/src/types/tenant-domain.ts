@@ -10,8 +10,9 @@ export const TenantDomainNameSchema = z
   .string()
   .max(253)
   .regex(new RegExp(`^(?:${LABEL}\\.)+${LABEL}$`), "not a domain name with at least two labels")
-  // An IPv4 address has only digits in its last label. No domain name does.
-  .refine((domain) => !/\.\d+$/.test(domain), "an IP address is not a domain name");
+  // A URL parser reads a host with a decimal or hexadecimal last label as an
+  // IPv4 address (https://url.spec.whatwg.org/#ends-in-a-number-checker).
+  .refine((domain) => !/\.(?:\d+|0x[0-9a-f]*)$/.test(domain), "an IP address is not a domain name");
 
 export interface TenantDomain {
   id: string;

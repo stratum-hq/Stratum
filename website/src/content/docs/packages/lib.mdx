@@ -219,6 +219,31 @@ A custom domain is a domain that belongs to one tenant, for example `portal.exam
 - With `audit`, the three changes write the audit actions `tenant_domain.added`, `tenant_domain.verified` and `tenant_domain.removed`. A call that fails writes no entry. A call to `verifyTenantDomain` for a verified domain also writes no entry.
 - `TenantDomainConflictError` (409): the tenant already has the domain, or another tenant has it as a verified domain. `TenantDomainNotFoundError` (404): the tenant does not have the domain.
 
+### Tenant by host
+
+```typescript
+stratum.resolveTenantByHost(host, { baseDomains? }): Promise<TenantNode | null>
+```
+
+A host selects a tenant. It does not authenticate a user. Check the user in the usual way, and check that the user can access the tenant.
+
+```typescript
+const tenant = await stratum.resolveTenantByHost(req.headers.host ?? "", {
+  baseDomains: ["example.app"],
+});
+if (tenant === null || tenant.status !== "active") {
+  // Refuse the request.
+}
+```
+
+- The host can have a port and a final dot. The comparison ignores case.
+- One label below a base domain is a subdomain. `resolveTenantByHost` changes each `-` in the label to `_` and finds the tenant with this slug. For example, `acme-corp.example.app` gives the tenant with the slug `acme_corp`. A slug that ends with `_` has no valid subdomain.
+- A base domain, and a host more than one label below it, give `null`. If two base domains match, the longest one applies.
+- Each other host gives the tenant that has it as a verified custom domain.
+- An active or suspended tenant resolves. Read its `status`. A pending, archived or unknown tenant gives `null`.
+- A value that is not a host name, for example an IP address or an empty string, gives `null`.
+- A base domain has at least two labels, or is `localhost`. With the base domain `localhost`, `acme.localhost:3000` gives the tenant with the slug `acme` in local development. A base domain that is not valid throws `ValidationError`.
+
 ### Webhooks
 
 ```typescript
