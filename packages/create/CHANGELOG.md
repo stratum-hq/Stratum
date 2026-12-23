@@ -1,5 +1,12 @@
 # @stratum-hq/create
 
+## 0.9.3
+
+### Patch Changes
+
+- 796326d: Generated projects start past the advisories published since 0.9.2, in the ranges for Next.js, Fastify, Hono, `@hono/node-server`, Sequelize, `mysql2` and Mongoose. MongoDB projects now use Mongoose 9, because every Mongoose 8 release pins a MongoDB driver with published advisories. They need Node.js 20.19 or later.
+- 796326d: Generated MySQL projects can log in to their local MySQL 8 server again. `mysql2` 3.26 stopped fetching the server's public key without TLS, so `npm run tenant:provision` and the first query of a new project failed. The local URLs in `.env.example` now allow it. The generated code does not, so a connection to any other server still needs TLS or a trusted key.
+
 ## 0.9.2
 
 ### Patch Changes

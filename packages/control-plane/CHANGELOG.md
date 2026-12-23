@@ -1,5 +1,11 @@
 # @stratum-hq/control-plane
 
+## 1.6.1
+
+### Patch Changes
+
+- 796326d: The `fastify` range starts at 5.12.6, past an advisory published for earlier 5.12 releases.
+
 ## 1.6.0
 
 ### Minor Changes
