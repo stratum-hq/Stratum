@@ -288,7 +288,7 @@ export class StratumClient {
    * Permanently remove the tenant and its Stratum records (GDPR Article 17). You cannot undo this.
    *
    * The control plane deletes the tenant row and the tenant's records in the Stratum tables:
-   * config, permissions, API keys, roles, webhooks, consent records and audit logs.
+   * config, permissions, API keys, roles, webhooks, custom domains, consent records and audit logs.
    * For a tenant with its own schema or database, it also drops that schema or database.
    * For a pending tenant, the purge removes the records and never drops storage.
    * Rows in your own tables that share a database with other tenants stay; delete them yourself.

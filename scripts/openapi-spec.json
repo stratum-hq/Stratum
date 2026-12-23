@@ -242,7 +242,8 @@
           "config": { "type": "object", "additionalProperties": true },
           "permissions": { "type": "array", "items": { "$ref": "#/components/schemas/PermissionPolicy" } },
           "consent_records": { "type": "array", "items": { "$ref": "#/components/schemas/ConsentRecord" } },
-          "audit_logs": { "type": "array", "items": { "$ref": "#/components/schemas/AuditLogEntry" } }
+          "audit_logs": { "type": "array", "items": { "$ref": "#/components/schemas/AuditLogEntry" } },
+          "tenant_domains": { "type": "array", "items": { "$ref": "#/components/schemas/TenantDomain" } }
         },
         "required": ["tenant"]
       },
@@ -1173,8 +1174,28 @@
               }
             }
           },
+          "403": {
+            "description": "TENANT_SUSPENDED, or FORBIDDEN: the key does not reach the tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "TENANT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "TENANT_ARCHIVED",
             "content": {
               "application/json": {
                 "schema": {
@@ -1246,7 +1267,7 @@
             }
           },
           "403": {
-            "description": "FORBIDDEN: the key is not a global key with the admin scope",
+            "description": "TENANT_SUSPENDED, or FORBIDDEN: the key is not a global key with the admin scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1257,6 +1278,16 @@
           },
           "404": {
             "description": "TENANT_DOMAIN_NOT_FOUND or TENANT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "TENANT_ARCHIVED",
             "content": {
               "application/json": {
                 "schema": {

@@ -80,11 +80,11 @@ describe("purgeTenant", () => {
 
     await retentionService.purgeTenant(pool, "tenant-123");
 
-    // 1 row lock + 1 child check + 12 deletes (config, permissions by
+    // 1 row lock + 1 child check + 11 deletes (config, permissions by
     // tenant_id, permissions by source_tenant_id, api_keys, roles,
     // webhook_deliveries, webhook_events, webhooks, consent_records,
-    // tenant_domains, audit_logs, tenants). A SHARED_RLS tenant has no storage to drop.
-    expect(mockQuery).toHaveBeenCalledTimes(14);
+    // audit_logs, tenants). A SHARED_RLS tenant has no storage to drop.
+    expect(mockQuery).toHaveBeenCalledTimes(13);
     expect(mockQuery.mock.calls[0][0]).toContain("FOR UPDATE");
     expect(mockQuery.mock.calls[1][0]).toContain("COUNT");
     // Then FK-ordered deletes
@@ -93,9 +93,8 @@ describe("purgeTenant", () => {
     expect(mockQuery.mock.calls[4][0]).toContain("permission_policies");
     expect(mockQuery.mock.calls[5][0]).toContain("api_keys");
     expect(mockQuery.mock.calls[6][0]).toContain("roles");
-    expect(mockQuery.mock.calls[11]).toEqual(["DELETE FROM tenant_domains WHERE tenant_id = $1", ["tenant-123"]]);
     // Last delete is the tenant itself
-    expect(mockQuery.mock.calls[13][0]).toContain("DELETE FROM tenants");
+    expect(mockQuery.mock.calls[12][0]).toContain("DELETE FROM tenants");
     // Verify tenant_id parameter
     expect(mockQuery.mock.calls[2][1]).toEqual(["tenant-123"]);
   });

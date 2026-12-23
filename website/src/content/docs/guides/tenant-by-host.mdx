@@ -120,6 +120,11 @@ Do not give `jwtSecret` or `jwtVerify` to this middleware if the host must selec
 
 The client does not cache the host lookup. Each request that reaches the resolver sends one request to the control plane. If that call fails, the request gets 500. The reason is in `error.cause`, so log that property.
 
+The control plane [limits the requests of each API key](/guides/api-keys/#per-key-rate-limiting), to 100 each minute by default. Above the limit, a lookup fails. Before you go to production:
+
+- Give this key a `rate_limit_max` that is higher than the number of requests that your application gets.
+- Limit the requests of each client address in your proxy or before this middleware. The lookup also runs for an unknown host.
+
 ## Custom domains
 
 A tenant gets a custom domain in three steps: add, check and verify. You can remove the domain later. Stratum stores the domain, but it does no DNS request. Your application checks that the tenant controls the domain.
@@ -210,6 +215,8 @@ A verification does not expire. The domain selects the same tenant until you rem
 
 1. Run `hasRecord` on a schedule for each verified domain.
 2. If it returns `false`, remove the domain with `removeDomain`.
+
+An archived tenant keeps its verified domains, so no other tenant can verify them. Remove the domains before you archive a tenant that does not come back.
 
 Only one tenant can have a domain as a verified domain. A second tenant gets `TenantDomainConflictError` from `verifyTenantDomain`. To give the domain to that tenant, add it for that tenant, wait for the new TXT record, and then call `moveDomain`.
 

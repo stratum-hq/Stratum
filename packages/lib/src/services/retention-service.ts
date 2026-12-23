@@ -137,13 +137,11 @@ export async function purgeTenant(
     // Consent records
     await client.query(`DELETE FROM consent_records WHERE tenant_id = $1`, [tenantId]);
 
-    // Custom domains
-    await client.query(`DELETE FROM tenant_domains WHERE tenant_id = $1`, [tenantId]);
-
     // Audit logs
     await client.query(`DELETE FROM audit_logs WHERE tenant_id = $1 OR (resource_type = 'tenant' AND resource_id = $1::text)`, [tenantId]);
 
-    // Finally, the tenant itself
+    // Finally, the tenant itself. ON DELETE CASCADE removes its custom domains, so
+    // purge also works on a database without migration 035 or its privileges.
     await client.query(`DELETE FROM tenants WHERE id = $1`, [tenantId]);
 
     if (ownsStorage(tenant, "SCHEMA_PER_TENANT")) {

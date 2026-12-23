@@ -369,6 +369,7 @@ The answer is `404 TENANT_NOT_FOUND` when no tenant has the host, and also when 
 | `TENANT_NOT_FOUND` | 404 | Tenant ID does not exist, or `by-host` found no tenant for the key |
 | `TENANT_DOMAIN_NOT_FOUND` | 404 | The tenant does not have the domain |
 | `TENANT_DOMAIN_CONFLICT` | 409 | The tenant already has the domain, or another tenant has it as a verified domain |
+| `TENANT_SUSPENDED` | 403 | The tenant is suspended, so you cannot add or verify a domain |
 | `TENANT_ARCHIVED` | 410 | Tenant has been archived |
 | `TENANT_HAS_CHILDREN` | 409 | Cannot archive tenant with active children |
 | `TENANT_CYCLE_DETECTED` | 409 | Move would create a cycle |
