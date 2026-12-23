@@ -122,6 +122,8 @@ curl -X POST http://localhost:3001/api/v1/api-keys \
 | `rate_limit_max` | 1 to 100,000 | Global `RATE_LIMIT_MAX` (100) |
 | `rate_limit_window` | e.g., `"30 seconds"`, `"1 hour"` | Global `RATE_LIMIT_WINDOW` (1 minute) |
 
+A key's limit can be higher than `RATE_LIMIT_MAX`. The server also limits each IP address to `RATE_LIMIT_MAX` requests per window, but requests with an accepted key do not count there. Requests that are refused do. Behind a reverse proxy, set `TRUST_PROXY`, so that clients do not share the IP limit of the proxy. See [Rate limits](https://github.com/stratum-hq/Stratum/tree/main/packages/control-plane#rate-limits) in the control plane README.
+
 Rate-limited responses include standard headers:
 
 ```

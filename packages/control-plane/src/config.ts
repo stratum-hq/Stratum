@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { isIP } from "node:net";
 
 const jwtSecretEnv = process.env.JWT_SECRET;
 const nodeEnv = process.env.NODE_ENV || "development";
@@ -54,6 +55,26 @@ function parseAllowLegacyKeyHashes(raw: string | undefined): boolean | undefined
   throw new Error(`FATAL: STRATUM_ALLOW_LEGACY_KEY_HASHES must be true or false, got "${raw}". Refusing to start.`);
 }
 
+/**
+ * TRUST_PROXY: which proxies may set the client address with X-Forwarded-For.
+ * A comma-separated list of proxy addresses, CIDR ranges or the names
+ * loopback, linklocal and uniquelocal, or true for any proxy. Unset or false
+ * trusts none.
+ */
+function parseTrustProxy(raw: string | undefined): boolean | string[] {
+  const value = raw?.trim() ?? "";
+  if (value === "" || value === "false") return false;
+  if (value === "true") return true;
+  const proxies = value.split(",").map((p) => p.trim());
+  const names = ["loopback", "linklocal", "uniquelocal"];
+  if (proxies.some((p) => !names.includes(p) && isIP(p.split("/")[0]) === 0)) {
+    throw new Error(
+      `FATAL: TRUST_PROXY must be true, false, or a list of proxy IP addresses, CIDR ranges, loopback, linklocal or uniquelocal, got "${raw}". Refusing to start.`,
+    );
+  }
+  return proxies;
+}
+
 export const config = {
   port: parseInt(process.env.PORT || "3001"),
   databaseUrl: process.env.DATABASE_URL || "postgres://stratum:stratum_dev@localhost:5432/stratum",
@@ -72,5 +93,6 @@ export const config = {
     : ["http://localhost:3000", "http://localhost:3300"],
   rateLimitMax: parseInt(process.env.RATE_LIMIT_MAX || "100"),
   rateLimitWindow: process.env.RATE_LIMIT_WINDOW || "1 minute",
+  trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   redisUrl: process.env.REDIS_URL || undefined,
 };

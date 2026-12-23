@@ -22,19 +22,17 @@ declare module "fastify" {
   }
 }
 
+/** Whether the path is served without authentication: health and documentation. */
+export function isPublicPath(url: string): boolean {
+  return url === "/api/v1/health" || url.startsWith("/api/v1/health?") || url.startsWith("/api/docs");
+}
+
 export function createAuthMiddleware(stratum: Stratum) {
   return async function authMiddleware(
     request: FastifyRequest,
     _reply: FastifyReply,
   ): Promise<void> {
-    // Skip auth for health and documentation endpoints
-    if (
-      request.url === "/api/v1/health" ||
-      request.url.startsWith("/api/v1/health?") ||
-      request.url.startsWith("/api/docs")
-    ) {
-      return;
-    }
+    if (isPublicPath(request.url)) return;
 
     // Try API key first
     const apiKeyHeader = request.headers["x-api-key"];

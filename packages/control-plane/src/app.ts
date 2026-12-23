@@ -11,6 +11,7 @@ import { createAuthMiddleware } from "./middleware/auth.js";
 import { createAuthorizeMiddleware } from "./middleware/authorize.js";
 import { createTenantScopeEnforcer } from "./middleware/tenant-scope.js";
 import { createPerKeyRateLimitMiddleware } from "./middleware/per-key-rate-limit.js";
+import { createIpRateLimitExemption } from "./middleware/ip-rate-limit.js";
 import { createRedisRateLimiter } from "./middleware/rate-limit-redis.js";
 import { createRedisClient, checkRedisHealth } from "./redis.js";
 import { healthRoutes } from "./routes/health.js";
@@ -54,6 +55,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       redact: ["req.headers.authorization", "req.headers['x-api-key']"],
     },
     genReqId: () => crypto.randomUUID(),
+    trustProxy: config.trustProxy,
   });
 
   // With DATABASE_ADMIN_URL the library runs on the admin login, as the
@@ -94,9 +96,11 @@ export async function buildApp(): Promise<FastifyInstance> {
     origin: config.allowedOrigins,
     credentials: true,
   });
+  const ipExemption = createIpRateLimitExemption();
   await app.register(rateLimit, {
     max: config.rateLimitMax,
     timeWindow: config.rateLimitWindow,
+    allowList: ipExemption.isExempt,
   });
 
   // OpenTelemetry request tracing (no-op if @opentelemetry/api is absent)
@@ -129,6 +133,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     app.addHook("preHandler", createPerKeyRateLimitMiddleware());
     app.log.info("Per-key rate limiting: in-memory (no REDIS_URL)");
   }
+  ipExemption.register(app);
 
   app.setErrorHandler(errorHandler);
   app.setNotFoundHandler(notFoundHandler);
