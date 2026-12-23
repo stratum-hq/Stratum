@@ -25,11 +25,11 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const EXAMPLES_DIR = join(ROOT, "examples");
 const TSC = join(ROOT, "node_modules", "typescript", "bin", "tsc");
 
-const FRAMEWORK_EXAMPLES = ["with-express", "with-hono", "with-nextjs"];
+const FRAMEWORK_EXAMPLES = ["with-express", "with-hono", "with-nextjs", "with-better-auth"];
 
 // Workspace packages the examples import, mapped to their sources so the
 // check does not need a prior build.
-const WORKSPACE_PACKAGES = ["core", "lib", "sdk", "hono"];
+const WORKSPACE_PACKAGES = ["core", "lib", "sdk", "hono", "db-adapters"];
 
 // Third-party modules the examples need but the root install does not carry.
 // Each stub declares only the surface the examples use, copied from the real
@@ -199,5 +199,30 @@ describe("tenant creation in the framework examples", () => {
       .filter(({ parent }) => !parent || /\bbody\b|\bparent_id\b|\bnull\b/.test(parent))
       .map(({ file, parent }) => `${file}: parent_id: ${parent}`);
     expect(offenders).toEqual([]);
+  });
+});
+
+// The type check above reads the example, not the guide. Equal text makes it
+// cover the code of the guide too.
+describe("the Better Auth guide", () => {
+  const exampleDir = join(EXAMPLES_DIR, "with-better-auth");
+  const guide = () =>
+    readFileSync(join(ROOT, "website", "src", "content", "docs", "guides", "better-auth.mdx"), "utf8");
+
+  it("shows each source file of the example without a change", () => {
+    const shown = new Map(
+      [...guide().matchAll(/^```\w+ title="([^"]+)"\n([\s\S]*?)^```$/gm)].map((m) => [m[1], m[2]]),
+    );
+    const files = [join(exampleDir, "setup.sql"), ...sourceFiles(join(exampleDir, "src"))];
+    expect([...shown.keys()].sort()).toEqual(files.map((f) => relative(exampleDir, f)).sort());
+    for (const [name, code] of shown) expect(code, name).toBe(readFileSync(join(exampleDir, name), "utf8"));
+  });
+
+  it("names the Better Auth version that the type check uses", () => {
+    const root = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+    const example = JSON.parse(readFileSync(join(exampleDir, "package.json"), "utf8"));
+    const version = root.devDependencies["better-auth"];
+    expect(example.dependencies["better-auth"]).toBe(version);
+    expect(guide()).toContain(`Better Auth ${version}`);
   });
 });

@@ -1,0 +1,357 @@
+---
+title: Multi-tenancy with Better Auth
+description: Map each Better Auth organization to one Stratum tenant, and limit each query to the tenant of the active organization.
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+This guide uses the [organization plugin](https://www.better-auth.com/docs/plugins/organization) of Better Auth with Stratum. One organization is one tenant. The code in this guide is the example [`examples/with-better-auth`](https://github.com/stratum-hq/Stratum/tree/main/examples/with-better-auth). The type check of the repository uses it with Better Auth 1.7.31.
+
+## What each library does
+
+| Better Auth | Stratum |
+|---|---|
+| Users, sessions, members, invitations and roles | Tenants, config, permissions and audit |
+| Decides if the user is a member of the organization | Limits the queries to the tenant |
+
+These are two different checks, and you need both:
+
+- **"The user is a member of the organization"** is a decision about a person. Better Auth makes it from its `member` table. It does not change which rows a query of your application reads.
+- **"The query is limited to the tenant"** is a property of a database transaction. Stratum sets the tenant for the transaction, and row-level security removes the rows of other tenants. It does not know who the user is.
+
+The application connects the two checks: it takes the tenant only from an organization that passed the membership check.
+
+Better Auth owns users, members and invitations. Do not copy them into Stratum. Stratum stores only the tenant.
+
+## Before you start
+
+- Node.js 20.19 or later
+- PostgreSQL 15 or later, with an empty database
+- These packages:
+
+```bash
+npm install better-auth@1.7.31 pg @stratum-hq/lib @stratum-hq/db-adapters
+npm install -D typescript tsx @types/node @types/pg
+```
+
+## Set up the database
+
+The application has two logins. Stratum runs its migrations and its queries on the admin login. Your queries and Better Auth use the application login, and row-level security applies to it. The [hardening guide](/guides/hardening-roles/) explains the roles.
+
+```sql title="setup.sql"
+-- Run one time as a superuser, on an empty database.
+-- Replace both passwords before you use this outside your machine.
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS "ltree";
+
+-- The control role of Stratum. Only its members read across tenants.
+CREATE ROLE stratum_control NOLOGIN NOSUPERUSER NOBYPASSRLS;
+GRANT USAGE, CREATE ON SCHEMA public TO stratum_control;
+
+-- The admin login. Stratum runs its migrations and its queries on it.
+CREATE ROLE stratum_admin LOGIN PASSWORD 'stratum_dev' NOSUPERUSER NOBYPASSRLS;
+GRANT stratum_control TO stratum_admin;
+GRANT CONNECT, CREATE ON DATABASE :"DBNAME" TO stratum_admin;
+GRANT USAGE, CREATE ON SCHEMA public TO stratum_admin;
+
+-- The application login. Its own schema holds the Better Auth tables.
+CREATE ROLE stratum_app LOGIN PASSWORD 'stratum_dev' NOSUPERUSER NOBYPASSRLS;
+GRANT CONNECT ON DATABASE :"DBNAME" TO stratum_app;
+GRANT USAGE ON SCHEMA public TO stratum_app;
+CREATE SCHEMA stratum_app AUTHORIZATION stratum_app;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+
+-- A table of the application. Row-level security limits it to one tenant.
+CREATE TABLE public.projects (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL,
+  name TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE public.projects ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.projects FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON public.projects
+  USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+GRANT SELECT, INSERT ON public.projects TO stratum_app;
+```
+
+Save the file as `setup.sql`. Run it one time as a superuser:
+
+```bash
+psql "postgres://postgres:...@localhost:5432/app" -f setup.sql
+```
+
+## The code
+
+### The database connections
+
+```ts title="src/stratum.ts"
+import pg from "pg";
+import { Stratum } from "@stratum-hq/lib";
+
+const databaseUrl = process.env.DATABASE_URL;
+const adminDatabaseUrl = process.env.DATABASE_ADMIN_URL;
+if (!databaseUrl || !adminDatabaseUrl) {
+  throw new Error("DATABASE_URL and DATABASE_ADMIN_URL are required.");
+}
+
+// The application login: row-level security applies to it.
+export const pool = new pg.Pool({ connectionString: databaseUrl });
+
+// The admin login: only Stratum uses it.
+const adminPool = new pg.Pool({ connectionString: adminDatabaseUrl });
+
+export const stratum = new Stratum({ pool, adminPool, autoMigrate: true, enforceRls: true });
+```
+
+### Better Auth and the tenant
+
+The `tenantId` field is an [additional field](https://www.better-auth.com/docs/concepts/database#extending-core-schema) of the organization, so the tenant ID is stored with the organization. With `input: false`, a client cannot write it. Do not store the tenant ID in the `metadata` of the organization, because a client can write `metadata`.
+
+```ts title="src/auth.ts"
+import { createHash } from "node:crypto";
+import { betterAuth } from "better-auth";
+import { organization } from "better-auth/plugins";
+import { TenantAlreadyExistsError } from "@stratum-hq/lib";
+import { pool, stratum } from "./stratum.js";
+
+const secret = process.env.BETTER_AUTH_SECRET;
+if (!secret) {
+  throw new Error("BETTER_AUTH_SECRET is required: Better Auth signs the session cookie with it.");
+}
+
+export const auth = betterAuth({
+  secret,
+  database: pool,
+  emailAndPassword: { enabled: true },
+  plugins: [
+    organization({
+      schema: {
+        organization: {
+          additionalFields: {
+            // input: false removes the field from the create and update requests,
+            // so only the server writes it.
+            tenantId: { type: "string", required: false, unique: true, input: false },
+          },
+        },
+      },
+      organizationHooks: {
+        afterCreateOrganization: async ({ organization }) => {
+          // The organization exists at this point. A failure here must not fail
+          // the request, because the next request of a member tries again.
+          try {
+            await ensureTenant(organization.id);
+          } catch (err) {
+            console.error(`No tenant yet for organization ${organization.id}`, err);
+          }
+        },
+      },
+    }),
+  ],
+});
+
+/**
+ * Return the tenant ID of an organization, and create the tenant when the
+ * organization has none. A second call never creates a second tenant.
+ *
+ * @param organizationId - The ID of an existing Better Auth organization.
+ * @returns The ID of the Stratum tenant.
+ * @throws Error - The organization does not exist, or another owner has the slug.
+ */
+export async function ensureTenant(organizationId: string): Promise<string> {
+  const { adapter } = await auth.$context;
+  const where = [{ field: "id", value: organizationId }];
+  const found = await adapter.findOne<{ name: string; tenantId?: string | null }>({
+    model: "organization",
+    where,
+  });
+  if (!found) throw new Error(`Organization not found: ${organizationId}`);
+  if (found.tenantId) return found.tenantId;
+
+  // The slug comes from the organization ID, so each try uses the same slug and
+  // the unique slug of Stratum stops a second tenant.
+  const slug = `org_${createHash("sha256").update(organizationId).digest("hex").slice(0, 32)}`;
+  const tenant = await stratum
+    .createOrganization({
+      name: found.name,
+      slug,
+      metadata: { betterAuthOrganizationId: organizationId },
+    })
+    .catch((err: unknown) => {
+      if (!(err instanceof TenantAlreadyExistsError)) throw err;
+      // An earlier try created the tenant and did not store its ID.
+      return stratum.getTenantBySlug(slug);
+    });
+  if (tenant.metadata.betterAuthOrganizationId !== organizationId) {
+    throw new Error(`Tenant ${slug} does not belong to organization ${organizationId}`);
+  }
+
+  await adapter.update({ model: "organization", where, update: { tenantId: tenant.id } });
+  return tenant.id;
+}
+```
+
+### The server
+
+```ts title="src/server.ts"
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { APIError } from "better-auth/api";
+import { getMigrations } from "better-auth/db/migration";
+import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
+import { createTenantPool } from "@stratum-hq/db-adapters";
+import { StratumError } from "@stratum-hq/lib";
+import { auth, ensureTenant } from "./auth.js";
+import { pool, stratum } from "./stratum.js";
+
+/**
+ * Return the tenant of a request.
+ *
+ * Better Auth reads the active organization from the session and checks that the
+ * user is a member of it. No value of the client selects the tenant.
+ *
+ * @param headers - The request headers, with the session cookie.
+ * @returns The ID of an active Stratum tenant.
+ * @throws APIError - No session, no active organization, or no membership.
+ * @throws StratumError - The tenant is not active.
+ */
+async function tenantOfRequest(headers: Headers): Promise<string> {
+  const member = await auth.api.getActiveMember({ headers });
+  const tenantId = await ensureTenant(member.organizationId);
+  // Refuse a suspended or archived tenant.
+  await stratum.getTenant(tenantId);
+  return tenantId;
+}
+
+async function readName(req: IncomingMessage): Promise<string | undefined> {
+  let body = "";
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > 10_000) return undefined;
+  }
+  try {
+    const { name } = JSON.parse(body) as { name?: unknown };
+    return typeof name === "string" && name ? name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function send(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+async function projects(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const tenantId = await tenantOfRequest(fromNodeHeaders(req.headers));
+  // Each query of db runs in a transaction that sets the tenant, so row-level
+  // security limits it to the rows of this tenant.
+  const db = createTenantPool(pool, () => tenantId);
+
+  if (req.method === "GET") {
+    const result = await db.query("SELECT id, name FROM projects ORDER BY created_at");
+    send(res, 200, result.rows);
+  } else if (req.method === "POST") {
+    const name = await readName(req);
+    if (!name) return send(res, 400, { error: "name is required" });
+    const result = await db.query(
+      "INSERT INTO projects (tenant_id, name) VALUES ($1, $2) RETURNING id, name",
+      [tenantId, name],
+    );
+    send(res, 201, result.rows[0]);
+  } else {
+    send(res, 405, { error: "Method not allowed" });
+  }
+}
+
+const authHandler = toNodeHandler(auth);
+
+// Stratum migrates on the admin login. Better Auth migrates on the application
+// login, so its tables go into the schema of that login.
+await stratum.initialize();
+const { runMigrations } = await getMigrations(auth.options);
+await runMigrations();
+
+const port = Number(process.env.PORT ?? 3000);
+createServer((req, res) => {
+  if (req.url?.startsWith("/api/auth/")) return void authHandler(req, res);
+  if (req.url !== "/api/projects") return send(res, 404, { error: "Not found" });
+  projects(req, res).catch((err: unknown) => {
+    if (err instanceof APIError || err instanceof StratumError) {
+      return send(res, err.statusCode, { error: err.message });
+    }
+    console.error(err);
+    send(res, 500, { error: "Internal server error" });
+  });
+}).listen(port, () => console.log(`Listening on http://localhost:${port}`));
+```
+
+## How the tenant is created
+
+The `afterCreateOrganization` hook creates the tenant when the application creates the organization. The response of the create request shows `tenantId: null`, because the hook writes the ID after Better Auth builds the organization object.
+
+### If the creation of the tenant fails
+
+The organization exists before the hook runs, so a failure can leave an organization without a tenant. Do not create the organization again. Call `ensureTenant` again:
+
+- The server calls it on each request. The next request of a member creates the missing tenant.
+- A script or a job can call `ensureTenant(organizationId)` directly. Use it for organizations that existed before you added Stratum.
+
+A second call cannot create a second tenant. The slug of the tenant comes from the organization ID, and Stratum accepts each slug one time. If the tenant exists but the organization has no ID, `ensureTenant` finds the tenant by its slug and stores the ID.
+
+## How a request finds its tenant
+
+`auth.api.getActiveMember` reads the active organization from the session on the server. It then finds the membership of the user in that organization. A request without a session, an active organization or a membership gets an error before any query runs.
+
+<Aside type="caution">
+  Do not read the organization ID or the tenant ID from a header, a body, a query string or the client store. A client can send any value.
+</Aside>
+
+A new session has no active organization. Creating an organization sets it. After a later sign-in, the client calls [`organization.setActive`](https://www.better-auth.com/docs/plugins/organization#set-active-organization).
+
+## Try it
+
+<Steps>
+
+1. Set the variables and start the server.
+
+   ```bash
+   export DATABASE_URL=postgres://stratum_app:stratum_dev@localhost:5432/app
+   export DATABASE_ADMIN_URL=postgres://stratum_admin:stratum_dev@localhost:5432/app
+   export BETTER_AUTH_SECRET=$(openssl rand -hex 32)
+   export BETTER_AUTH_URL=http://localhost:3000
+   npx tsx src/server.ts
+   ```
+
+2. In a second terminal, sign up and keep the session cookie.
+
+   ```bash
+   curl -c cookies.txt http://localhost:3000/api/auth/sign-up/email \
+     -H "Content-Type: application/json" -H "Origin: http://localhost:3000" \
+     -d '{"name":"Ada","email":"ada@example.com","password":"a-long-test-password"}'
+   ```
+
+3. Create an organization.
+
+   ```bash
+   curl -b cookies.txt -c cookies.txt http://localhost:3000/api/auth/organization/create \
+     -H "Content-Type: application/json" -H "Origin: http://localhost:3000" \
+     -d '{"name":"Acme","slug":"acme"}'
+   ```
+
+4. Create a project, then list the projects of the tenant.
+
+   ```bash
+   curl -b cookies.txt http://localhost:3000/api/projects \
+     -H "Content-Type: application/json" -d '{"name":"First project"}'
+   curl -b cookies.txt http://localhost:3000/api/projects
+   ```
+
+</Steps>
+
+A second user with a second organization gets an empty list.
+
+## Before production
+
+- Close the legacy path of Stratum with `stratum db lock`. The server logs a warning until you do. See the [hardening guide](/guides/hardening-roles/).
+- Run the migrations in your deployment step, not at the start of each server.
+- The example does not archive the tenant when you delete an organization. Call `stratum.archiveTenant` from the [`afterDeleteOrganization` hook](https://www.better-auth.com/docs/plugins/organization#organization-hooks).
