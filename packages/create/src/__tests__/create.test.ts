@@ -108,7 +108,7 @@ describe("createProject", () => {
     expect(fs.existsSync(path.join(projectDir, "src", "proxy.ts"))).toBe(true);
     expect(fs.existsSync(path.join(projectDir, "src", "middleware.ts"))).toBe(false);
     const pkg = JSON.parse(fs.readFileSync(path.join(projectDir, "package.json"), "utf8"));
-    expect(pkg.dependencies["next"]).toBe("^16.3.8");
+    expect(pkg.dependencies["next"]).toBe("^16.4.5");
     expect(pkg.dependencies["react"]).toBe("^19.2.0");
     expect(pkg.dependencies["react-dom"]).toBe("^19.2.0");
     expect(pkg.engines.node).toBe(">=20.9.0");

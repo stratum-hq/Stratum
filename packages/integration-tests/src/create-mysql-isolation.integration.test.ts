@@ -79,12 +79,13 @@ function run(cmd: string, args: string[], cwd: string): string {
   return res.stdout;
 }
 
-/** The server URL with another user, password and database. */
-function serverUrl(user: string, password: string, database: string): string {
+/** The server URL with another user, password and database, and the options of a generated URL. */
+function serverUrl(user: string, password: string, database: string, generated: string): string {
   const u = new URL(MYSQL_URL!);
   u.username = user;
   u.password = password;
   u.pathname = `/${database}`;
+  u.search = new URL(generated).search;
   return u.toString();
 }
 
@@ -133,10 +134,10 @@ function isolationSuite(strategy: "database" | "table-prefix"): void {
       fs.writeFileSync(
         path.join(dir, ".env"),
         env
-          .replace(/^DATABASE_URL=.*$/m, `DATABASE_URL=${serverUrl(appUser, appPassword, dbName)}`)
+          .replace(/^DATABASE_URL=(.*)$/m, (_, url) => `DATABASE_URL=${serverUrl(appUser, appPassword, dbName, url)}`)
           .replace(
-            /^DATABASE_SUPERUSER_URL=.*$/m,
-            `DATABASE_SUPERUSER_URL=${serverUrl(rootUrl.username, rootUrl.password, dbName)}`,
+            /^DATABASE_SUPERUSER_URL=(.*)$/m,
+            (_, url) => `DATABASE_SUPERUSER_URL=${serverUrl(rootUrl.username, rootUrl.password, dbName, url)}`,
           ),
       );
 

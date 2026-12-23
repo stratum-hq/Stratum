@@ -216,7 +216,7 @@ describe("createPresetProject", () => {
     expect(fs.existsSync(path.join(projectDir, "prisma", "schema.prisma"))).toBe(true);
 
     const pkg = JSON.parse(fs.readFileSync(path.join(projectDir, "package.json"), "utf8"));
-    expect(pkg.dependencies["next"]).toBe("^16.3.8");
+    expect(pkg.dependencies["next"]).toBe("^16.4.5");
     expect(pkg.dependencies["react"]).toBe("^19.2.0");
     expect(pkg.dependencies["react-dom"]).toBe("^19.2.0");
     // The Prisma 7 floor, which is later than the Next.js 16 floor of 20.9.
