@@ -57,7 +57,7 @@ function validApiKey(value: string): string {
   try {
     new Headers({ "X-API-Key": value });
   } catch {
-    // The error of the runtime can contain the key, so it is not the cause.
+    // The message is constant.
     throw new TypeError("apiKey must be a string that is valid as an HTTP header value");
   }
   return value;
