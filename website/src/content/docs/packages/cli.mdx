@@ -32,6 +32,8 @@ What it does:
 2. Asks: direct library (`@stratum-hq/lib`) or HTTP API + SDK (`@stratum-hq/sdk`)?
 3. Generates config file, middleware/plugin, database setup, `.env` template
 4. If React is detected, generates provider, tenant guard components, and custom hooks
+
+With the direct library, the generated code makes `Stratum` with an `adminPool` from `DATABASE_ADMIN_URL` and with `allowLegacyKeyHashes: false`. It stops at start when `DATABASE_ADMIN_URL` is not set. The login in that variable must be a member of the control role (see [Hardening: separate admin and app roles](/guides/hardening-roles/)).
 5. Prints the next steps, with the packages to install. For Next.js with the direct library, one step gives the [`serverExternalPackages` setting](/packages/lib/#nextjs) to add to your `next.config` file. `init` does not change that file.
 
 Every question has a default, shown in brackets: press Enter to accept it. When nothing is detected, the defaults are "Other / None" for the framework, the direct library, and `pg`. You can also pipe the answers in, one per line. If stdin closes before every question is answered, the command exits with code 1 and writes nothing.
@@ -141,6 +143,7 @@ Run it with the admin login. Each failed check prints the action that repairs it
 
 | Major version | Lowest patched version |
 |---|---|
+| 15 | 15.20 |
 | 16 | 16.16 |
 | 17 | 17.12 |
 | 18 | 18.7 |
