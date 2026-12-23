@@ -1,6 +1,7 @@
 export { BaseAdapter } from "./base-adapter.js";
 
 export { RawAdapter, createTenantPool } from "./adapters/raw.js";
+export type { TenantPool } from "./adapters/raw.js";
 export { PrismaAdapter, withTenant as prismaWithTenant } from "./adapters/prisma.js";
 export {
   SchemaRawAdapter,

@@ -51,6 +51,7 @@ export function useWebhooks() {
 
   useEffect(() => {
     activeRef.current = refresh;
+    setWebhooks([]);
     refresh();
     return () => {
       activeRef.current = null;

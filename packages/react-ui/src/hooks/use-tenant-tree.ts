@@ -94,6 +94,7 @@ export function useTenantTree(rootId?: string) {
 
   useEffect(() => {
     activeRef.current = fetchTree;
+    setTree([]);
     fetchTree();
     return () => {
       activeRef.current = null;

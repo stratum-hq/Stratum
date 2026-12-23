@@ -8,7 +8,7 @@ vi.mock("../../pool-helpers.js", () => ({
 
 import * as poolHelpers from "../../pool-helpers.js";
 import * as permissionService from "../permission-service.js";
-import { makeMockPool } from "./test-helpers.js";
+import { makeMockPool, skipAdvisoryLocks } from "./test-helpers.js";
 import {
   PermissionMode,
   RevocationMode,
@@ -295,41 +295,38 @@ describe("deletePermission", () => {
       ],
     });
 
-    // Query 2: take the tree lock shared, so no move commits mid-cascade
-    mockQuery.mockResolvedValueOnce({ rows: [] });
-
-    // Query 3: load the tenant's ancestry_path to build the subtree prefix
+    // Query 2: load the tenant's ancestry_path to build the subtree prefix
     mockQuery.mockResolvedValueOnce({ rows: [{ ancestry_path: "/" }] });
 
-    // Query 4: find descendants
+    // Query 3: find descendants
     mockQuery.mockResolvedValueOnce({
       rows: [{ id: "child-1" }, { id: "child-2" }],
     });
 
-    // Query 5: DELETE from descendants
+    // Query 4: DELETE from descendants
     mockQuery.mockResolvedValueOnce({ rowCount: 2 });
 
-    // Query 6: DELETE the parent policy itself
+    // Query 5: DELETE the parent policy itself
     mockQuery.mockResolvedValueOnce({ rowCount: 1 });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
     await permissionService.deletePermission(pool, "parent-id", "policy-parent");
 
     // The subtree query matches by the prefix of this tenant's own path.
-    const subtreeCall = mockQuery.mock.calls[3];
+    const subtreeCall = mockQuery.mock.calls[2];
     expect(subtreeCall[1]).toEqual(["/parent-id", "/parent-id/%"]);
 
     // Verify descendant deletion query was called
-    const descendantDeleteCall = mockQuery.mock.calls[4];
+    const descendantDeleteCall = mockQuery.mock.calls[3];
     expect(descendantDeleteCall[0]).toContain("DELETE FROM permission_policies");
     expect(descendantDeleteCall[1]).toEqual([["child-1", "child-2"], "can_access_reports", "PERMANENT"]);
 
     // Verify parent policy deletion
-    const parentDeleteCall = mockQuery.mock.calls[5];
+    const parentDeleteCall = mockQuery.mock.calls[4];
     expect(parentDeleteCall[0]).toContain("DELETE FROM permission_policies WHERE id");
     expect(parentDeleteCall[1]).toEqual(["policy-parent"]);
   });
@@ -357,14 +354,14 @@ describe("deletePermission", () => {
     mockQuery.mockResolvedValueOnce({ rows: [] });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
     await expect(
       permissionService.deletePermission(pool, "parent-id", "policy-parent"),
     ).rejects.toBeInstanceOf(TenantNotFoundError);
-    expect(mockQuery).toHaveBeenCalledTimes(3);
+    expect(mockQuery).toHaveBeenCalledTimes(2);
   });
 
   it("PERMANENT: cannot revoke a PERMANENT permission", async () => {
@@ -388,7 +385,7 @@ describe("deletePermission", () => {
     });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
@@ -421,7 +418,7 @@ describe("deletePermission", () => {
     mockQuery.mockResolvedValueOnce({ rowCount: 1 });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
@@ -437,7 +434,7 @@ describe("deletePermission", () => {
     const mockQuery = vi.fn().mockResolvedValueOnce({ rows: [] });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
@@ -474,7 +471,7 @@ describe("createPermission", () => {
     });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
@@ -515,7 +512,7 @@ describe("createPermission", () => {
     mockQuery.mockResolvedValueOnce({ rows: [newPolicy] });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
@@ -555,7 +552,7 @@ describe("createPermission", () => {
     mockQuery.mockResolvedValueOnce({ rows: [newPolicy] });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 

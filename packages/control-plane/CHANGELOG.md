@@ -1,5 +1,33 @@
 # @stratum-hq/control-plane
 
+## 1.6.3
+
+### Patch Changes
+
+- A tenant-scoped admin key can rotate, revoke and list (`?tenant_id=`) the API keys of the tenants below its own. A `tenant_id` outside its scope gets 403 instead of the caller's own keys. Requests to unknown paths count against the rate limit.
+- bca4b0c: `createPermission` throws `PermissionAlreadyExistsError` for a key that the tenant already has a policy for, and `createRegion` throws `RegionAlreadyExistsError` for a slug that is taken. The control plane answers 409. Earlier releases passed on the raw database error, and the control plane answered 500.
+- Tenant data exports are recorded in the audit log as `tenant.exported`. `exportTenantData` takes an optional audit context, and the export route passes it.
+- bca4b0c: A key with a `rate_limit_max` above `RATE_LIMIT_MAX` gets that limit from a single IP address. Earlier releases stopped it at `RATE_LIMIT_MAX`. The new `TRUST_PROXY` setting, off by default, makes the IP limit and the audit log use the client address behind a reverse proxy.
+- bca4b0c: `setConfig` throws a `ValidationError` when the input has no `value`, and `PUT /api/v1/tenants/:id/config/:key` answers 400. Earlier releases answered 500.
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+  - @stratum-hq/lib@1.10.2
+  - @stratum-hq/core@1.8.1
+
 ## 1.6.2
 
 ### Patch Changes

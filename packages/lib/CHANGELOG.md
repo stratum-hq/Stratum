@@ -1,5 +1,35 @@
 # @stratum-hq/lib
 
+## 1.10.2
+
+### Patch Changes
+
+- bca4b0c: The role check reports an `adminPool` login that has `BYPASSRLS` but is not a member of the control role, with the grant to run. Earlier releases accepted such a login, and then every `moveTenant` failed.
+- bca4b0c: Several `migrate()` calls can start on the same empty database at once. Earlier releases failed some of them with a unique violation. `initialize()` can also be called again after it failed; before, it returned the first error until the process restarted.
+- bca4b0c: The `consent.revoked` audit entry names the subject and the purpose, and it is written only when a consent was revoked. Earlier releases left out the subject and also wrote an entry when `revokeConsent` returned `false`.
+- bca4b0c: `createTenant` and `batchCreateTenants` refuse a region that is not active, also when a child inherits it from its parent. Name another region in `region_id` to add a child below a tenant in a draining region. Earlier releases created the tenant in the draining or inactive region.
+- bca4b0c: `deleteRegion` throws `RegionInUseError` when a tenant in any status uses the region, and the message no longer says that only active tenants block the delete. Earlier releases returned a raw database error for a suspended, archived or pending tenant.
+- bca4b0c: `computeDrift` and `batchComputeDrift` report a key that a tenant between the two overrode as an override. Earlier releases reported it as `ok`, with two different values.
+- bca4b0c: `createPermission` throws `PermissionAlreadyExistsError` for a key that the tenant already has a policy for, and `createRegion` throws `RegionAlreadyExistsError` for a slug that is taken. The control plane answers 409. Earlier releases passed on the raw database error, and the control plane answered 500.
+- bca4b0c: `exportTenantData` also returns usage events, ABAC policies, roles and principal roles. A sensitive config value comes back as `null` with `masked: true`. Earlier releases left out these four categories and returned sensitive values as ciphertext.
+- Config writes to the same key in one tenant tree now run one after another, and moving a tenant applies the sensitive keys of its new ancestors. Before, a value written while an ancestor marked its key sensitive, or moved under such an ancestor, could stay unencrypted. Run `applySensitiveConfigFlags()` once to encrypt values stored earlier.
+- Tenant data exports are recorded in the audit log as `tenant.exported`. `exportTenantData` takes an optional audit context, and the export route passes it.
+- `assignRoleToKey` refuses a role that belongs to a tenant other than the key's tenant or one of its ancestors. Global roles still work. Region writes check the control plane URL in the library too, not only in the HTTP API.
+- `updatePermission` and `deletePermission` lock the policy before they check it, so a concurrent change to `PERMANENT` is respected. `createPermission` stores an explicit `null` instead of `true`.
+- Pending deliveries of a webhook that was deactivated are marked failed instead of sent. A webhook host that is blocked and one that does not resolve now give the same error, and the error no longer contains the resolved address.
+- bca4b0c: `recordUsage` throws a `ValidationError` for invalid input, as the other methods do. Earlier releases threw a `ZodError`.
+- bca4b0c: Migration 034 changes a trigger on `tenants` so that `pg_restore` can create it. Dumps of a database at migration 024 or later failed to restore, or restored without the trigger when `--exit-on-error` was not set. Take a new backup after you migrate.
+- bca4b0c: `setConfig` throws a `ValidationError` when the input has no `value`, and `PUT /api/v1/tenants/:id/config/:key` answers 400. Earlier releases answered 500.
+- Updated dependencies
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @stratum-hq/db-adapters@1.6.2
+  - @stratum-hq/core@1.8.1
+
 ## 1.10.1
 
 ### Patch Changes

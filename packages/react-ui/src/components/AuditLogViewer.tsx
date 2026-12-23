@@ -76,7 +76,9 @@ export function AuditLogViewer({ limit = 20, className }: AuditLogViewerProps) {
                     </span>
                   )}
                 </td>
-                <td>{entry.actor || "system"}</td>
+                <td>
+                  {entry.actor_id} <small>({entry.actor_type})</small>
+                </td>
                 <td>{formatTime(entry.created_at)}</td>
               </tr>
             ))}

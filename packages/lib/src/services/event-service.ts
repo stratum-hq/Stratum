@@ -115,6 +115,11 @@ export function validateWebhookUrl(url: string): void {
   }
 }
 
+/** One message for a blocked and an unknown host, so callers cannot probe internal DNS. */
+function unusableHostError(hostname: string): WebhookUrlValidationError {
+  return new WebhookUrlValidationError(`Webhook host is not allowed or cannot be resolved: ${hostname}`);
+}
+
 /**
  * DNS-rebinding-safe validation: resolve hostname and check all resolved IPs
  * against blocked ranges. Call this at delivery time, not just registration.
@@ -147,14 +152,12 @@ export async function validateWebhookUrlWithDns(url: string): Promise<void> {
     }
   } catch {
     // DNS resolution failed: fail closed to prevent SSRF via DNS rebinding
-    throw new WebhookUrlValidationError(`DNS resolution failed for webhook host: ${hostname}`);
+    throw unusableHostError(hostname);
   }
 
   for (const ip of addresses) {
     if (isBlockedIp(ip)) {
-      throw new WebhookUrlValidationError(
-        `Webhook URL hostname ${hostname} resolves to blocked IP ${ip}`,
-      );
+      throw unusableHostError(hostname);
     }
   }
 }
@@ -177,13 +180,11 @@ async function resolveWebhookHost(hostname: string): Promise<LookupAddress[]> {
     addresses = [];
   }
   if (addresses.length === 0) {
-    throw new WebhookUrlValidationError(`DNS resolution failed for webhook host: ${hostname}`);
+    throw unusableHostError(hostname);
   }
   for (const { address } of addresses) {
     if (isBlockedIp(address)) {
-      throw new WebhookUrlValidationError(
-        `Webhook URL hostname ${hostname} resolves to blocked IP ${address}`,
-      );
+      throw unusableHostError(hostname);
     }
   }
   return addresses;
@@ -489,6 +490,18 @@ async function deliverClaimed(pool: pg.Pool, claimed: ClaimedDelivery): Promise<
       client.query(
         `UPDATE webhook_deliveries
          SET status = 'failed', last_error = 'Webhook or event not found', completed_at = now()
+         WHERE id = $1 AND status = 'pending'`,
+        [delivery.id],
+      ),
+    );
+    return;
+  }
+
+  if (!webhook.active) {
+    await withClient(pool, (client) =>
+      client.query(
+        `UPDATE webhook_deliveries
+         SET status = 'failed', last_error = 'Webhook is inactive', completed_at = now()
          WHERE id = $1 AND status = 'pending'`,
         [delivery.id],
       ),

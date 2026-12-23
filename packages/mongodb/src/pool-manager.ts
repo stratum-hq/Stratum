@@ -4,6 +4,12 @@ import type { MongoClientLike, MongoPoolManagerOptions } from "./types.js";
 /** The largest delay that setInterval accepts, 2^31 - 1 milliseconds. */
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
+/** Scheme, login, hosts and options of a MongoDB connection URI. */
+const URI_PARTS = /^\s*(mongodb(?:\+srv)?:\/\/)(?:([^/?@]*)@)?([^/?@\s]+)(?:\/[^/?@\s]*)?(?:\?(\S*))?\s*$/;
+
+/** One host, with an optional port. */
+const HOST = /^(\[[^[\]]+\]|[^:[\]]+)(:\d+)?$/;
+
 interface ClientEntry {
   /** Settles when the client exists. Concurrent first requests wait on the same promise. */
   ready: Promise<MongoClientLike>;
@@ -200,17 +206,19 @@ export class MongoPoolManager {
     await Promise.allSettled(idle.map(closeEntry));
   }
 
-  /** Builds the MongoDB connection URI with the given database name. */
+  /**
+   * Builds the MongoDB connection URI with the given database name. The WHATWG
+   * URL parser refuses a list of hosts, so this reads the parts itself.
+   */
   private buildUri(dbName: string): string {
-    try {
-      const url = new URL(this.baseUri);
-      url.pathname = `/${dbName}`;
-      return url.toString();
-    } catch {
-      // Fallback for non-standard URIs: simple string replacement
-      const base = this.baseUri.replace(/\/[^/?]*(\?|$)/, `/${dbName}$1`);
-      return base;
+    const [, scheme, login = "", hosts = "", options] = URI_PARTS.exec(this.baseUri) ?? [];
+    if (!scheme || !hosts.split(",").every((host) => HOST.test(host))) {
+      throw new Error(
+        "baseUri is not a MongoDB connection URI (mongodb://user:password@host1:27017,host2:27017/database?options). " +
+          "Percent-encode special characters in the user name and the password.",
+      );
     }
+    return `${scheme}${login ? `${login}@` : ""}${hosts}/${dbName}${options ? `?${options}` : ""}`;
   }
 }
 

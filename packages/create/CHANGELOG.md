@@ -1,5 +1,15 @@
 # @stratum-hq/create
 
+## 0.9.5
+
+### Patch Changes
+
+- Generated `docker-compose.yml` files publish the database on `127.0.0.1` only.
+- 4c3590b: `npm run db:init` of a generated MongoDB project can run again, after a failure and after a complete run. Before, a run that created the role but not the user made every later run stop with "Role already exists". Projects that an earlier release generated do not change; to update one, copy `scripts/db-init.mjs` from a new project.
+- 4c3590b: In a generated MySQL table-prefix project, a failed `npm run tenant:provision` removes only the tables of the tenant that it provisions, and in every MySQL project that provisions tenants the runs wait for each other. Before, when two runs overlapped and the first one failed, its cleanup could drop the tables of the second tenant. Projects that an earlier release generated do not change; to update one, copy `scripts/provision-tenant.mjs` from a new project.
+- 4c3590b: Projects with a leading digit, a reserved word or a long name get a database setup that starts. The generated SQL quotes the database and user names, a name that the server does not accept, such as `2024-app`, gets the prefix `app_`, and a long name is shortened. Before, `docker compose up` failed for such projects.
+- The generated Next.js proxy runs on every path that a route can serve. Before, paths that start with `/favicon.ico` kept the tenant headers that the client sent. Existing projects: change the matcher in `proxy.ts` (or `middleware.ts`) to `"/((?!_next/static/|_next/image$).*)"`.
+
 ## 0.9.4
 
 ### Patch Changes

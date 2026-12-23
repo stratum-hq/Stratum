@@ -127,6 +127,8 @@ try {
 }
 ```
 
+`baseUri` can name several hosts. When it has a login, set `authSource` too, for example `?authSource=admin`. Without it, the driver looks for the user in the tenant's database.
+
 ## Mongoose plugin
 
 Apply the Stratum plugin to your Mongoose schemas to enable automatic tenant scoping via AsyncLocalStorage (ALS):
@@ -259,7 +261,7 @@ Each adapter has a `purgeTenantData()` method that permanently deletes the data 
 
 | Adapter | Argument | What it deletes |
 |---|---|---|
-| `MongoSharedAdapter` | tenant ID | The documents with that `tenant_id` in every collection of the database |
+| `MongoSharedAdapter` | tenant ID | The documents with that `tenant_id` in every collection of the database, except views and `system.` collections |
 | `MongoCollectionAdapter` | tenant slug | All documents in `{base}_{tenantSlug}` for each entry in `baseCollections` |
 | `MongoDatabaseAdapter` | tenant slug | The database `stratum_tenant_{tenantSlug}`, which it drops |
 

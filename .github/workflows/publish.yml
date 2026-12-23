@@ -115,7 +115,10 @@ jobs:
                 echo "⏭️  $name (private, skipping)"
                 continue
               fi
-              output=$(cd "$pkg" && npm publish --access public 2>&1) && {
+              # npm refuses a prerelease version without a tag, and `latest` must not move to one.
+              tag_args=()
+              case "$version" in *-*) tag_args=(--tag next) ;; esac
+              output=$(cd "$pkg" && npm publish --access public "${tag_args[@]}" 2>&1) && {
                 echo "✅ $name@$version published"
               } || {
                 if echo "$output" | grep -q "You cannot publish over the previously published"; then

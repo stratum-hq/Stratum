@@ -85,7 +85,7 @@ describe("createTenantScopedCollection", () => {
       expect(mock.findOne).toHaveBeenCalledWith({
         name: "test",
         tenant_id: tenantId,
-      });
+      }, undefined);
     });
 
     it("injects tenant_id into insertOne document", () => {
@@ -93,7 +93,7 @@ describe("createTenantScopedCollection", () => {
       expect(mock.insertOne).toHaveBeenCalledWith({
         name: "item",
         tenant_id: tenantId,
-      });
+      }, undefined);
     });
 
     it("injects tenant_id into insertMany documents", () => {
@@ -101,7 +101,7 @@ describe("createTenantScopedCollection", () => {
       expect(mock.insertMany).toHaveBeenCalledWith([
         { name: "a", tenant_id: tenantId },
         { name: "b", tenant_id: tenantId },
-      ]);
+      ], undefined);
     });
 
     it("injects tenant_id into updateOne filter", () => {
@@ -127,7 +127,7 @@ describe("createTenantScopedCollection", () => {
       expect(mock.deleteOne).toHaveBeenCalledWith({
         _id: "1",
         tenant_id: tenantId,
-      });
+      }, undefined);
     });
 
     it("injects tenant_id into deleteMany filter", () => {
@@ -135,7 +135,7 @@ describe("createTenantScopedCollection", () => {
       expect(mock.deleteMany).toHaveBeenCalledWith({
         archived: true,
         tenant_id: tenantId,
-      });
+      }, undefined);
     });
 
     it("prepends $match stage in aggregate", () => {
@@ -143,7 +143,7 @@ describe("createTenantScopedCollection", () => {
       expect(mock.aggregate).toHaveBeenCalledWith([
         { $match: { tenant_id: tenantId } },
         { $group: { _id: "$status" } },
-      ]);
+      ], undefined);
     });
 
     it("injects tenant_id into countDocuments filter", () => {
@@ -151,7 +151,7 @@ describe("createTenantScopedCollection", () => {
       expect(mock.countDocuments).toHaveBeenCalledWith({
         active: true,
         tenant_id: tenantId,
-      });
+      }, undefined);
     });
 
     it("injects tenant_id into distinct filter", () => {
@@ -159,7 +159,7 @@ describe("createTenantScopedCollection", () => {
       expect(mock.distinct).toHaveBeenCalledWith("category", {
         active: true,
         tenant_id: tenantId,
-      });
+      }, undefined);
     });
 
     it("injects tenant_id into bulkWrite operations", () => {
@@ -175,12 +175,30 @@ describe("createTenantScopedCollection", () => {
             update: { $set: { x: 1 } },
           },
         },
-      ]);
+      ], undefined);
     });
 
     it("passes createIndex through without modification", () => {
       scoped.createIndex({ name: 1 }, { unique: true });
       expect(mock.createIndex).toHaveBeenCalledWith({ name: 1 }, { unique: true });
+    });
+  });
+
+  describe("options", () => {
+    it("escapes the tenant ID in the condition for a collation", () => {
+      const options = { collation: { locale: "en" } };
+      createTenantScopedCollection(mock, "a.b+c").deleteMany({}, options);
+      expect(mock.deleteMany).toHaveBeenCalledWith(
+        { tenant_id: { $eq: "a.b+c", $regex: "^a\\.b\\+c\\z" } },
+        options,
+      );
+    });
+
+    it("passes a copy, so later caller mutation has no effect", () => {
+      const options: Record<string, unknown> = { allowDiskUse: true };
+      scoped.aggregate([], options);
+      options.out = "copy";
+      expect(mock.aggregate).toHaveBeenCalledWith([{ $match: { tenant_id: tenantId } }], { allowDiskUse: true });
     });
   });
 
@@ -221,7 +239,7 @@ describe("createTenantScopedCollection", () => {
       expect(mock.aggregate).toHaveBeenCalledWith([
         { $match: { tenant_id: tenantId } },
         { $facet: { x: [] } },
-      ]);
+      ], undefined);
     });
   });
 
@@ -257,7 +275,7 @@ describe("createTenantScopedCollection", () => {
       scoped.bulkWrite([{ insertOne: { name: "a", tenant_id: "other" } }]);
       expect(mock.bulkWrite).toHaveBeenCalledWith([
         { insertOne: { document: { name: "a", tenant_id: tenantId } } },
-      ]);
+      ], undefined);
     });
 
     it("rejects unknown operation types", () => {

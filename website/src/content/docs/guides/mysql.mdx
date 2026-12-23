@@ -37,7 +37,7 @@ Each tenant gets its own set of tables, named `{table}_{tenantSlug}`. This provi
 
 Each tenant gets a dedicated MySQL database with its own connection pool. This is the strongest isolation available in MySQL.
 
-**Tradeoff:** Each database requires its own connection pool. For large tenant counts, configure the pool manager's `maxPools` and `idleTimeoutMs` to avoid exhausting MySQL connections. Idle pools are automatically closed after 60 seconds by default.
+**Tradeoff:** Each database requires its own connection pool. For large tenant counts, configure the pool manager's `maxPools` and `idleTimeoutMs` to avoid exhausting MySQL connections. Idle pools are automatically closed after 60 seconds by default. An `idleTimeoutMs` of `0` or `Infinity` keeps idle pools open.
 
 <Aside type="tip">
   Prefer `DATABASE_PER_TENANT` when tenants have compliance requirements (healthcare, financial services) or when your threat model requires physical data separation.

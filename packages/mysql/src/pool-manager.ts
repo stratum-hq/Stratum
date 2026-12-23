@@ -1,6 +1,9 @@
 import { validateSlug } from "@stratum-hq/core";
 import type { MysqlPoolLike, MysqlPoolManagerOptions } from "./types.js";
 
+/** The largest delay that setInterval accepts, 2^31 - 1 milliseconds. */
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
 interface PoolEntry {
   /** Settles when the pool exists. Concurrent first requests wait on the same promise. */
   ready: Promise<MysqlPoolLike>;
@@ -26,7 +29,8 @@ export class MysqlPoolManager {
   private readonly baseUri: string;
   private readonly maxPools: number;
   private readonly idleTimeoutMs: number;
-  private readonly idleTimer: ReturnType<typeof setInterval>;
+  /** Undefined when idleTimeoutMs turns the idle check off. */
+  private readonly idleTimer: ReturnType<typeof setInterval> | undefined;
   /** Exposed for testing: resolves when the last idle cleanup completes. */
   _lastCleanup: Promise<void> = Promise.resolve();
 
@@ -36,9 +40,21 @@ export class MysqlPoolManager {
     this.maxPools = options.maxPools ?? 20;
     this.idleTimeoutMs = options.idleTimeoutMs ?? 60_000;
 
-    this.idleTimer = setInterval(() => {
-      this._lastCleanup = this.closeIdlePools();
-    }, this.idleTimeoutMs);
+    if (Number.isNaN(this.idleTimeoutMs) || this.idleTimeoutMs < 0) {
+      throw new RangeError(
+        `idleTimeoutMs must be 0, a positive number, or Infinity; got ${this.idleTimeoutMs}`,
+      );
+    }
+    if (this.idleTimeoutMs === 0 || this.idleTimeoutMs === Infinity) return;
+
+    // Node.js runs a timer with a delay above MAX_TIMER_DELAY_MS after 1 ms,
+    // so a longer timeout would run the idle check in a tight loop.
+    this.idleTimer = setInterval(
+      () => {
+        this._lastCleanup = this.closeIdlePools();
+      },
+      Math.min(this.idleTimeoutMs, MAX_TIMER_DELAY_MS),
+    );
 
     // Allow Node.js to exit even if the timer is still running.
     if (typeof this.idleTimer.unref === "function") {

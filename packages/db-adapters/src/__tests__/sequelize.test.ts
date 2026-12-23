@@ -116,6 +116,42 @@ describe("SequelizeAdapter", () => {
       expect(mock.queries[1].options).toHaveProperty("transaction");
     });
 
+    it("runs on the caller's transaction and opens none of its own", async () => {
+      const mock = createMockSequelize();
+      const transactionSpy = vi.spyOn(mock, "transaction");
+      const wrapped = adapter.withTenantScope(mock, () => "tenant-1");
+      const callerT = { id: "caller" };
+
+      await wrapped.query("SELECT 1", { type: "SELECT", transaction: callerT });
+
+      expect(transactionSpy).not.toHaveBeenCalled();
+      expect(mock.queries.map((q) => q.sql)).toEqual([expect.stringContaining("set_config"), "SELECT 1"]);
+      expect(mock.queries[0].options).toEqual({ bind: ["tenant-1"], transaction: callerT });
+      expect(mock.queries[1].options).toEqual({ type: "SELECT", transaction: callerT });
+    });
+
+    it("does not run the query when the tenant cannot be set, and accepts the next one", async () => {
+      const mock = createMockSequelize();
+      const run = mock.query;
+      mock.query = vi.fn(run).mockRejectedValueOnce(new Error("set_config failed"));
+      const wrapped = adapter.withTenantScope(mock, () => "tenant-1");
+      const transaction = {};
+
+      await expect(wrapped.query("SELECT 1", { transaction })).rejects.toThrow("set_config failed");
+      expect(mock.queries).toEqual([]);
+
+      await wrapped.query("SELECT 2", { transaction });
+      expect(mock.queries[1].sql).toBe("SELECT 2");
+    });
+
+    it("throws without a tenant, also on the caller's transaction", async () => {
+      const mock = createMockSequelize();
+      const wrapped = adapter.withTenantScope(mock, () => "");
+
+      await expect(wrapped.query("SELECT 1", { transaction: {} })).rejects.toThrow("Tenant context is required");
+      expect(mock.queries).toEqual([]);
+    });
+
     it("reads tenant ID lazily from contextFn on each query call", async () => {
       let currentTenant = "tenant-1";
       const mock = createMockSequelize();

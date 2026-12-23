@@ -18,7 +18,7 @@ import {
   appendToPath,
 } from "@stratum-hq/core";
 import { encrypt, decrypt } from "../crypto.js";
-import { loadActiveTenant } from "./tenant-service.js";
+import { loadActiveTenant, lockTree } from "./tenant-service.js";
 
 /**
  * Build the resolved entry for a stored `entry` read at `tenantId`.
@@ -178,6 +178,26 @@ function effectiveSensitive(
   return requested ?? sensitiveKeys.own.has(key);
 }
 
+/**
+ * Serialize the writers of each key within one tenant tree, so a parent that
+ * marks a key sensitive and a child that overrides it see each other's rows.
+ * Take it after lockTree(shared), which keeps a move out, and before reading
+ * any entry.
+ */
+async function lockConfigKeys(
+  client: pg.PoolClient,
+  tenant: { id: string; ancestry_path: string },
+  keys: string[],
+): Promise<void> {
+  const rootId = parseAncestryPath(tenant.ancestry_path)[0] ?? tenant.id;
+  // Sorted, so two batches never wait on each other.
+  for (const key of [...new Set(keys)].sort()) {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+      `stratum.config_key:${rootId}:${key}`,
+    ]);
+  }
+}
+
 /** A config entry of a descendant tenant that a write stored as sensitive. */
 export interface AppliedSensitiveFlag {
   tenant_id: string;
@@ -222,6 +242,38 @@ async function applySensitiveToDescendants(
 }
 
 /**
+ * Store as sensitive the entries of a tenant and its subtree whose key one of
+ * its ancestors marks sensitive. For a tenant that moved: call it in the
+ * move's transaction, after the paths are rewritten.
+ */
+export async function applyAncestorSensitiveFlags(
+  client: pg.PoolClient,
+  tenant: { id: string; ancestry_path: string },
+  applied: AppliedSensitiveFlag[],
+): Promise<void> {
+  const res = await client.query<{ key: string }>(
+    `SELECT DISTINCT key FROM config_entries WHERE tenant_id = ANY($1) AND sensitive = true`,
+    [parseAncestryPath(tenant.ancestry_path)],
+  );
+  if (res.rows.length === 0) return;
+  const keys = res.rows.map((row) => row.key);
+  const own = await client.query<{ id: string; key: string; value: unknown }>(
+    `SELECT id, key, value FROM config_entries
+     WHERE tenant_id = $1 AND key = ANY($2) AND sensitive = false
+     FOR UPDATE`,
+    [tenant.id, keys],
+  );
+  for (const row of own.rows) {
+    await client.query(
+      `UPDATE config_entries SET value = $2, sensitive = true, updated_at = now() WHERE id = $1`,
+      [row.id, encryptStoredValue(row.value)],
+    );
+    applied.push({ tenant_id: tenant.id, key: row.key });
+  }
+  await applySensitiveToDescendants(client, tenant.id, tenant.ancestry_path, keys, applied);
+}
+
+/**
  * Set (upsert) a config key for a tenant.
  * Rejects if the key is locked by an ancestor, or if the input has no value.
  *
@@ -242,7 +294,9 @@ export async function setConfig(
     });
   }
   return withTransaction(pool, async (client) => {
+    await lockTree(client, "shared");
     const tenant = await loadActiveTenant(client, tenantId);
+    await lockConfigKeys(client, tenant, [key]);
 
     const ancestorIds = parseAncestryPath(tenant.ancestry_path);
     // Check ancestor locks (ancestry_path excludes self).
@@ -327,10 +381,12 @@ export async function batchSetConfig(
   applied: AppliedSensitiveFlag[] = [],
 ): Promise<BatchSetConfigResult> {
   return withTransaction(pool, async (client) => {
+    await lockTree(client, "shared");
     const tenant = await loadActiveTenant(client, tenantId);
 
     const ancestorIds = parseAncestryPath(tenant.ancestry_path);
     const keys = entries.map((e) => e.key);
+    await lockConfigKeys(client, tenant, keys.filter((k) => typeof k === "string"));
 
     // Batch-load all ancestor locks in a single query.
     // Only enforce locks from non-archived ancestors, consistent with setConfig.

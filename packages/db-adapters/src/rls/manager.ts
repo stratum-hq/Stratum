@@ -52,15 +52,17 @@ function validateTableName(tableName: string): string {
   return tableName;
 }
 
-export async function createPolicy(
+/**
+ * Read the policies of a table, and throw when one of them does not isolate it
+ * by tenant.
+ *
+ * @param safe - A table name that validateTableName accepted.
+ */
+export async function assertPoliciesIsolate(
   client: pg.PoolClient,
-  tableName: string,
-  options: CreatePolicyOptions = {},
-): Promise<void> {
-  const safe = validateTableName(tableName);
-  if (options.subtreeRead) {
-    await assertSubtreeFunction(client);
-  }
+  safe: string,
+  controlRole?: string,
+): Promise<PolicyRow[]> {
   // Read every policy on the table that the name resolves to, in whichever
   // schema that is. The caller's search path stays as it is (this may run in
   // the caller's transaction), so every comparison here has an exact
@@ -81,24 +83,37 @@ export async function createPolicy(
   const issues = tablePolicyIssues(
     existing.rows,
     existing.rows[0]?.tenants_schema ?? undefined,
-    options.controlRole,
+    controlRole,
   );
   if (issues.length > 0) {
     throw new Error(
       `[stratum] Table ${safe} has row-level security policies that do not isolate it by tenant: ` +
         `${issues.join("; ")} (expected ${TENANT_FILTER}). ` +
-        `Drop or correct those policies, then call createPolicy again.`,
+        `Drop or correct those policies, then run this again.`,
     );
   }
   for (const warning of tablePolicyWarnings(existing.rows)) {
     process.emitWarning(`[stratum] Table ${safe}: ${warning}`, { code: "STRATUM_GUC_BYPASS_POLICY" });
   }
-  if (!existing.rows.some((p) => p.policyname === "tenant_isolation")) {
+  return existing.rows;
+}
+
+export async function createPolicy(
+  client: pg.PoolClient,
+  tableName: string,
+  options: CreatePolicyOptions = {},
+): Promise<void> {
+  const safe = validateTableName(tableName);
+  if (options.subtreeRead) {
+    await assertSubtreeFunction(client);
+  }
+  const existing = await assertPoliciesIsolate(client, safe, options.controlRole);
+  if (!existing.some((p) => p.policyname === "tenant_isolation")) {
     // Cannot use parameterized queries inside DO blocks or for DDL identifiers.
     // Table name is validated via allowlist regex above.
     await client.query(`CREATE POLICY tenant_isolation ON ${safe} USING (${TENANT_FILTER})`);
   }
-  if (options.subtreeRead && !existing.rows.some((p) => p.policyname === "tenant_subtree_read")) {
+  if (options.subtreeRead && !existing.some((p) => p.policyname === "tenant_subtree_read")) {
     await client.query(
       `CREATE POLICY tenant_subtree_read ON ${safe} FOR SELECT USING (${SUBTREE_READ_FILTER})`,
     );

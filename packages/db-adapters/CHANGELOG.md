@@ -1,5 +1,18 @@
 # @stratum-hq/db-adapters
 
+## 1.6.2
+
+### Patch Changes
+
+- `createIsolationPolicy` and `migrateTable` refuse a table that already has a policy that does not filter by tenant, as `createPolicy` does.
+- `DatabasePoolManager` survives a server restart or failover that closes idle connections. The next query for that tenant opens a new connection. Earlier releases let the pool's `error` event end the Node process.
+- `query()` on a `sequelizeWithTenantScope` instance uses the transaction you pass in `options.transaction`, with the tenant set on it. Earlier releases ran the query in a transaction of its own, so a write survived a rollback of yours.
+- `createTenantPool(pool, contextFn).query(text, values?)` now has the type of the documented call, and the return type is exported as `TenantPool`. Earlier releases declared a tenant ID as the first argument, so `tenantPool.query("SELECT ...")` was a type error, and a call that compiled sent the tenant ID as the SQL text.
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+  - @stratum-hq/core@1.8.1
+
 ## 1.6.1
 
 ### Patch Changes

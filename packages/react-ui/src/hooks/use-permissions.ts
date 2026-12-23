@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import type { ResolvedPermission } from "@stratum-hq/core";
 import { useStratum } from "../provider.js";
 import { useTenant } from "./use-tenant.js";
 import { useAncestorNames } from "./use-ancestor-names.js";
+import { useTenantData } from "./use-tenant-data.js";
 
 export interface PermissionWithSource extends ResolvedPermission {
   /**
@@ -12,33 +13,26 @@ export interface PermissionWithSource extends ResolvedPermission {
   source_tenant_name?: string;
 }
 
+const NO_PERMISSIONS: ResolvedPermission[] = [];
+
 export function usePermissions() {
   const { apiCall } = useStratum();
   const { tenant } = useTenant();
-  const [permissions, setPermissions] = useState<ResolvedPermission[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
   const sourceNames = useAncestorNames();
 
-  const fetchPermissions = useCallback(async () => {
-    if (!tenant) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await apiCall<Record<string, ResolvedPermission>>(
-        `/api/v1/tenants/${encodeURIComponent(tenant.id)}/permissions`,
-      );
-      setPermissions(Object.values(result));
-    } catch (err) {
-      setError(err instanceof Error ? err : new Error(String(err)));
-    } finally {
-      setLoading(false);
-    }
-  }, [apiCall, tenant]);
-
-  useEffect(() => {
-    fetchPermissions();
-  }, [fetchPermissions]);
+  const loadPermissions = useCallback(
+    async () =>
+      Object.values(
+        await apiCall<Record<string, ResolvedPermission>>(
+          `/api/v1/tenants/${encodeURIComponent(tenant!.id)}/permissions`,
+        ),
+      ),
+    [apiCall, tenant],
+  );
+  const { data: permissions, loading, error, refresh: fetchPermissions } = useTenantData(
+    tenant ? loadPermissions : null,
+    NO_PERMISSIONS,
+  );
 
   const namedPermissions = useMemo<PermissionWithSource[]>(
     () =>

@@ -15,6 +15,7 @@ vi.mock("pg", () => {
     public database: string;
     public totalCount = 0;
     public idleCount = 0;
+    on = vi.fn();
     end = () => mockPoolEnd(this.database);
 
     constructor(config: { database: string; connectionString?: string }) {

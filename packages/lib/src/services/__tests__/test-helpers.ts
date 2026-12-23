@@ -14,3 +14,13 @@ export function createMockPool() {
 export function makeMockPool() {
   return {} as import("pg").Pool;
 }
+
+/**
+ * Answer advisory lock statements without passing them to `query`, so a test's
+ * queued results and call indexes cover only the statements that read or write
+ * rows. Lock behavior is tested against real Postgres in integration-tests.
+ */
+export function skipAdvisoryLocks(query: (...args: unknown[]) => unknown) {
+  return (sql: string, ...rest: unknown[]) =>
+    sql.includes("pg_advisory_xact_lock") ? Promise.resolve({ rows: [] }) : query(sql, ...rest);
+}

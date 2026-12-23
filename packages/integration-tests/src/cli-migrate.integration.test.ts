@@ -183,3 +183,41 @@ describe("stratum migrate <table> on an empty table", () => {
     });
   });
 });
+
+describe("stratum migrate <table> on a table in the login's own schema", () => {
+  const ISOLATED = "tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid";
+
+  beforeEach(async () => {
+    await scratch.query(`DROP SCHEMA IF EXISTS app CASCADE; CREATE SCHEMA app;`);
+    await scratch.query(`ALTER DATABASE "${scratchDbName}" SET search_path = app, public`);
+  });
+
+  afterAll(async () => {
+    await scratch.query(`ALTER DATABASE "${scratchDbName}" RESET search_path`);
+    await scratch.query(`DROP SCHEMA IF EXISTS app CASCADE`);
+  });
+
+  it("refuses a table whose policy does not isolate tenants", async () => {
+    await scratch.query(`CREATE TABLE app.bills (id INT, tenant_id UUID);
+      CREATE POLICY open ON app.bills USING (true)`);
+    const { code, out } = runMigrate(["bills"]);
+    expect(code).toBe(1);
+    expect(out).toContain("Correct or drop that policy by hand");
+  });
+
+  it("migrates that table, not a table of the same name in public", async () => {
+    await scratch.query(`CREATE TABLE public.orders (id INT, tenant_id UUID);
+      ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY; ALTER TABLE public.orders FORCE ROW LEVEL SECURITY;
+      CREATE POLICY tenant_isolation ON public.orders USING (${ISOLATED});
+      CREATE TABLE app.orders (id INT)`);
+    const { code, out } = runMigrate(["orders"]);
+    expect(out).toContain("Migration complete");
+    expect(code).toBe(0);
+    const policies = await scratch.query(`SELECT 1 FROM pg_policies WHERE schemaname = 'app' AND tablename = 'orders'`);
+    expect(policies.rowCount).toBe(1);
+
+    const again = runMigrate(["orders"]);
+    expect(again.out).toContain("already fully migrated");
+    expect(again.code).toBe(0);
+  });
+});

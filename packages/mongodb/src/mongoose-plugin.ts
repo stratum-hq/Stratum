@@ -4,6 +4,7 @@ import {
   assertSafeAggregatePipeline,
   scopeBulkWriteOperations,
   freezePipeline,
+  tenantCondition,
 } from "./utils.js";
 
 interface SchemaLike {
@@ -24,12 +25,13 @@ interface MongooseQueryLike {
   getFilter(): Record<string, unknown>;
   setQuery(query: Record<string, unknown>): void;
   getQuery(): Record<string, unknown>;
+  getOptions(): Record<string, unknown>;
 }
 
 interface MongooseAggregateLike {
   pipeline(): Record<string, unknown>[];
   _pipeline: Record<string, unknown>[];
-  options?: { cursor?: unknown };
+  options?: { cursor?: unknown; collation?: unknown };
 }
 
 interface WatchableModelLike {
@@ -236,7 +238,7 @@ export function stratumPlugin(schema: SchemaLike, options: StratumPluginOptions 
       const query = this as MongooseQueryLike;
       const ctx = getTenantContext();
       const filter = query.getQuery();
-      query.setQuery({ ...filter, tenant_id: ctx.tenant_id });
+      query.setQuery({ ...filter, tenant_id: tenantCondition(ctx.tenant_id, query.getOptions()) });
 
       // Sanitize update payloads to prevent tenant_id reassignment
       if (updateHooks.has(hook) || replaceHooks.has(hook)) {
@@ -291,7 +293,7 @@ export function stratumPlugin(schema: SchemaLike, options: StratumPluginOptions 
     const agg = this as MongooseAggregateLike;
     const ctx = getTenantContext();
     const safe = assertSafeAggregatePipeline(agg.pipeline());
-    const scoped = [{ $match: { tenant_id: ctx.tenant_id } }, ...safe];
+    const scoped = [{ $match: { tenant_id: tenantCondition(ctx.tenant_id, agg.options) } }, ...safe];
     agg._pipeline = agg.options?.cursor ? freezePipeline(scoped) : scoped;
   });
 

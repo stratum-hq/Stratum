@@ -1,5 +1,17 @@
 # @stratum-hq/mysql
 
+## 0.7.2
+
+### Patch Changes
+
+- `idleTimeoutMs` of `MysqlPoolManager` and `MysqlDatabaseAdapter` accepts `0` or `Infinity` to keep idle pools open, and any longer time than a timer can wait. A negative value or `NaN` throws a `RangeError`. Earlier releases checked the pools every millisecond for these values.
+- The shared adapter's scoped methods refuse an object or array as a column value or condition, because mysql2 expands those into SQL. Serialize JSON values with `JSON.stringify`. Dates, binary data and `raw()` values still work.
+- `purgeTenantData` of the shared adapters skips views, and an error names the table or collection that failed, also in `MongoCollectionAdapter`. Earlier releases tried to delete from views, so a purge in a database with a view reported `success: false` although the tenant's data was gone.
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+  - @stratum-hq/core@1.8.1
+
 ## 0.7.1
 
 ### Patch Changes

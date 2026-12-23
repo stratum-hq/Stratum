@@ -87,6 +87,38 @@ describe("Shared-table isolation", () => {
     ) as unknown[][];
     expect((remainingA as unknown[]).length).toBe(0);
   });
+
+  it("purge skips views and names a table that it could not purge", async () => {
+    const adapter = new MysqlSharedAdapter({
+      pool: pool as unknown as MysqlPoolLike,
+      databaseName: dbName,
+    });
+    await pool.query(`INSERT INTO \`${dbName}\`.\`test_docs\` (tenant_id, data) VALUES ('tenant-a', 'a-data')`);
+    await pool.query(
+      `CREATE VIEW \`${dbName}\`.\`doc_counts\` AS
+       SELECT tenant_id, COUNT(*) AS n FROM \`${dbName}\`.\`test_docs\` GROUP BY tenant_id`,
+    );
+
+    expect(await adapter.purgeTenantData("tenant-a")).toEqual({
+      success: true,
+      tablesProcessed: 1,
+      rowsDeleted: 1,
+      errors: [],
+    });
+
+    // A row that another table references cannot be deleted.
+    await pool.query(`INSERT INTO \`${dbName}\`.\`test_docs\` (id, tenant_id) VALUES (100, 'tenant-a')`);
+    await pool.query(
+      `CREATE TABLE \`${dbName}\`.\`doc_links\` (
+        doc_id INT, FOREIGN KEY (doc_id) REFERENCES \`${dbName}\`.\`test_docs\` (id)
+      )`,
+    );
+    await pool.query(`INSERT INTO \`${dbName}\`.\`doc_links\` VALUES (100)`);
+
+    const failed = await adapter.purgeTenantData("tenant-a");
+    expect(failed.success).toBe(false);
+    expect(failed.errors).toEqual([{ table: "test_docs", error: expect.any(Error) }]);
+  });
 });
 
 describe("Table-per-tenant isolation", () => {

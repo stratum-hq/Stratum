@@ -90,7 +90,7 @@ docker run -d \
   -e POSTGRES_USER=stratum \
   -e POSTGRES_PASSWORD=stratum_dev \
   -e POSTGRES_DB=stratum \
-  -p 5432:5432 \
+  -p 127.0.0.1:5432:5432 \
   postgres:16
 ```
 

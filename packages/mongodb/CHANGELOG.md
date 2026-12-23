@@ -1,5 +1,18 @@
 # @stratum-hq/mongodb
 
+## 0.7.1
+
+### Patch Changes
+
+- `MongoPoolManager` and `MongoDatabaseAdapter` accept a `baseUri` with several hosts, with or without a trailing slash, and refuse one that is not a MongoDB URI. Earlier releases lost the hosts of a URI without a trailing slash.
+- Every method of the scoped collection passes its options to the driver, and `CollectionLike` declares them. Earlier releases ignored the options of `findOne`, `insertOne`, `insertMany`, `deleteOne`, `deleteMany`, `aggregate`, `countDocuments`, `distinct` and `bulkWrite`, so a write with `{ session }` ran outside the transaction and a projection had no effect.
+- A `collation` on a query, cursor or bulk operation, or on a Mongoose schema, can no longer match documents of a tenant whose ID differs only by case, accents or punctuation.
+- `purgeTenantData` of the shared adapters skips views, and an error names the table or collection that failed, also in `MongoCollectionAdapter`. Earlier releases tried to delete from views, so a purge in a database with a view reported `success: false` although the tenant's data was gone.
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+  - @stratum-hq/core@1.8.1
+
 ## 0.7.0
 
 ### Minor Changes

@@ -176,7 +176,7 @@ The helper also sets `@stratum_tenant_id` on the transaction's connection and cl
 
 All three adapters implement `purgeTenantData(tenantSlug)`:
 
-- **Shared table**: discovers tenant tables via `INFORMATION_SCHEMA`, then `DELETE FROM table WHERE tenant_id = ?`
+- **Shared table**: discovers tenant tables (not views) via `INFORMATION_SCHEMA`, then `DELETE FROM table WHERE tenant_id = ?`
 - **Table-per-tenant**: `DROP TABLE` for exactly `{base}_{slug}` for each entry in the `baseTables` option, which it requires
 - **Database-per-tenant**: `DROP DATABASE stratum_tenant_slug`
 

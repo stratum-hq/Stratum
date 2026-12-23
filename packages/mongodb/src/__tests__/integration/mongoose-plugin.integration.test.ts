@@ -59,6 +59,29 @@ afterAll(async () => {
 });
 
 describe(`stratumPlugin query scoping (Mongoose ${mongoose.version})`, () => {
+  it("a collation does not widen the tenant match", async () => {
+    const collation = { locale: "en", strength: 1 as const, alternate: "shifted" as const };
+    const only = ["a-order"];
+    const names = (docs: { name: string }[]) => docs.map((d) => d.name);
+    // "tenanta" equals "tenant-a" under this collation.
+    await conn.db!.collection("orders").insertOne({ name: "similar", tenant_id: "tenanta" });
+
+    await as("tenant-a", async () => {
+      expect(names(await OrderModel.find({}).collation(collation).lean().exec())).toEqual(only);
+      expect(names(await OrderModel.find({}, null, { collation }).lean().exec())).toEqual(only);
+      expect(names(await OrderModel.aggregate([]).collation(collation).exec())).toEqual(only);
+      expect(await OrderModel.countDocuments({}).collation(collation).exec()).toBe(1);
+      await OrderModel.updateMany({}, { note: "hit" }).collation(collation).exec();
+      await OrderModel.deleteOne({ name: "similar" }).collation(collation).exec();
+      await OrderModel.bulkWrite([{ updateMany: { filter: {}, update: { note: "hit" }, collation } }]);
+      await OrderModel.bulkWrite([{ deleteMany: { filter: { name: "similar" }, collation } }]);
+    });
+
+    const similar = (await rawOrders()).find((d) => d.name === "similar");
+    expect(similar).toBeDefined();
+    expect(similar?.note).toBeUndefined();
+  });
+
   it("findOneAndUpdate / findByIdAndUpdate cannot reach another tenant's document", async () => {
     const res = await as("tenant-a", () =>
       OrderModel.findByIdAndUpdate(bId, { name: "changed" }, { new: true }).lean().exec(),

@@ -24,6 +24,27 @@ describe("MysqlSharedAdapter", () => {
     adapter = new MysqlSharedAdapter({ pool, databaseName: "testdb" });
   });
 
+  describe("values", () => {
+    const calls: [string, (v: unknown) => Promise<unknown>][] = [
+      ["scopedSelect", (v) => adapter.scopedSelect("t1", "users", { id: v })],
+      ["scopedInsert", (v) => adapter.scopedInsert("t1", "users", { id: v })],
+      ["scopedUpdate data", (v) => adapter.scopedUpdate("t1", "users", { id: v }, { id: 1 })],
+      ["scopedUpdate conditions", (v) => adapter.scopedUpdate("t1", "users", { name: "x" }, { id: v })],
+      ["scopedDelete", (v) => adapter.scopedDelete("t1", "users", { id: v })],
+    ];
+    for (const [name, call] of calls) {
+      it(`${name} refuses an object or array and accepts single values`, async () => {
+        for (const bad of [{ id: 1 }, [1, 2], {}]) {
+          await expect(call(bad)).rejects.toThrow(/must be a single value/);
+        }
+        expect(pool.query).not.toHaveBeenCalled();
+        const raw = { toSqlString: () => "NOW()" };
+        for (const ok of ["a", 1, true, null, new Date(0), Buffer.from("a"), raw]) await call(ok);
+        expect(pool.query).toHaveBeenCalledTimes(7);
+      });
+    }
+  });
+
   describe("scopedSelect", () => {
     it("injects tenant_id into WHERE clause", async () => {
       await adapter.scopedSelect("tenant1", "users");
@@ -166,7 +187,7 @@ describe("MysqlSharedAdapter", () => {
       const result = await a.purgeTenantData("tenant1");
 
       expect(result.success).toBe(false);
-      expect(result.errors.length).toBe(1);
+      expect(result.errors).toEqual([{ table: "fail_table", error: new Error("delete failed") }]);
       expect(result.tablesProcessed).toBe(1);
     });
   });

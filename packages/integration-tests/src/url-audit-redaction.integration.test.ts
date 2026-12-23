@@ -124,18 +124,18 @@ describe("URL credential redaction in audit_logs (integration)", () => {
     );
   });
 
-  it("records region control_plane_url in audit_logs without credentials", async () => {
+  it("records region control_plane_url in audit_logs without its query and path", async () => {
     const region = await stratum.createRegion(
       {
         display_name: "EU",
         slug: uniqueSlug("urlrg"),
-        control_plane_url: "https://cp-user-6a2e:cp-pass-7f1a@cp.example.test:8443/api?key=cp-query-secret-0d93",
+        control_plane_url: "https://cp.example.test:8443/api?key=cp-query-secret-0d93",
       },
       actor,
     );
     await stratum.updateRegion(
       region.id,
-      { control_plane_url: "https://cp-user-6a2e:cp-pass-7f1a@cp2.example.test/api" },
+      { control_plane_url: "https://cp2.example.test/api?key=cp-query-secret-0d93" },
       actor,
     );
 
@@ -147,14 +147,23 @@ describe("URL credential redaction in audit_logs (integration)", () => {
     expect(rows[1].after_state.control_plane_url).toBe(`https://cp2.example.test/#fp=${fp("/api")}`);
   });
 
-  it("records a URL without a host as [REDACTED] in region audit state", async () => {
-    const region = await stratum.createRegion(
-      { display_name: "Opaque", slug: uniqueSlug("urlop"), control_plane_url: "mailto:ops-secret-4b1c@example.test" },
-      actor,
-    );
+  it("refuses a region URL with credentials or without a host, and stores nothing", async () => {
+    const region = await stratum.createRegion({ display_name: "Plain", slug: uniqueSlug("urlpl") }, actor);
+    for (const control_plane_url of [
+      "https://cp-user-6a2e:cp-pass-7f1a@cp.example.test:8443/api",
+      "mailto:ops-secret-4b1c@example.test",
+    ]) {
+      const slug = uniqueSlug("urlno");
+      await expect(stratum.createRegion({ display_name: "No", slug, control_plane_url }, actor)).rejects.toMatchObject({
+        name: "ValidationError",
+      });
+      expect((await stratum.listRegions()).map((r) => r.slug)).not.toContain(slug);
+      await expect(stratum.updateRegion(region.id, { control_plane_url }, actor)).rejects.toMatchObject({
+        name: "ValidationError",
+      });
+    }
     const rows = await auditRows("region", region.id);
-    expect(JSON.stringify(rows)).not.toContain("ops-secret-4b1c");
-    expect(rows[0].after_state.control_plane_url).toBe("[REDACTED]");
+    expect(rows.map((r) => r.action)).toEqual(["region.created"]);
   });
 
   it("migration 030 produces the same audit URL as the write path", async () => {

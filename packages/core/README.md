@@ -34,7 +34,7 @@ SlugSchema.parse("acme_corp"); // passes
 SlugSchema.parse("INVALID");   // throws ZodError
 
 // Ancestry helpers
-buildAncestryPath("/parent-uuid", "child-uuid"); // "/parent-uuid/child-uuid"
+buildAncestryPath(["parent-uuid", "child-uuid"]); // "/parent-uuid/child-uuid"
 
 // Typed errors extend StratumError → Error
 try {

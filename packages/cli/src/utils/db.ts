@@ -240,8 +240,15 @@ export interface TableInfo {
  * Stratum's own tables are left out: Stratum manages their isolation, and some
  * of them have no `tenant_id` column by design. The list comes from
  * `@stratum-hq/lib`, so it follows the migrations that lib ships.
+ *
+ * With `only`, returns the state of that one table instead, in any schema and
+ * under any name.
  */
-export async function scanTables(pool: pg.Pool, controlRole?: string): Promise<TableInfo[]> {
+export async function scanTables(
+  pool: pg.Pool,
+  controlRole?: string,
+  only?: { schema: string; table: string },
+): Promise<TableInfo[]> {
   // A policy counts only for what its expression does, not for its name.
   type Row = Omit<TableInfo, "has_policy" | "policy_issue"> & { control_role: string | null; policies: PolicyRow[] };
   const result = await pinnedQuery<Row>(pool, `
@@ -251,7 +258,7 @@ export async function scanTables(pool: pg.Pool, controlRole?: string): Promise<T
       COALESCE($2::text, NULLIF(current_setting('stratum.control_role', true), '')) AS control_role,
       EXISTS (
         SELECT 1 FROM information_schema.columns c
-        WHERE c.table_schema = 'public'
+        WHERE c.table_schema = t.schemaname
           AND c.table_name = t.tablename
           AND c.column_name = 'tenant_id'
       ) AS has_tenant_id,
@@ -268,20 +275,22 @@ export async function scanTables(pool: pg.Pool, controlRole?: string): Promise<T
         ))
         FROM pg_policies p
         WHERE p.tablename = t.tablename
-          AND p.schemaname = 'public'
+          AND p.schemaname = t.schemaname
       ), '[]'::json) AS policies
     FROM pg_tables t
-    JOIN pg_class pc ON pc.relname = t.tablename AND pc.relnamespace = 'public'::regnamespace
-    WHERE t.schemaname = 'public'
+    JOIN pg_namespace pn ON pn.nspname = t.schemaname
+    JOIN pg_class pc ON pc.relname = t.tablename AND pc.relnamespace = pn.oid
+    WHERE ($3::text IS NOT NULL AND t.schemaname = $3 AND t.tablename = $4) OR ($3::text IS NULL
+      AND t.schemaname = 'public'
       AND NOT (t.tablename = ANY($1::text[]))
       AND t.tablename NOT LIKE 'pg_%'
       -- The doubled backslash matters: this is a JS template literal, so a single
       -- backslash is swallowed and Postgres would see a bare underscore, which is
       -- the LIKE single-char wildcard and would exclude every table. Doubling it
       -- sends an escaped underscore so only literal-underscore names are skipped.
-      AND t.tablename NOT LIKE '\\_%'
+      AND t.tablename NOT LIKE '\\_%')
     ORDER BY t.tablename;
-  `, [STRATUM_TABLES, controlRole ?? null]);
+  `, [STRATUM_TABLES, controlRole ?? null, only?.schema ?? null, only?.table ?? null]);
 
   return result.rows.map((row) => {
     const { policies, control_role, ...rest } = row;

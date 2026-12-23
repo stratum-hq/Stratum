@@ -66,10 +66,31 @@ async function assertTenantExists(
   }
 }
 
+/**
+ * The schema of the table that a bare name resolves to on the login's search
+ * path: public, or a schema of its own (the hardening guide keeps the
+ * application's tables there). The query names every function and operator
+ * with pg_catalog.
+ */
+async function resolveTableSchema(pool: import("pg").Pool, safe: string): Promise<string> {
+  const res = await pool.query<{ nsp: string }>(
+    `SELECT n.nspname::pg_catalog.text AS nsp
+       FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+      WHERE c.oid OPERATOR(pg_catalog.=) pg_catalog.to_regclass($1::pg_catalog.text)::pg_catalog.oid
+        AND c.relkind OPERATOR(pg_catalog.=) ANY ('{r,p}'::pg_catalog."char"[])`,
+    [safe],
+  );
+  if (res.rows.length === 0) {
+    throw new Error(`Table "${safe}" does not exist in a schema on the search path`);
+  }
+  return res.rows[0].nsp;
+}
+
 async function migrateTable(
   pool: import("pg").Pool,
+  tableSchema: string,
   tableName: string,
-  info: TableInfo | undefined,
+  info: TableInfo,
   tenantId: string | undefined,
   tenantExists: TenantLookup,
 ): Promise<void> {
@@ -79,27 +100,13 @@ async function migrateTable(
   try {
     await client.query("BEGIN");
 
-    // Find the table through the search path: public, or a schema of the
-    // login's own (the hardening guide keeps the application's tables there).
-    // This query names every function and operator with pg_catalog; the rest
-    // of the transaction runs with only pg_catalog on the search path, and
-    // names the table with its schema.
-    const exists = await client.query<{ nsp: string }>(
-      `SELECT n.nspname::pg_catalog.text AS nsp
-         FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
-        WHERE c.oid OPERATOR(pg_catalog.=) pg_catalog.to_regclass($1::pg_catalog.text)::pg_catalog.oid
-          AND c.relkind OPERATOR(pg_catalog.=) ANY ('{r,p}'::pg_catalog."char"[])`,
-      [safe],
-    );
-    if (exists.rows.length === 0) {
-      throw new Error(`Table "${safe}" does not exist in a schema on the search path`);
-    }
-    const tableSchema = exists.rows[0].nsp;
+    // Only pg_catalog is on the search path here; the SQL names the table with
+    // its schema.
     await client.query(`SET LOCAL search_path = ${PINNED_SEARCH_PATH}`);
     const table = `${quoteIdent(tableSchema)}.${safe}`;
 
     // Add tenant_id if missing
-    if (!info || !info.has_tenant_id) {
+    if (!info.has_tenant_id) {
       const hasCol = await client.query(
         `SELECT 1 FROM information_schema.columns
          WHERE table_schema = $2 AND table_name = $1 AND column_name = 'tenant_id'`,
@@ -134,7 +141,7 @@ async function migrateTable(
     }
 
     // Enable RLS
-    if (!info || !info.rls_enabled) {
+    if (!info.rls_enabled) {
       log.info(`Enabling RLS on ${safe}...`);
       await client.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
       await client.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
@@ -145,7 +152,7 @@ async function migrateTable(
     }
 
     // Create isolation policy
-    if (!info || !info.has_policy) {
+    if (!info.has_policy) {
       log.info(`Creating tenant_isolation policy on ${safe}...`);
       await client.query(
         `CREATE POLICY tenant_isolation ON ${table}
@@ -346,7 +353,7 @@ export async function migrate(
       for (const table of migratable) {
         console.log();
         log.heading(`Migrating: ${table.table_name}`);
-        await migrateTable(pool, table.table_name, table, tenantId, tenantExists);
+        await migrateTable(pool, "public", table.table_name, table, tenantId, tenantExists);
       }
 
       console.log();
@@ -363,14 +370,15 @@ export async function migrate(
       }
       log.heading(`Migrate: ${tableName}`);
 
-      const tables = await scanTables(pool, controlRole);
-      const info = tables.find((t) => t.table_name === tableName);
+      const schema = await resolveTableSchema(pool, validateTableName(tableName));
+      const [info] = await scanTables(pool, controlRole, { schema, table: tableName });
+      if (!info) throw new Error(`Table "${tableName}" does not exist in schema "${schema}"`);
 
-      if (info && info.has_tenant_id && info.rls_enabled && info.rls_forced && info.has_policy) {
+      if (info.has_tenant_id && info.rls_enabled && info.rls_forced && info.has_policy) {
         log.success(`${tableName} is already fully migrated.`);
         return;
       }
-      if (info?.policy_issue) {
+      if (info.policy_issue) {
         throw new Error(
           `${tableName}: ${info.policy_issue}. Correct or drop that policy by hand, then run again.`,
         );
@@ -384,7 +392,7 @@ export async function migrate(
         return;
       }
 
-      await migrateTable(pool, tableName, info, tenantId, tenantExists);
+      await migrateTable(pool, schema, tableName, info, tenantId, tenantExists);
     } else {
       console.error("Usage: stratum migrate <table> | --scan | --all [--tenant <uuid>]");
       process.exit(1);

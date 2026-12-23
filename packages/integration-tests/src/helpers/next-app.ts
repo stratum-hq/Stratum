@@ -53,6 +53,11 @@ export function GET(request: Request): Response {
 }
 `,
   );
+  // The same report from a dynamic root route, which serves paths such as
+  // /favicon.ico/probe.
+  const dynamic = path.join(appRoot, "app/[slug]/probe/route.ts");
+  fs.mkdirSync(path.dirname(dynamic), { recursive: true });
+  fs.copyFileSync(probe, dynamic);
 }
 
 function freePort(): Promise<number> {
@@ -139,6 +144,14 @@ export function tenantGateTests(baseUrl: () => string, jwtSecret: string): void 
     const res = await probe({ "x-tenant-id": "evil", "x-tenant-slug": "evil" });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ tenantId: null, slug: null });
+  });
+
+  it("removes them on every path that a dynamic route serves", async () => {
+    for (const slug of ["acme", "favicon.ico", "favicon.icon", "_next-static"]) {
+      const res = await fetch(`${baseUrl()}/${slug}/probe`, { headers: { "x-tenant-id": "evil" } });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ tenantId: null, slug: null });
+    }
   });
 
   it("forwards the tenant_id claim of a valid token, not the client's header", async () => {

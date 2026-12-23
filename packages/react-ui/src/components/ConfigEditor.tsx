@@ -40,7 +40,7 @@ function isSensitive(entry: ConfigWithInheritance): boolean {
 
 export function ConfigEditor({ className }: ConfigEditorProps) {
   const { config, loading, error, setConfigValue, deleteConfigValue } = useConfig();
-  const { toast } = useStratum();
+  const { toast, currentTenant } = useStratum();
   const { t } = useMessages();
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
@@ -53,6 +53,9 @@ export function ConfigEditor({ className }: ConfigEditorProps) {
   const editButtons = useRef(new Map<string, HTMLButtonElement>());
   // The Edit button to focus after an edit is cancelled, so keyboard focus is not lost.
   const focusAfterEdit = useRef<string | null>(null);
+
+  // An open edit belongs to the tenant it was started on.
+  useEffect(() => setEditingKey(null), [currentTenant?.id]);
 
   useEffect(() => {
     if (editingKey === null && focusAfterEdit.current) {

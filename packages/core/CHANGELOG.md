@@ -1,5 +1,13 @@
 # @stratum-hq/core
 
+## 1.8.1
+
+### Patch Changes
+
+- bca4b0c: `createTenant` and `batchCreateTenants` refuse a region that is not active, also when a child inherits it from its parent. Name another region in `region_id` to add a child below a tenant in a draining region. Earlier releases created the tenant in the draining or inactive region.
+- bca4b0c: `deleteRegion` throws `RegionInUseError` when a tenant in any status uses the region, and the message no longer says that only active tenants block the delete. Earlier releases returned a raw database error for a suspended, archived or pending tenant.
+- bca4b0c: `createPermission` throws `PermissionAlreadyExistsError` for a key that the tenant already has a policy for, and `createRegion` throws `RegionAlreadyExistsError` for a slug that is taken. The control plane answers 409. Earlier releases passed on the raw database error, and the control plane answered 500.
+
 ## 1.8.0
 
 ### Minor Changes

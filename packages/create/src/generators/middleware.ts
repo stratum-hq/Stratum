@@ -126,7 +126,9 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  // Every path that can reach a route: an excluded path keeps the headers
+  // the client sent.
+  matcher: ["/((?!_next/static/|_next/image$).*)"],
 };
 `;
 }

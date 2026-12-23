@@ -1,6 +1,10 @@
 import React, { useId } from "react";
 
 export interface TenantBranding {
+  /**
+   * A CSS color. A value containing `;`, braces, `@`, `<`, backslashes, quotes,
+   * a comment or `url(` is ignored.
+   */
   primaryColor?: string;
   logoUrl?: string;
   companyName?: string;
@@ -39,6 +43,18 @@ function safeCustomCss(customCss: string | undefined): string | null {
   return customCss;
 }
 
+/**
+ * The server renderer writes custom properties into the style attribute as
+ * they are, so a value must not end its declaration and start another one.
+ */
+const UNSAFE_COLOR = /[;{}@<\\"']|\/\*|url\s*\(/i;
+
+/** A quoted CSS string, with every character that could end it as a hex escape. */
+function cssString(value: string): string {
+  // eslint-disable-next-line no-control-regex
+  return `"${value.replace(/[\u0000-\u001f"\\<>]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `)}"`;
+}
+
 export function TenantThemeProvider({
   branding,
   children,
@@ -48,14 +64,14 @@ export function TenantThemeProvider({
   const dataAttr = `data-stratum-theme-${scopeId}`;
 
   const cssVars: React.CSSProperties & Record<string, string> = {};
-  if (branding.primaryColor) {
+  if (branding.primaryColor && !UNSAFE_COLOR.test(branding.primaryColor)) {
     cssVars["--stratum-accent"] = branding.primaryColor;
   }
   if (branding.logoUrl) {
-    cssVars["--stratum-logo-url"] = `url(${branding.logoUrl})`;
+    cssVars["--stratum-logo-url"] = `url(${cssString(branding.logoUrl)})`;
   }
   if (branding.companyName) {
-    cssVars["--stratum-company-name"] = `"${branding.companyName}"`;
+    cssVars["--stratum-company-name"] = cssString(branding.companyName);
   }
 
   const scopeSelector = `[${dataAttr}]`;

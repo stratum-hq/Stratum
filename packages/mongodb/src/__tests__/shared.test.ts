@@ -59,7 +59,7 @@ describe("MongoSharedAdapter", () => {
     expect(mockCol.findOne).toHaveBeenCalledWith({
       name: "test",
       tenant_id: "tenant1",
-    });
+    }, undefined);
   });
 
   describe("purgeTenantData", () => {
@@ -78,7 +78,7 @@ describe("MongoSharedAdapter", () => {
 
       const result = await a.purgeTenantData("tenant1");
       expect(result.success).toBe(false);
-      expect(result.errors.length).toBe(1);
+      expect(result.errors).toEqual([{ collection: "fail", error: new Error("delete failed") }]);
     });
 
     it("throws for empty tenantId", async () => {

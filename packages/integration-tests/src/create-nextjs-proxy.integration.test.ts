@@ -94,7 +94,7 @@ describe(`@stratum-hq/create ${PRESET} built with next build`, () => {
     const proxy = readFunctionsConfig(presetDir)["/_middleware"];
     expect(proxy?.runtime).toBe("nodejs");
     expect(proxy?.matchers?.map((m) => m.originalSource)).toEqual([
-      "/((?!_next/static|_next/image|favicon.ico).*)",
+      "/((?!_next/static/|_next/image$).*)",
     ]);
   });
 
