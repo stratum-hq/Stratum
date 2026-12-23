@@ -61,6 +61,15 @@ describe("library input validation against real Postgres (integration)", () => {
     expect(rows.rowCount).toBe(0);
   });
 
+  it("recordUsage rejects a negative quantity with a ValidationError", async () => {
+    const t = await stratum.createTenant({ name: "T", slug: uniqueSlug("ivu") });
+
+    const err = await stratum.recordUsage(t.id, { metric: "api.calls", quantity: -1 }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as ValidationError).details?.issues).toMatchObject([{ path: ["quantity"] }]);
+  });
+
   it("recordAuditEvent rejects an invalid sourceIp with a ValidationError", async () => {
     const t = await stratum.createTenant({ name: "T", slug: uniqueSlug("iva") });
 
