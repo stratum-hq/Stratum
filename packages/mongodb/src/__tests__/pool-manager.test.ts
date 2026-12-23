@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { MongoClient } from "mongodb";
 import { MongoPoolManager } from "../pool-manager.js";
 import type { MongoClientLike } from "../types.js";
 
@@ -361,6 +362,86 @@ describe("MongoPoolManager", () => {
     it("is a no-op for unknown slug", async () => {
       await manager.closeClient("unknown");
       expect(manager.getStats().clientCount).toBe(0);
+    });
+  });
+
+  describe("tenant URI", () => {
+    /** What the mongodb driver reads from the URI that the manager builds. */
+    async function parsed(baseUri: string) {
+      let uri = "";
+      const m = new MongoPoolManager({
+        createClient: (u) => {
+          uri = u;
+          return createMockClient();
+        },
+        baseUri,
+      });
+      await m.getClient("acme");
+      await m.closeAll();
+      const { hosts, dbName, credentials, replicaSet } = new MongoClient(uri).options;
+      return { hosts: hosts.map(String), dbName, user: credentials?.username, source: credentials?.source, replicaSet };
+    }
+
+    const hosts = ["h1:27017", "h2:27018"];
+    const dbName = "stratum_tenant_acme";
+
+    it.each([
+      ["no path", "mongodb://h1:27017,h2:27018", {}],
+      ["a trailing slash", "mongodb://h1:27017,h2:27018/", {}],
+      ["a database", "mongodb://h1:27017,h2:27018/app", {}],
+      ["options and no slash", "mongodb://h1:27017,h2:27018?replicaSet=rs0", { replicaSet: "rs0" }],
+      ["options and a slash", "mongodb://h1:27017,h2:27018/?replicaSet=rs0", { replicaSet: "rs0" }],
+      ["credentials", "mongodb://u:p%40w@h1:27017,h2:27018", { user: "u", source: dbName }],
+      ["credentials and a slash", "mongodb://u:p@h1:27017,h2:27018/", { user: "u", source: dbName }],
+      ["credentials and a database", "mongodb://u:p@h1:27017,h2:27018/app", { user: "u", source: dbName }],
+      [
+        "credentials, a database and options",
+        "mongodb://u:p@h1:27017,h2:27018/app?replicaSet=rs0",
+        { user: "u", source: dbName, replicaSet: "rs0" },
+      ],
+      [
+        "credentials and an authSource",
+        "mongodb://u:p@h1:27017,h2:27018/app?authSource=users",
+        { user: "u", source: "users" },
+      ],
+      ["PLAIN credentials", "mongodb://u:p@h1:27017,h2:27018/?authMechanism=PLAIN", { user: "u", source: dbName }],
+      ["GSSAPI credentials", "mongodb://u:p@h1:27017,h2:27018/app?authMechanism=GSSAPI", { user: "u", source: "$external" }],
+    ])("keeps several hosts with %s", async (_label, baseUri, expected) => {
+      expect(await parsed(baseUri)).toEqual({
+        hosts,
+        dbName,
+        user: undefined,
+        source: undefined,
+        replicaSet: undefined,
+        ...expected,
+      });
+    });
+
+    it("keeps the options of a mongodb+srv URI", async () => {
+      const createClient = vi.fn(() => createMockClient());
+      const m = new MongoPoolManager({ createClient, baseUri: "mongodb+srv://u:p@cluster.example.com/app?w=1" });
+      await m.getClient("acme");
+      await m.closeAll();
+      expect(createClient).toHaveBeenCalledWith(`mongodb+srv://u:p@cluster.example.com/${dbName}?w=1`);
+    });
+
+    it.each([
+      "h1:27017,h2:27018",
+      "postgresql://u:secret@h1/app",
+      "mongodb://",
+      "mongodb:///app",
+      "mongodb://h1,,h2/app",
+      "mongodb://u:secret/x@h1,h2/app",
+      "mongodb://u:secret?x@h1,h2/app",
+      undefined as unknown as string,
+    ])("refuses %s with an error that does not repeat it", async (baseUri) => {
+      const createClient = vi.fn(() => createMockClient());
+      const m = new MongoPoolManager({ createClient, baseUri });
+      const err = await m.getClient("acme").then(() => undefined, (e: Error) => e);
+      await m.closeAll();
+      expect(err?.message).toMatch(/baseUri/);
+      expect(err?.message).not.toContain("secret");
+      expect(createClient).not.toHaveBeenCalled();
     });
   });
 

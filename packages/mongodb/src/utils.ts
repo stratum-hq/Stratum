@@ -93,9 +93,37 @@ export function assertFilterTenant(filter: unknown, tenantId: string): void {
 }
 
 /** Checks a filter with {@link assertFilterTenant} and returns a copy scoped to the tenant. */
-export function scopeFilter(filter: Record<string, unknown> | undefined, tenantId: string): Record<string, unknown> {
+export function scopeFilter(
+  filter: Record<string, unknown> | undefined,
+  tenantId: string,
+  options?: Record<string, unknown>,
+): Record<string, unknown> {
   assertFilterTenant(filter, tenantId);
-  return { ...filter, tenant_id: tenantId };
+  return { ...filter, tenant_id: tenantCondition(tenantId, options) };
+}
+
+/**
+ * Copies the options that a caller gives to a scoped method, so later changes
+ * to them have no effect. Throws for `out`, which makes an aggregation write to
+ * another collection as the blocked $out stage does.
+ */
+export function copyOptions(options: unknown): Record<string, unknown> | undefined {
+  if (options === null || options === undefined) return undefined;
+  const copy = { ...(options as Record<string, unknown>) };
+  if (copy.out !== undefined) {
+    throw new Error("The 'out' option is not supported on tenant-scoped collections.");
+  }
+  return copy;
+}
+
+/**
+ * The tenant_id condition for a call with these options. A collation changes
+ * which strings are equal, but not what a regular expression matches, so the
+ * second condition keeps the match to the tenant's exact ID.
+ */
+export function tenantCondition(tenantId: string, options: Record<string, unknown> | undefined): unknown {
+  if (!options?.collation) return tenantId;
+  return { $eq: tenantId, $regex: `^${tenantId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\z` };
 }
 
 const FILTERED_BULK_OPS = new Set(["updateOne", "updateMany", "replaceOne", "deleteOne", "deleteMany"]);
@@ -146,7 +174,8 @@ export function scopeBulkWriteOperations(operations: unknown[], tenantId: string
     if (!opBody.filter || typeof opBody.filter !== "object") {
       throw new Error(`bulkWrite operation '${opType}' requires a filter.`);
     }
-    opBody.filter = { ...(opBody.filter as Record<string, unknown>), tenant_id: tenantId };
+    // Each operation can have a collation of its own.
+    opBody.filter = { ...(opBody.filter as Record<string, unknown>), tenant_id: tenantCondition(tenantId, opBody) };
     if (opType === "replaceOne") {
       if (!opBody.replacement || typeof opBody.replacement !== "object") {
         throw new Error("bulkWrite operation 'replaceOne' requires a replacement document.");

@@ -75,7 +75,7 @@ This section walks through a complete setup: PostgreSQL with RLS, Prisma schema,
           POSTGRES_PASSWORD: stratum_dev
           POSTGRES_DB: stratum
         ports:
-          - "5432:5432"
+          - "127.0.0.1:5432:5432"
         volumes:
           - ./init.sql:/docker-entrypoint-initdb.d/init.sql
     ```
@@ -87,7 +87,7 @@ This section walks through a complete setup: PostgreSQL with RLS, Prisma schema,
       -e POSTGRES_PASSWORD=stratum_dev \
       -e POSTGRES_DB=stratum \
       -v "$PWD/init.sql:/docker-entrypoint-initdb.d/init.sql" \
-      -p 5432:5432 postgres:16-alpine
+      -p 127.0.0.1:5432:5432 postgres:16-alpine
     ```
   </TabItem>
 </Tabs>

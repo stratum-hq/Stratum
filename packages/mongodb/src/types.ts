@@ -9,7 +9,7 @@ export interface DatabaseLike {
   collection(name: string): CollectionLike;
   collections(): Promise<CollectionLike[]>;
   dropDatabase(): Promise<unknown>;
-  listCollections(): { toArray(): Promise<Array<{ name: string }>> };
+  listCollections(): { toArray(): Promise<Array<{ name: string; type?: string }>> };
 }
 
 /**
@@ -22,17 +22,17 @@ export type MongoIndexDirection = number | "2d" | "2dsphere" | "text" | "geoHays
 export interface CollectionLike {
   collectionName?: string;
   find(filter?: Record<string, unknown>, options?: unknown): { toArray(): Promise<unknown[]> };
-  findOne(filter?: Record<string, unknown>): Promise<unknown>;
-  insertOne(doc: Record<string, unknown>): Promise<{ insertedId: unknown }>;
-  insertMany(docs: Record<string, unknown>[]): Promise<{ insertedIds: Record<number, unknown> }>;
+  findOne(filter?: Record<string, unknown>, options?: unknown): Promise<unknown>;
+  insertOne(doc: Record<string, unknown>, options?: unknown): Promise<{ insertedId: unknown }>;
+  insertMany(docs: Record<string, unknown>[], options?: unknown): Promise<{ insertedIds: Record<number, unknown> }>;
   updateOne(filter: Record<string, unknown>, update: Record<string, unknown>, options?: unknown): Promise<{ modifiedCount: number }>;
   updateMany(filter: Record<string, unknown>, update: Record<string, unknown>, options?: unknown): Promise<{ modifiedCount: number }>;
-  deleteOne(filter: Record<string, unknown>): Promise<{ deletedCount: number }>;
-  deleteMany(filter: Record<string, unknown>): Promise<{ deletedCount: number }>;
-  aggregate(pipeline: Record<string, unknown>[]): { toArray(): Promise<unknown[]> };
-  countDocuments(filter?: Record<string, unknown>): Promise<number>;
-  distinct(field: string, filter?: Record<string, unknown>): Promise<unknown[]>;
-  bulkWrite(operations: readonly unknown[]): Promise<unknown>;
+  deleteOne(filter: Record<string, unknown>, options?: unknown): Promise<{ deletedCount: number }>;
+  deleteMany(filter: Record<string, unknown>, options?: unknown): Promise<{ deletedCount: number }>;
+  aggregate(pipeline: Record<string, unknown>[], options?: unknown): { toArray(): Promise<unknown[]> };
+  countDocuments(filter?: Record<string, unknown>, options?: unknown): Promise<number>;
+  distinct(field: string, filter?: Record<string, unknown>, options?: unknown): Promise<unknown[]>;
+  bulkWrite(operations: readonly unknown[], options?: unknown): Promise<unknown>;
   createIndex(spec: Record<string, MongoIndexDirection>, options?: unknown): Promise<string>;
 }
 
@@ -83,7 +83,11 @@ export interface MongoCollectionAdapterOptions {
 export interface MongoDatabaseAdapterOptions {
   /** Factory function to create a new MongoClient for a connection URI. */
   createClient: (uri: string) => MongoClientLike | Promise<MongoClientLike>;
-  /** Base connection URI (database name will be replaced per-tenant). */
+  /**
+   * Base connection URI, with one or more hosts. The database name is replaced
+   * per tenant. When the URI has a login, set `authSource` too: without it, the
+   * driver looks for the user in the tenant's database.
+   */
   baseUri: string;
   /** Maximum number of cached clients. Default: 20. */
   maxClients?: number;
@@ -99,7 +103,11 @@ export interface MongoDatabaseAdapterOptions {
 export interface MongoPoolManagerOptions {
   /** Factory function to create a new MongoClient for a connection URI. */
   createClient: (uri: string) => MongoClientLike | Promise<MongoClientLike>;
-  /** Base connection URI. */
+  /**
+   * Base connection URI, with one or more hosts. The database name is replaced
+   * per tenant. When the URI has a login, set `authSource` too: without it, the
+   * driver looks for the user in the tenant's database.
+   */
   baseUri: string;
   /** Maximum number of cached clients. Default: 20. */
   maxClients?: number;

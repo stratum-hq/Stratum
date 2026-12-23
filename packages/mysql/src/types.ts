@@ -72,7 +72,12 @@ export interface MysqlDatabaseAdapterOptions {
   baseUri: string;
   /** Maximum number of cached pools. Default: 20. */
   maxPools?: number;
-  /** Idle timeout in milliseconds. Default: 60000. */
+  /**
+   * Milliseconds a pool that no caller holds can stay unused before the
+   * manager closes it. The manager also checks at this interval, capped at
+   * 2^31 - 1. `0` or `Infinity` turns the idle check off. A negative value or
+   * NaN throws a RangeError. Default: 60000.
+   */
   idleTimeoutMs?: number;
 }
 
@@ -83,6 +88,11 @@ export interface MysqlPoolManagerOptions {
   baseUri: string;
   /** Maximum number of cached pools. Default: 20. */
   maxPools?: number;
-  /** Idle timeout in milliseconds. Default: 60000. */
+  /**
+   * Milliseconds a pool that no caller holds can stay unused before the
+   * manager closes it. The manager also checks at this interval, capped at
+   * 2^31 - 1. `0` or `Infinity` turns the idle check off. A negative value or
+   * NaN throws a RangeError. Default: 60000.
+   */
   idleTimeoutMs?: number;
 }

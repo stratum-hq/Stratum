@@ -1,4 +1,5 @@
 import pg from "pg";
+import { ForbiddenError } from "@stratum-hq/core";
 import { withClient, withTransaction } from "../pool-helpers.js";
 import { loadActiveTenant } from "./tenant-service.js";
 
@@ -130,6 +131,19 @@ export async function assignRoleToKey(pool: pg.Pool, keyId: string, roleId: stri
     );
     for (const { tenant_id } of owners.rows) {
       await loadActiveTenant(client, tenant_id);
+    }
+    // The admin of a role's tenant can change its scopes, so the role must be
+    // global or belong to the key's tenant or an ancestor of it.
+    const outside = await client.query(
+      `SELECT 1 FROM roles r, api_keys k LEFT JOIN tenants t ON t.id = k.tenant_id
+       WHERE r.id = $1 AND k.id = $2 AND r.tenant_id IS NOT NULL
+         AND (k.tenant_id IS NULL OR (
+           r.tenant_id <> k.tenant_id
+           AND r.tenant_id::text <> ALL(string_to_array(t.ancestry_path, '/'))))`,
+      [roleId, keyId],
+    );
+    if (outside.rows.length > 0) {
+      throw new ForbiddenError("The role belongs to a tenant that is not the key's tenant or one of its ancestors");
     }
     const res = await client.query<{ id: string }>(
       `UPDATE api_keys SET role_id = $1 WHERE id = $2 AND revoked_at IS NULL RETURNING id`,

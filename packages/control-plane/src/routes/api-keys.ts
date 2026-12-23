@@ -1,8 +1,14 @@
-import { FastifyInstance } from "fastify";
+import { FastifyInstance, FastifyRequest } from "fastify";
 import { Stratum } from "@stratum-hq/lib";
 import { z } from "zod";
 import { ForbiddenError, UUIDSchema } from "@stratum-hq/core";
-import { declareTenantScope, fromBodyTenantId, isOperator } from "../middleware/tenant-scope.js";
+import {
+  assertTenantInScope,
+  declareTenantScope,
+  fromBodyTenantId,
+  fromQueryTenantId,
+  isOperator,
+} from "../middleware/tenant-scope.js";
 import { declareRequiredScope } from "../middleware/authorize.js";
 import { parseWindow } from "../middleware/per-key-rate-limit.js";
 import { config } from "../config.js";
@@ -15,6 +21,20 @@ const createApiKeySchema = z.object({
   rate_limit_max: z.number().int().min(1).max(100_000).optional(),
   rate_limit_window: z.string().regex(/^[1-9]\d*\s+(second|minute|hour|day)s?$/i).optional(),
 });
+
+/** Whether the caller's scope covers the tenant of this key. A key outside it reads as missing. */
+async function canManageKey(stratum: Stratum, request: FastifyRequest, keyId: string): Promise<boolean> {
+  if (!request.apiKey?.tenant_id) return true;
+  const key = await stratum.getApiKey(keyId);
+  if (!key?.tenant_id) return false;
+  try {
+    await assertTenantInScope(stratum, request, key.tenant_id);
+    return true;
+  } catch (err) {
+    if (err instanceof ForbiddenError) return false;
+    throw err;
+  }
+}
 
 export function createApiKeyRoutes(stratum: Stratum) {
   return async function apiKeyRoutes(app: FastifyInstance): Promise<void> {
@@ -53,10 +73,10 @@ export function createApiKeyRoutes(stratum: Stratum) {
       },
     );
 
-    // GET /api/v1/api-keys: List API keys (optional ?tenant_id=)
-    app.get<{ Querystring: { tenant_id?: string } }>("/", async (request, reply) => {
-      // Scoped keys can only list keys for their own tenant
-      const tenantId = request.apiKey?.tenant_id ?? request.query.tenant_id;
+    // GET /api/v1/api-keys: List API keys (optional ?tenant_id=, authorized by
+    // the enforcer). A scoped key that names no tenant lists its own keys.
+    app.get<{ Querystring: { tenant_id?: string } }>("/", { config: { tenantScope: fromQueryTenantId } }, async (request, reply) => {
+      const tenantId = request.query.tenant_id ?? request.apiKey?.tenant_id ?? undefined;
       const keys = await stratum.listApiKeys(tenantId);
       reply.status(200).send(keys);
     });
@@ -78,13 +98,9 @@ export function createApiKeyRoutes(stratum: Stratum) {
 
     // POST /api/v1/api-keys/:id/rotate: Rotate an API key
     app.post<{ Params: { id: string } }>("/:id/rotate", async (request, reply) => {
-      // Verify caller has access to this key's tenant
-      if (request.apiKey?.tenant_id) {
-        const keys = await stratum.listApiKeys(request.apiKey.tenant_id);
-        if (!keys.some(k => k.id === request.params.id)) {
-          reply.status(404).send({ error: { code: "NOT_FOUND", message: "API key not found or already revoked" } });
-          return;
-        }
+      if (!(await canManageKey(stratum, request, request.params.id))) {
+        reply.status(404).send({ error: { code: "NOT_FOUND", message: "API key not found or already revoked" } });
+        return;
       }
       const rotateSchema = z.object({ name: z.string().max(255).optional() });
       const parsed = rotateSchema.parse(request.body ?? {});
@@ -94,13 +110,9 @@ export function createApiKeyRoutes(stratum: Stratum) {
 
     // DELETE /api/v1/api-keys/:id: Revoke an API key
     app.delete<{ Params: { id: string } }>("/:id", async (request, reply) => {
-      // Verify caller has access to this key's tenant
-      if (request.apiKey?.tenant_id) {
-        const keys = await stratum.listApiKeys(request.apiKey.tenant_id);
-        if (!keys.some(k => k.id === request.params.id)) {
-          reply.status(404).send({ error: { code: "NOT_FOUND", message: "API key not found or already revoked" } });
-          return;
-        }
+      if (!(await canManageKey(stratum, request, request.params.id))) {
+        reply.status(404).send({ error: { code: "NOT_FOUND", message: "API key not found or already revoked" } });
+        return;
       }
       const revoked = await stratum.revokeApiKey(request.params.id, buildAuditContext(request));
       if (!revoked) {

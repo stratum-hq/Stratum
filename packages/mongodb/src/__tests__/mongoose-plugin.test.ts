@@ -128,6 +128,7 @@ describe("stratumPlugin", () => {
     let currentQuery: Record<string, unknown> = { name: "test" };
     const query = {
       getQuery: () => currentQuery,
+      getOptions: () => ({}),
       setQuery: (q: Record<string, unknown>) => { currentQuery = q; },
     };
     expect(hooks[0].length).toBe(0);

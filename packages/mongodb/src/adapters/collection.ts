@@ -85,12 +85,12 @@ export class MongoCollectionAdapter implements MongoAdapter {
     let documentsDeleted = 0;
     const errors: PurgeResult["errors"] = [];
 
-    for (const result of results) {
+    for (const [i, result] of results.entries()) {
       if (result.status === "fulfilled") {
         collectionsProcessed++;
         documentsDeleted += result.value.deletedCount;
       } else {
-        errors.push({ collection: "unknown", error: result.reason as Error });
+        errors.push({ collection: `${this.baseCollections[i]}_${tenantSlug}`, error: result.reason as Error });
       }
     }
 

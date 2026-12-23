@@ -136,7 +136,9 @@ export async function buildApp(): Promise<FastifyInstance> {
   ipExemption.register(app);
 
   app.setErrorHandler(errorHandler);
-  app.setNotFoundHandler(notFoundHandler);
+  // The rate-limit plugin covers declared routes only. preValidation runs before
+  // the auth hook, so an unknown path cannot reach the database past the limit.
+  app.setNotFoundHandler({ preValidation: app.rateLimit() }, notFoundHandler);
 
   await app.register(healthRoutes(checkRedisHealth));
   await app.register(createTenantRoutes(stratum), { prefix: "/api/v1/tenants" });

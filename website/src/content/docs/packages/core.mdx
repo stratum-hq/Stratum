@@ -40,18 +40,31 @@ interface TenantNode {
 }
 ```
 
-### TenantContext
+### ResolvedTenantContext
 
 Resolved at runtime; includes effective config and permissions for a tenant:
 
 ```typescript
-interface TenantContext {
+interface ResolvedTenantContext {
   tenant_id: string;
   ancestry_path: string;
   depth: number;
-  resolved_config: Record<string, ResolvedConfigEntry>;
+  resolved_config: Record<string, unknown>;
   resolved_permissions: Record<string, ResolvedPermission>;
   isolation_strategy: IsolationStrategy;
+}
+```
+
+### TenantContext
+
+The tenant record with its config, permissions and ancestors:
+
+```typescript
+interface TenantContext {
+  tenant: TenantNode;
+  config: Record<string, ResolvedConfigEntry>;
+  permissions: Record<string, ResolvedPermission>;
+  ancestors: TenantNode[];
 }
 ```
 
@@ -220,14 +233,14 @@ import {
   isAncestorOf,
 } from "@stratum-hq/core";
 
-buildAncestryPath("/parent-uuid", "child-uuid");
+buildAncestryPath(["parent-uuid", "child-uuid"]);
 // "/parent-uuid/child-uuid"
 
 parseAncestryPath("/a/b/c");
 // ["a", "b", "c"]
 
 getDepth("/a/b/c");
-// 2
+// 3
 
 isAncestorOf("/a/b", "/a/b/c");
 // true

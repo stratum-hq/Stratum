@@ -15,6 +15,8 @@ import {
   assertSafeAggregatePipeline,
   scopeBulkWriteOperations,
   scopeFilter,
+  copyOptions,
+  tenantCondition,
   assertBulkWriteFilterTenant,
 } from "../utils.js";
 
@@ -64,74 +66,82 @@ export function createTenantScopedCollection(
       switch (prop) {
         case "find":
           return (filter?: Record<string, unknown>, options?: unknown) => {
-            return guardFindCursor(target.find(scopeFilter(filter, tenantId), options), tenantId);
+            const opts = copyOptions(options);
+            return guardFindCursor(target.find(scopeFilter(filter, tenantId, opts), opts), tenantId, opts);
           };
 
         case "findOne":
-          return (filter?: Record<string, unknown>) => {
-            return target.findOne(scopeFilter(filter, tenantId));
+          return (filter?: Record<string, unknown>, options?: unknown) => {
+            const opts = copyOptions(options);
+            return target.findOne(scopeFilter(filter, tenantId, opts), opts);
           };
 
         case "insertOne":
-          return (doc: Record<string, unknown>) => {
-            return target.insertOne({ ...doc, tenant_id: tenantId });
+          return (doc: Record<string, unknown>, options?: unknown) => {
+            return target.insertOne({ ...doc, tenant_id: tenantId }, copyOptions(options));
           };
 
         case "insertMany":
-          return (docs: Record<string, unknown>[]) => {
+          return (docs: Record<string, unknown>[], options?: unknown) => {
             return target.insertMany(
               docs.map((doc) => ({ ...doc, tenant_id: tenantId })),
+              copyOptions(options),
             );
           };
 
         case "updateOne":
           return (filter: Record<string, unknown>, update: Record<string, unknown>, options?: unknown) => {
-            return target.updateOne(scopeFilter(filter, tenantId), stripTenantIdFromUpdate(update), options);
+            const opts = copyOptions(options);
+            return target.updateOne(scopeFilter(filter, tenantId, opts), stripTenantIdFromUpdate(update), opts);
           };
 
         case "updateMany":
           return (filter: Record<string, unknown>, update: Record<string, unknown>, options?: unknown) => {
-            return target.updateMany(scopeFilter(filter, tenantId), stripTenantIdFromUpdate(update), options);
+            const opts = copyOptions(options);
+            return target.updateMany(scopeFilter(filter, tenantId, opts), stripTenantIdFromUpdate(update), opts);
           };
 
         case "deleteOne":
-          return (filter: Record<string, unknown>) => {
-            return target.deleteOne(scopeFilter(filter, tenantId));
+          return (filter: Record<string, unknown>, options?: unknown) => {
+            const opts = copyOptions(options);
+            return target.deleteOne(scopeFilter(filter, tenantId, opts), opts);
           };
 
         case "deleteMany":
-          return (filter: Record<string, unknown>) => {
-            return target.deleteMany(scopeFilter(filter, tenantId));
+          return (filter: Record<string, unknown>, options?: unknown) => {
+            const opts = copyOptions(options);
+            return target.deleteMany(scopeFilter(filter, tenantId, opts), opts);
           };
 
         case "aggregate":
-          return (pipeline: Record<string, unknown>[]) => {
+          return (pipeline: Record<string, unknown>[], options?: unknown) => {
             const safePipeline = assertSafeAggregatePipeline(pipeline);
+            const opts = copyOptions(options);
+            const tenantMatch = () => ({ $match: { tenant_id: tenantCondition(tenantId, opts) } });
             return guardAggregationCursor(
-              target.aggregate([
-                { $match: { tenant_id: tenantId } },
-                ...safePipeline,
-              ]),
-              tenantId,
+              target.aggregate([tenantMatch(), ...safePipeline], opts),
+              tenantMatch,
               safePipeline,
             );
           };
 
         case "countDocuments":
-          return (filter?: Record<string, unknown>) => {
-            return target.countDocuments(scopeFilter(filter, tenantId));
+          return (filter?: Record<string, unknown>, options?: unknown) => {
+            const opts = copyOptions(options);
+            return target.countDocuments(scopeFilter(filter, tenantId, opts), opts);
           };
 
         case "distinct":
-          return (field: string, filter?: Record<string, unknown>) => {
-            return target.distinct(field, scopeFilter(filter, tenantId));
+          return (field: string, filter?: Record<string, unknown>, options?: unknown) => {
+            const opts = copyOptions(options);
+            return target.distinct(field, scopeFilter(filter, tenantId, opts), opts);
           };
 
         case "bulkWrite":
-          return (operations: unknown[]) => {
+          return (operations: unknown[], options?: unknown) => {
             assertBulkWriteFilterTenant(operations, tenantId);
             const scoped = scopeBulkWriteOperations(operations, tenantId);
-            return target.bulkWrite(scoped);
+            return target.bulkWrite(scoped, copyOptions(options));
           };
 
         case "createIndex":
@@ -165,25 +175,36 @@ function overrideCursorMethod(
 /**
  * Keeps a find cursor scoped after it is returned: any later replacement of the
  * cursor's filter (e.g. via `.filter()`) is checked and still carries tenant_id, reading the
- * filter returns a copy (so editing it in place has no effect), and clones are
- * guarded the same way.
+ * filter returns a copy (so editing it in place has no effect), a collation set
+ * on the cursor cannot widen the tenant condition, and clones are guarded the
+ * same way.
  */
-function guardFindCursor<T>(cursor: T, tenantId: string): T {
+function guardFindCursor<T>(cursor: T, tenantId: string, options?: Record<string, unknown>): T {
   if (cursor === null || typeof cursor !== "object") return cursor;
   const c = cursor as unknown as CursorRecord;
+  let collated = options;
   if ("cursorFilter" in c) {
-    let current: Record<string, unknown> = { ...(c.cursorFilter as Record<string, unknown>), tenant_id: tenantId };
+    let current: Record<string, unknown> = { ...(c.cursorFilter as Record<string, unknown>) };
     Object.defineProperty(c, "cursorFilter", {
       configurable: false,
       enumerable: true,
-      get: () => ({ ...current, tenant_id: tenantId }),
+      get: () => ({ ...current, tenant_id: tenantCondition(tenantId, collated) }),
       set: (value: Record<string, unknown>) => {
         current = scopeFilter(value, tenantId);
       },
     });
   }
+  overrideCursorMethod(c, "collation", (original) => function (this: unknown, collation: unknown) {
+    collated = { collation };
+    return original.call(this, collation);
+  });
+  overrideCursorMethod(c, "count", (original) => function (this: unknown, countOptions: unknown) {
+    const opts = copyOptions(countOptions);
+    if (opts?.collation) collated = opts;
+    return original.call(this, opts);
+  });
   overrideCursorMethod(c, "clone", (original) => function (this: unknown) {
-    return guardFindCursor(original.call(this), tenantId);
+    return guardFindCursor(original.call(this), tenantId, collated);
   });
   return cursor;
 }
@@ -199,7 +220,7 @@ function guardFindCursor<T>(cursor: T, tenantId: string): T {
  */
 function guardAggregationCursor<T>(
   cursor: T,
-  tenantId: string,
+  tenantMatch: () => Record<string, unknown>,
   validatedStages: Record<string, unknown>[],
 ): T {
   if (cursor === null || typeof cursor !== "object") return cursor;
@@ -214,13 +235,13 @@ function guardAggregationCursor<T>(
     return result;
   });
   overrideCursorMethod(c, "clone", (original) => function (this: unknown) {
-    return guardAggregationCursor(original.call(this), tenantId, stages);
+    return guardAggregationCursor(original.call(this), tenantMatch, stages);
   });
   if ("pipeline" in c) {
     Object.defineProperty(c, "pipeline", {
       configurable: false,
       enumerable: true,
-      get: () => [{ $match: { tenant_id: tenantId } }, ...assertSafeAggregatePipeline(stages)],
+      get: () => [tenantMatch(), ...assertSafeAggregatePipeline(stages)],
     });
   }
   return cursor;
@@ -245,11 +266,18 @@ export class MongoSharedAdapter implements MongoAdapter {
 
   async purgeTenantData(tenantId: string): Promise<PurgeResult> {
     assertTenantId(tenantId);
-    const collections = await this.db.listCollections().toArray();
+    // A view cannot be written, and the server owns the system collections.
+    const collections = (await this.db.listCollections().toArray()).filter(
+      (col) => col.type !== "view" && !col.name.startsWith("system."),
+    );
     const results = await Promise.allSettled(
       collections.map(async (col) => {
-        const result = await this.db.collection(col.name).deleteMany({ tenant_id: tenantId });
-        return { collection: col.name, deletedCount: result.deletedCount };
+        try {
+          const result = await this.db.collection(col.name).deleteMany({ tenant_id: tenantId });
+          return { collection: col.name, deletedCount: result.deletedCount };
+        } catch (error) {
+          throw { collection: col.name, error };
+        }
       }),
     );
     return aggregatePurgeResults(results);

@@ -248,7 +248,7 @@ export function createTenantRoutes(stratum: Stratum) {
 
     // GET /api/v1/tenants/:id/export: GDPR Article 20: export all tenant data
     app.get<{ Params: { id: string } }>("/:id/export", { config: { requiredScope: "admin" } }, async (request, reply) => {
-      const data = await stratum.exportTenantData(request.params.id);
+      const data = await stratum.exportTenantData(request.params.id, buildAuditContext(request));
       reply.status(200).send(data);
     });
 

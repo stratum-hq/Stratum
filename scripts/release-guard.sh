@@ -14,7 +14,8 @@
 # A tag has to satisfy all three checks:
 #
 #   1. Named vMAJOR.MINOR.PATCH, optionally with a prerelease suffix. Rejects
-#      scratch tags such as v-wip, vtest, v2-backup.
+#      scratch tags such as v-wip, vtest, v2-backup. publish.yml publishes a
+#      prerelease version under the npm tag `next`, so `latest` does not move.
 #   2. Annotated, not lightweight. `git tag v1.2.3` makes a lightweight tag and
 #      is what an accident looks like. `git tag -a v1.2.3 -m ...` is a choice.
 #   3. Pointing at a commit that is already on main. Rejects a tag cut from a

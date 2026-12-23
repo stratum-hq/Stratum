@@ -1,6 +1,9 @@
 import pg from "pg";
 import { withClient, withTransaction } from "../pool-helpers.js";
+import { parseInput } from "../validation.js";
 import {
+  CreateRegionInputSchema,
+  UpdateRegionInputSchema,
   RegionAlreadyExistsError,
   RegionInUseError,
   RegionNotActiveError,
@@ -9,7 +12,12 @@ import {
 } from "@stratum-hq/core";
 import type { Region, CreateRegionInput, UpdateRegionInput } from "@stratum-hq/core";
 
+// listRegions returns the URL, so it must not carry credentials.
+const createUrlSchema = CreateRegionInputSchema.pick({ control_plane_url: true });
+const updateUrlSchema = UpdateRegionInputSchema.pick({ control_plane_url: true });
+
 export async function createRegion(pool: pg.Pool, input: CreateRegionInput): Promise<Region> {
+  parseInput(createUrlSchema, input);
   return withClient(pool, async (client) => {
     const res = await client.query(
       `INSERT INTO regions (display_name, slug, control_plane_url, is_primary, status, metadata)
@@ -51,6 +59,7 @@ export async function listRegions(pool: pg.Pool): Promise<Region[]> {
 }
 
 export async function updateRegion(pool: pg.Pool, id: string, input: UpdateRegionInput): Promise<Region> {
+  parseInput(updateUrlSchema, input);
   return withTransaction(pool, async (client) => {
     const existing = await client.query(`SELECT id FROM regions WHERE id = $1`, [id]);
     if (existing.rows.length === 0) {

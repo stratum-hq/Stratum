@@ -177,7 +177,7 @@ export async function createPermission(
       [
         tenantId,
         input.key,
-        JSON.stringify(input.value ?? true),
+        JSON.stringify(input.value === undefined ? true : input.value),
         input.mode ?? PermissionMode.INHERITED,
         input.revocation_mode ?? RevocationMode.CASCADE,
       ],
@@ -202,8 +202,12 @@ export async function updatePermission(
   input: UpdatePermissionInput,
 ): Promise<PermissionPolicy> {
   return withTransaction(pool, async (client) => {
+    // Lock the policy before its revocation mode decides anything, so a
+    // concurrent switch to PERMANENT is seen. The tree lock comes first, as
+    // everywhere.
+    await lockTree(client, "shared");
     const existing = await client.query<PermissionPolicy>(
-      `SELECT * FROM permission_policies WHERE id = $1 AND tenant_id = $2`,
+      `SELECT * FROM permission_policies WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
       [policyId, tenantId],
     );
     if (existing.rows.length === 0) {
@@ -281,8 +285,12 @@ export async function deletePermission(
   policyId: string,
 ): Promise<void> {
   return withTransaction(pool, async (client) => {
+    // Lock the policy before its revocation mode decides anything, so a
+    // concurrent switch to PERMANENT is seen. The tree lock comes first, as
+    // everywhere.
+    await lockTree(client, "shared");
     const existing = await client.query<PermissionPolicy>(
-      `SELECT * FROM permission_policies WHERE id = $1 AND tenant_id = $2`,
+      `SELECT * FROM permission_policies WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
       [policyId, tenantId],
     );
     if (existing.rows.length === 0) {
@@ -300,7 +308,6 @@ export async function deletePermission(
         // descendants regardless of any slug rename. ancestry_ltree is derived
         // from slugs and must not scope revocation. A prefix match lets
         // idx_tenant_ancestry_path_prefix (028) serve the query.
-        await lockTree(client, "shared");
         const tenantRes = await client.query<{ ancestry_path: string }>(
           `SELECT ancestry_path FROM tenants WHERE id = $1`,
           [tenantId],

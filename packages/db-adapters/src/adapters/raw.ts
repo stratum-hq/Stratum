@@ -17,10 +17,18 @@ export class RawAdapter extends BaseAdapter {
   }
 }
 
+/** What createTenantPool returns: a RawAdapter whose query() takes the tenant from contextFn. */
+export interface TenantPool extends Omit<RawAdapter, "query"> {
+  query<T extends pg.QueryResultRow = pg.QueryResultRow>(
+    text: string,
+    values?: unknown[],
+  ): Promise<pg.QueryResult<T>>;
+}
+
 export function createTenantPool(
   pool: pg.Pool,
   contextFn: () => string,
-): RawAdapter {
+): TenantPool {
   const adapter = new RawAdapter(pool);
   return new Proxy(adapter, {
     get(target, prop) {
@@ -30,5 +38,5 @@ export function createTenantPool(
       }
       return (target as unknown as Record<string | symbol, unknown>)[prop];
     },
-  }) as RawAdapter;
+  }) as unknown as TenantPool;
 }

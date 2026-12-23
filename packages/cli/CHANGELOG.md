@@ -1,5 +1,35 @@
 # @stratum-hq/cli
 
+## 0.11.3
+
+### Patch Changes
+
+- `stratum migrate <table>` checks the policies of the table it changes, also when that table is in the login's own schema. Before, it looked at `public` only and could report success for a table that stayed open.
+- The generated Next.js proxy runs on every path that a route can serve. Before, paths that start with `/favicon.ico` kept the tenant headers that the client sent. Existing projects: change the matcher in `proxy.ts` (or `middleware.ts`) to `"/((?!_next/static/|_next/image$).*)"`.
+- Updated dependencies
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies
+- Updated dependencies [bca4b0c]
+- Updated dependencies
+  - @stratum-hq/db-adapters@1.6.2
+  - @stratum-hq/lib@1.10.2
+  - @stratum-hq/core@1.8.1
+
 ## 0.11.2
 
 ### Patch Changes

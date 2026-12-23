@@ -23,10 +23,18 @@ class ExitError extends Error {
   }
 }
 
+/** What the scan reports for a table that has no isolation yet. */
+const UNMIGRATED: TableInfo = {
+  table_name: "orders",
+  has_tenant_id: false,
+  rls_enabled: false,
+  rls_forced: false,
+  has_policy: false,
+};
+
 /**
  * Fake pg pool whose client records every SQL string it is asked to run.
- * The only query that returns a non-empty result is the table-existence
- * check (`to_regclass($1)`, i.e. a query with bound params),
+ * The pool itself answers only the schema lookup (`to_regclass($1)`),
  * so every "add column / enable RLS / create policy / create index" branch
  * in migrateTable fires.
  */
@@ -37,17 +45,13 @@ function makeFakePool(
   const queries: string[] = [];
 
   const client = {
-    query: vi.fn((sql: string, params?: unknown[]) => {
+    query: vi.fn((sql: string) => {
       queries.push(sql.trim());
       if (sql.includes("has_column_privilege")) {
         return Promise.resolve({ rows: [{ ok: canReference }] });
       }
       if (sql.includes("count(*)")) {
         return Promise.resolve({ rows: [{ n: rowCount }] });
-      }
-      if (sql.includes("to_regclass") && params && params.length > 0) {
-        // table-existence check, through the search path
-        return Promise.resolve({ rows: tableExists ? [{ nsp: "public" }] : [] });
       }
       if (sql.includes("pg_tables") && sql.includes("'tenants'")) {
         return Promise.resolve({ rows: tenantsExists ? [{ n: 1 }] : [] });
@@ -59,7 +63,9 @@ function makeFakePool(
 
   const pool = {
     connect: vi.fn(() => Promise.resolve(client)),
-    query: vi.fn(() => Promise.resolve({ rows: [] })),
+    query: vi.fn((sql: string) =>
+      Promise.resolve({ rows: sql.includes("to_regclass") && tableExists ? [{ nsp: "public" }] : [] }),
+    ),
     end: vi.fn(() => Promise.resolve()),
   };
 
@@ -89,7 +95,7 @@ describe("migrate", () => {
   it("migrates a table by adding tenant_id, RLS, policy and index in one transaction", async () => {
     const { pool, queries } = makeFakePool();
     (connectDb as Mock).mockResolvedValue(pool);
-    (scanTables as Mock).mockResolvedValue([]); // unknown table -> info undefined
+    (scanTables as Mock).mockResolvedValue([UNMIGRATED]);
     (confirm as Mock).mockResolvedValue(true);
 
     await migrate(["orders"], {});
@@ -111,7 +117,7 @@ describe("migrate", () => {
   it("adds a foreign key to tenants when that table exists", async () => {
     const { pool, queries } = makeFakePool({ tenantsExists: true });
     (connectDb as Mock).mockResolvedValue(pool);
-    (scanTables as Mock).mockResolvedValue([]);
+    (scanTables as Mock).mockResolvedValue([UNMIGRATED]);
     (confirm as Mock).mockResolvedValue(true);
 
     await migrate(["orders"], {});
@@ -122,7 +128,7 @@ describe("migrate", () => {
   it("refuses, rolls back and names the grant when the login has no REFERENCES on tenants", async () => {
     const { pool, queries } = makeFakePool({ tenantsExists: true, canReference: false });
     (connectDb as Mock).mockResolvedValue(pool);
-    (scanTables as Mock).mockResolvedValue([]);
+    (scanTables as Mock).mockResolvedValue([UNMIGRATED]);
     (confirm as Mock).mockResolvedValue(true);
 
     await expect(migrate(["orders"], {})).rejects.toThrow(/GRANT REFERENCES \(id\) ON tenants/);
@@ -133,7 +139,7 @@ describe("migrate", () => {
   it("adds tenant_id without a default, then adds the foreign key NOT VALID and validates it", async () => {
     const { pool, queries } = makeFakePool({ tenantsExists: true });
     (connectDb as Mock).mockResolvedValue(pool);
-    (scanTables as Mock).mockResolvedValue([]);
+    (scanTables as Mock).mockResolvedValue([UNMIGRATED]);
     (confirm as Mock).mockResolvedValue(true);
 
     await migrate(["orders"], {});
@@ -155,7 +161,7 @@ describe("migrate", () => {
   it("rolls back before adding tenant_id when the table has rows and --tenant is absent", async () => {
     const { pool, queries } = makeFakePool({ rowCount: 3 });
     (connectDb as Mock).mockResolvedValue(pool);
-    (scanTables as Mock).mockResolvedValue([]);
+    (scanTables as Mock).mockResolvedValue([UNMIGRATED]);
     (confirm as Mock).mockResolvedValue(true);
 
     await expect(migrate(["orders"], {})).rejects.toThrow(/--tenant <uuid>/);
@@ -167,7 +173,7 @@ describe("migrate", () => {
     const tenant = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
     const { pool, client, queries } = makeFakePool({ rowCount: 3 });
     (connectDb as Mock).mockResolvedValue(pool);
-    (scanTables as Mock).mockResolvedValue([]);
+    (scanTables as Mock).mockResolvedValue([UNMIGRATED]);
     (confirm as Mock).mockResolvedValue(true);
 
     await migrate(["orders"], { tenant });
@@ -192,22 +198,22 @@ describe("migrate", () => {
     expect(connectDb).not.toHaveBeenCalled();
   });
 
-  it("rolls back and rethrows when the target table does not exist", async () => {
-    const { pool, queries } = makeFakePool({ tableExists: false });
+  it("changes nothing when the target table does not exist", async () => {
+    const { pool } = makeFakePool({ tableExists: false });
     (connectDb as Mock).mockResolvedValue(pool);
-    (scanTables as Mock).mockResolvedValue([]);
+    (scanTables as Mock).mockResolvedValue([UNMIGRATED]);
     (confirm as Mock).mockResolvedValue(true);
 
     await expect(migrate(["ghost"], {})).rejects.toThrow(/does not exist/);
-    expect(queries).toContain("ROLLBACK");
-    expect(queries).not.toContain("COMMIT");
+    expect(pool.connect).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
     expect(pool.end).toHaveBeenCalledTimes(1);
   });
 
   it("rejects an unsafe table name before issuing any DDL", async () => {
     const { pool, client } = makeFakePool();
     (connectDb as Mock).mockResolvedValue(pool);
-    (scanTables as Mock).mockResolvedValue([]);
+    (scanTables as Mock).mockResolvedValue([UNMIGRATED]);
     (confirm as Mock).mockResolvedValue(true);
 
     await expect(migrate(["orders; DROP TABLE users"], {})).rejects.toThrow(/Invalid table name/);
@@ -220,7 +226,7 @@ describe("migrate", () => {
     async (table) => {
       const { pool } = makeFakePool();
       (connectDb as Mock).mockResolvedValue(pool);
-      (scanTables as Mock).mockResolvedValue([]);
+      (scanTables as Mock).mockResolvedValue([UNMIGRATED]);
       (confirm as Mock).mockResolvedValue(true);
 
       await expect(migrate([table], {})).rejects.toThrow(/is a Stratum table/);
@@ -253,7 +259,7 @@ describe("migrate", () => {
   it("aborts the migration when the user declines the confirmation", async () => {
     const { pool, client } = makeFakePool();
     (connectDb as Mock).mockResolvedValue(pool);
-    (scanTables as Mock).mockResolvedValue([]);
+    (scanTables as Mock).mockResolvedValue([UNMIGRATED]);
     (confirm as Mock).mockResolvedValue(false);
 
     await migrate(["orders"], {});

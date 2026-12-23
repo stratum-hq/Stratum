@@ -7,6 +7,7 @@ import {
   createPolicy,
   enableRLS,
   createIsolationPolicy,
+  migrateTable,
   enableRLSForMigration,
   isRLSEnabled,
 } from "@stratum-hq/db-adapters";
@@ -148,6 +149,17 @@ describe("generated tenant_isolation policies after the tenant context ends", ()
     await grantAndSeed();
 
     expect(await readBeforeAndAfterContext()).toEqual({ inside: 1, after: 0 });
+  });
+
+  it("db-adapters createIsolationPolicy and migrateTable refuse a table with an open policy", async () => {
+    await scratch.query(`CREATE POLICY open ON ${TABLE} USING (true)`);
+    await scratch.query(`CREATE TABLE gen_plain (id INT); CREATE POLICY open ON gen_plain USING (true)`);
+    await withScratchClient(async (c) => {
+      await expect(createIsolationPolicy(c, TABLE)).rejects.toThrow(/do not isolate it by tenant/);
+      await expect(migrateTable(c, "gen_plain")).rejects.toThrow(/do not isolate it by tenant/);
+    });
+    const columns = await scratch.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'gen_plain'");
+    expect(columns.rowCount).toBe(1);
   });
 
   it("control-plane setupRLSForTable returns no rows and raises no error", async () => {

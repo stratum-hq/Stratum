@@ -1,7 +1,7 @@
 FROM node:20-alpine AS builder
 
 WORKDIR /app
-COPY package.json ./
+COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
 COPY packages/sdk/package.json packages/sdk/
 COPY packages/db-adapters/package.json packages/db-adapters/
@@ -20,6 +20,8 @@ RUN node -e " \
   delete demo.dependencies['react']; \
   delete demo.dependencies['react-dom']; \
   fs.writeFileSync('packages/demo/package.json', JSON.stringify(demo, null, 2));"
+# npm install, not npm ci: it keeps the locked versions and drops the lockfile
+# entries of the workspaces removed above.
 RUN npm install
 
 COPY packages/core/ packages/core/
@@ -57,13 +59,9 @@ RUN node -e " \
   fs.writeFileSync('packages/demo/package.json', JSON.stringify(demo, null, 2)); \
   fs.unlinkSync('packages/demo/tmp.json');"
 
-# Fresh production install; npm handles hoisting and symlinks correctly
-RUN node -e " \
-  require('fs').writeFileSync('package.json', JSON.stringify({ \
-    name: 'stratum', private: true, \
-    workspaces: ['packages/core','packages/sdk','packages/db-adapters','packages/demo'] \
-  }, null, 2));"
-RUN npm install --omit=dev
+# Production install of the versions the builder locked.
+COPY --from=builder /app/package.json /app/package-lock.json ./
+RUN npm ci --omit=dev
 
 # Copy built output
 COPY --from=builder /app/packages/core/dist ./packages/core/dist

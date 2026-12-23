@@ -1,5 +1,19 @@
 # @stratum-hq/react
 
+## 1.1.1
+
+### Patch Changes
+
+- 4c3590b: `StratumProvider` always ends on the tenant that was selected last, and `loading` and `error` belong to that selection. When a user selected two tenants quickly and the response for the first one arrived last, the provider ended on the first tenant.
+- The hooks never return data of the previous tenant after a tenant change, and an open config edit closes. The audit log viewer shows who made each change; its `AuditEntry` type is now the one of `@stratum-hq/core`. `TenantThemeProvider` refuses a `primaryColor` that is not a plain color value and escapes `logoUrl` and `companyName`.
+- 4c3590b: The tenant trees, the tenant switchers and `useTenantTree` load every tenant, and show a tenant whose parent is not in the result at the top level. Without `rootId`, they showed only the first 50 tenants and left out each one whose parent was not among those.
+- 4c3590b: The tenant trees and switchers show siblings in their saved order, and `DraggableTenantTree` with `rootId` moves a top-level tenant to the place where the user dropped it. Before, the saved order was not shown, and with `rootId` every such drag moved the tenant to the first position.
+- 4c3590b: `WebhookEditor` can create webhooks. It has a field for the signing secret and a button that generates one, and `createWebhook` from `useWebhooks` takes the secret as its third argument. Before, the request had no secret, so the control plane refused every one with a 400 error.
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+- Updated dependencies [bca4b0c]
+  - @stratum-hq/core@1.8.1
+
 ## 1.1.0
 
 ### Minor Changes

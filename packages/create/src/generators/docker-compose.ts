@@ -27,7 +27,7 @@ services:
       POSTGRES_USER: ${dbName}
       POSTGRES_PASSWORD: dev_password
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - db_data:/var/lib/postgresql/data
       - ./init.sql:/docker-entrypoint-initdb.d/init.sql
@@ -55,7 +55,7 @@ services:
       MONGO_INITDB_ROOT_PASSWORD: dev_password
       MONGO_INITDB_DATABASE: ${dbName}
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - db_data:/data/db
     healthcheck:
@@ -83,7 +83,7 @@ services:
       MYSQL_PASSWORD: dev_password
       MYSQL_ROOT_PASSWORD: dev_root_password
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - db_data:/var/lib/mysql
       - ./init.sql:/docker-entrypoint-initdb.d/init.sql

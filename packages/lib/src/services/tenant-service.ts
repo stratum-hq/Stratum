@@ -20,6 +20,7 @@ import {
   parseAncestryPath,
   getAncestorIds,
 } from "@stratum-hq/core";
+import { applyAncestorSensitiveFlags, type AppliedSensitiveFlag } from "./config-service.js";
 import { assertRegionActive } from "./region-service.js";
 
 /**
@@ -496,6 +497,7 @@ export async function moveTenant(
   pool: pg.Pool,
   id: string,
   newParentId: string,
+  applied: AppliedSensitiveFlag[] = [],
 ): Promise<TenantNode> {
   return withTransaction(pool, async (client) => {
     await lockTree(client, "exclusive");
@@ -572,6 +574,9 @@ export async function moveTenant(
         [updatedDescPath, updatedDescDepth, desc.id],
       );
     }
+
+    // A key that a new ancestor marks sensitive is sensitive here too.
+    await applyAncestorSensitiveFlags(client, updatedRes.rows[0], applied);
 
     return updatedRes.rows[0];
   });

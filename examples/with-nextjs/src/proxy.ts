@@ -36,17 +36,6 @@ async function verifiedTenantId(token: string): Promise<string | null> {
 }
 
 export async function proxy(request: NextRequest): Promise<NextResponse> {
-  const { pathname } = request.nextUrl;
-
-  // Skip static assets and Next.js internals.
-  if (
-    pathname.startsWith("/_next") ||
-    pathname.startsWith("/favicon") ||
-    pathname === "/health"
-  ) {
-    return NextResponse.next();
-  }
-
   // Only this proxy may set the tenant headers.
   const requestHeaders = new Headers(request.headers);
   requestHeaders.delete(TENANT_ID_HEADER);
@@ -88,7 +77,8 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 
 export const config = {
   matcher: [
-    // Match all routes except static files.
-    "/((?!_next/static|_next/image|favicon.ico).*)",
+    // Every path that can reach a route: an excluded path keeps the headers
+    // the client sent.
+    "/((?!_next/static/|_next/image$).*)",
   ],
 };

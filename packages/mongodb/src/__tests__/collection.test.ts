@@ -132,6 +132,19 @@ describe("MongoCollectionAdapter", () => {
       expect(result.success).toBe(true);
     });
 
+    it("names a collection that it could not purge", async () => {
+      const error = new Error("delete failed");
+      (mockDb.collection as ReturnType<typeof vi.fn>).mockImplementation((name: string) => ({
+        deleteMany: name === "orders_acme" ? vi.fn().mockRejectedValue(error) : vi.fn().mockResolvedValue({ deletedCount: 1 }),
+      }));
+      const registered = new MongoCollectionAdapter({
+        client: createMockClient(mockDb),
+        databaseName: "testdb",
+        baseCollections: ["users", "orders"],
+      });
+      expect((await registered.purgeTenantData("acme")).errors).toEqual([{ collection: "orders_acme", error }]);
+    });
+
     it("rejects invalid slugs", async () => {
       await expect(adapter.purgeTenantData("INVALID")).rejects.toThrow(
         "Invalid tenant slug",

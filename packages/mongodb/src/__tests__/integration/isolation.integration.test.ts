@@ -63,6 +63,23 @@ describe("Shared-collection isolation", () => {
     const remainingA = await colA.find({}).toArray();
     expect(remainingA).toHaveLength(0);
   });
+
+  it("purge skips views and system collections", async () => {
+    const adapter = new MongoSharedAdapter({
+      client: client as unknown as MongoClientLike,
+      databaseName: dbName,
+    });
+    await adapter.scopedCollection("tenant-a", collectionName).insertOne({ data: "a-data" });
+    // The server keeps the definition of the view in system.views.
+    await client.db(dbName).createCollection("docs_view", { viewOn: collectionName, pipeline: [] });
+
+    expect(await adapter.purgeTenantData("tenant-a")).toEqual({
+      success: true,
+      collectionsProcessed: 1,
+      documentsDeleted: 1,
+      errors: [],
+    });
+  });
 });
 
 describe("Collection-per-tenant isolation", () => {

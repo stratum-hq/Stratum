@@ -184,6 +184,7 @@ describe("webhook egress filter covers the remaining IANA special-purpose ranges
       "delivery-2",
     );
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/blocked IP/);
+    expect(result.error).toMatch(/not allowed or cannot be resolved/);
+    expect(result.error).not.toContain("2002:7f00");
   });
 });

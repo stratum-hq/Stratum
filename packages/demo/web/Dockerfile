@@ -1,7 +1,7 @@
 FROM node:20-alpine AS builder
 
 WORKDIR /app
-COPY package.json ./
+COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
 COPY packages/sdk/package.json packages/sdk/
 COPY packages/db-adapters/package.json packages/db-adapters/
@@ -14,6 +14,8 @@ RUN node -e " \
   const p = JSON.parse(fs.readFileSync('package.json', 'utf8')); \
   p.workspaces = ['packages/core', 'packages/sdk', 'packages/db-adapters', 'packages/react-ui', 'packages/demo']; \
   fs.writeFileSync('package.json', JSON.stringify(p, null, 2));"
+# npm install, not npm ci: it keeps the locked versions and drops the lockfile
+# entries of the workspaces removed above.
 RUN npm install
 
 COPY packages/core/ packages/core/

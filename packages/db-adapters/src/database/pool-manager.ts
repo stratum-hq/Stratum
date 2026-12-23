@@ -84,6 +84,9 @@ export class DatabasePoolManager {
         lastUsed: Date.now(),
         refCount: 0,
       };
+      // pg removes a broken idle connection itself and then emits "error" on
+      // the pool. With no listener, that event ends the process.
+      entry.pool.on("error", () => undefined);
       this.pools.set(poolKey, entry);
     }
 

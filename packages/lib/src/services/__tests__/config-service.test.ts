@@ -19,7 +19,7 @@ vi.mock("../../crypto.js", () => ({
 
 import * as poolHelpers from "../../pool-helpers.js";
 import * as configService from "../config-service.js";
-import { makeMockPool } from "./test-helpers.js";
+import { makeMockPool, skipAdvisoryLocks } from "./test-helpers.js";
 import {
   TenantNotFoundError,
   TenantArchivedError,
@@ -402,7 +402,7 @@ describe("batchSetConfig", () => {
     });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
@@ -435,7 +435,7 @@ describe("batchSetConfig", () => {
     mockQuery.mockResolvedValueOnce({ rows: [{ ancestry_path: "/" }] });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
@@ -486,7 +486,7 @@ describe("batchSetConfig", () => {
     mockQuery.mockResolvedValueOnce({ rows: [makeEntry("key_b")] });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
@@ -516,7 +516,7 @@ describe("batchSetConfig", () => {
     });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
@@ -537,7 +537,7 @@ describe("batchSetConfig", () => {
     mockQuery.mockResolvedValueOnce({ rows: [] });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
@@ -578,7 +578,7 @@ describe("batchSetConfig", () => {
     });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
@@ -618,7 +618,7 @@ describe("setConfig", () => {
     });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
@@ -637,7 +637,7 @@ describe("deleteConfig", () => {
     const mockQuery = vi.fn().mockResolvedValueOnce({ rowCount: 0 });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
@@ -651,7 +651,7 @@ describe("deleteConfig", () => {
     const mockQuery = vi.fn().mockResolvedValueOnce({ rowCount: 1 });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
 
@@ -684,7 +684,7 @@ describe("config writes keep the sensitive flag of the key", () => {
       return { rows: [] };
     });
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
     return mockQuery;
@@ -801,7 +801,7 @@ describe("storing a key as sensitive applies the flag to descendant overrides", 
       return { rows: [] };
     });
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
-      const client = { query: mockQuery } as unknown as import("pg").PoolClient;
+      const client = { query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient;
       return fn(client);
     });
     return mockQuery;
@@ -865,7 +865,7 @@ describe("batchSetConfig with a key that appears more than once", () => {
       return { rows: [] };
     });
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) =>
-      fn({ query: mockQuery } as unknown as import("pg").PoolClient),
+      fn({ query: skipAdvisoryLocks(mockQuery) } as unknown as import("pg").PoolClient),
     );
 
     const result = await configService.batchSetConfig(makeMockPool(), "t", [

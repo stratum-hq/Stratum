@@ -312,6 +312,7 @@ describe("moveTenant", () => {
     mockQuery.mockResolvedValueOnce({ rows: [newParent] }); // SELECT new parent
     mockQuery.mockResolvedValueOnce({ rows: [updatedTenant] }); // UPDATE tenant
     mockQuery.mockResolvedValueOnce({ rows: [] }); // SELECT descendants (none)
+    mockQuery.mockResolvedValueOnce({ rows: [] }); // SELECT sensitive keys of the new ancestors (none)
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
       const client = { query: mockQuery } as unknown as import("pg").PoolClient;

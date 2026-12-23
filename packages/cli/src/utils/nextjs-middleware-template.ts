@@ -132,8 +132,9 @@ export async function ${kind}(request: NextRequest): Promise<NextResponse> {
 
 export const config = {
   matcher: [
-    // Match all paths except static files
-    "/((?!_next/static|_next/image|favicon.ico).*)",
+    // Every path that can reach a route: an excluded path keeps the headers
+    // the client sent.
+    "/((?!_next/static/|_next/image$).*)",
   ],
 };
 `;

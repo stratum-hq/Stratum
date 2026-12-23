@@ -68,4 +68,23 @@ describe("MongoPoolManager against a real MongoDB server", () => {
     expect(await docs.countDocuments({})).toBe(1);
     await manager.closeAll();
   });
+
+  it("logs in a user of the authSource database", async () => {
+    const authDb = `${getTestDbName()}_users`;
+    const users = (await getTestClient()).db(authDb);
+    await users.command({ createUser: "pool_user", pwd: "pool_pwd", roles: [] });
+    try {
+      const base = new URL(MONGODB_URL);
+      const manager = new MongoPoolManager({
+        createClient,
+        baseUri: `mongodb://pool_user:pool_pwd@${base.host}/?authSource=${authDb}`,
+      });
+      const client = await manager.getClient(slugA);
+      const status = await (client as unknown as MongoClient).db().command({ connectionStatus: 1 });
+      expect(status.authInfo.authenticatedUsers).toEqual([{ user: "pool_user", db: authDb }]);
+      await manager.closeAll();
+    } finally {
+      await users.command({ dropUser: "pool_user" });
+    }
+  });
 });

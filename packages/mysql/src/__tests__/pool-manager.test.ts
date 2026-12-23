@@ -243,6 +243,40 @@ describe("MysqlPoolManager", () => {
     });
   });
 
+  describe("idleTimeoutMs validation", () => {
+    function makeWithTimeout(idleTimeoutMs: number) {
+      return new MysqlPoolManager({
+        createPool: async () => createMockPool(),
+        baseUri: "mysql://localhost:3306/default",
+        idleTimeoutMs,
+      });
+    }
+
+    it.each([0, Infinity])("starts no idle check when idleTimeoutMs is %s", async (value) => {
+      vi.useFakeTimers();
+      const m = makeWithTimeout(value);
+      expect(vi.getTimerCount()).toBe(0);
+
+      await m.getPool("acme");
+      m.releasePool("acme");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(m.getStats().poolCount).toBe(1);
+      await m.closeAll();
+    });
+
+    it("limits the idle check interval to the largest delay a timer accepts", async () => {
+      const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+      const m = makeWithTimeout(2 ** 31);
+      expect(setIntervalSpy).toHaveBeenCalledWith(expect.any(Function), 2 ** 31 - 1);
+      setIntervalSpy.mockRestore();
+      await m.closeAll();
+    });
+
+    it.each([-1, Number.NaN])("rejects idleTimeoutMs %s", (value) => {
+      expect(() => makeWithTimeout(value)).toThrow(RangeError);
+    });
+  });
+
   describe("idle timeout", () => {
     it("closes unused pools after idle timeout elapses", async () => {
       vi.useFakeTimers();

@@ -1,5 +1,5 @@
 import pg from "pg";
-import { assertSubtreeFunction, SUBTREE_READ_FILTER, type CreatePolicyOptions } from "./rls/manager.js";
+import { assertPoliciesIsolate, assertSubtreeFunction, SUBTREE_READ_FILTER, type CreatePolicyOptions } from "./rls/manager.js";
 
 // Validate table name to prevent SQL injection (only allows alphanumeric + underscores)
 function validateTableName(name: string): string {
@@ -37,6 +37,7 @@ export async function createIsolationPolicy(
   if (options.subtreeRead) {
     await assertSubtreeFunction(client);
   }
+  await assertPoliciesIsolate(client, safe, options.controlRole);
   await client.query(
     `CREATE POLICY tenant_isolation ON ${safe}
      USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)`,
@@ -52,6 +53,8 @@ export async function migrateTable(
   client: pg.PoolClient,
   tableName: string,
 ): Promise<void> {
+  // Refuse a table with an open policy before changing it.
+  await assertPoliciesIsolate(client, validateTableName(tableName));
   await addTenantColumn(client, tableName);
   await enableRLS(client, tableName);
   await createIsolationPolicy(client, tableName);

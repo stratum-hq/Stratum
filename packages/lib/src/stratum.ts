@@ -408,7 +408,8 @@ export class Stratum {
   }
   async moveTenant(id: string, newParentId: string, audit?: AuditContext): Promise<TenantNode> {
     return traced("tenant.move", { tenant_id: id, new_parent_id: newParentId }, async (span) => {
-      const tenant = await tenantService.moveTenant(this.pool, id, newParentId);
+      const applied: configService.AppliedSensitiveFlag[] = [];
+      const tenant = await tenantService.moveTenant(this.pool, id, newParentId, applied);
       this.emitEvent(TenantEvent.TENANT_MOVED, tenant.id, { tenant, new_parent_id: newParentId }, span);
       if (audit) {
         await auditService.createAuditEntry(
@@ -416,6 +417,7 @@ export class Stratum {
           null, null, { new_parent_id: newParentId },
         );
       }
+      await this.auditSensitiveApplied(id, applied, audit);
       return tenant;
     });
   }
@@ -933,8 +935,12 @@ export class Stratum {
       );
     }
   }
-  async exportTenantData(tenantId: string): Promise<Record<string, unknown>> {
-    return retentionService.exportTenantData(this.pool, tenantId);
+  async exportTenantData(tenantId: string, audit?: AuditContext): Promise<Record<string, unknown>> {
+    const data = await retentionService.exportTenantData(this.pool, tenantId);
+    if (audit) {
+      await auditService.createAuditEntry(this.pool, audit, "tenant.exported", "tenant", tenantId, tenantId);
+    }
+    return data;
   }
 
   // Region operations

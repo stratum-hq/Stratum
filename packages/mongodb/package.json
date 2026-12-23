@@ -1,6 +1,6 @@
 {
   "name": "@stratum-hq/mongodb",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "MongoDB tenant isolation for Stratum: shared collection, collection-per-tenant, and database-per-tenant strategies",
   "keywords": [
     "multi-tenancy",
@@ -37,7 +37,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@stratum-hq/core": "^1.6.0",
+    "@stratum-hq/core": "^1.8.1",
     "@stratum-hq/sdk": "^1.4.0"
   },
   "peerDependencies": {

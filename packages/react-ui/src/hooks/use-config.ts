@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import type { ResolvedConfigEntry } from "@stratum-hq/core";
 import { useStratum } from "../provider.js";
 import { useTenant } from "./use-tenant.js";
 import { useAncestorNames } from "./use-ancestor-names.js";
+import { useTenantData } from "./use-tenant-data.js";
 
 export interface ConfigWithInheritance {
   key: string;
@@ -21,43 +22,28 @@ export interface ConfigWithInheritance {
   source_tenant_name?: string;
 }
 
+const NO_CONFIG: ConfigWithInheritance[] = [];
+
 export function useConfig() {
   const { apiCall } = useStratum();
   const { tenant } = useTenant();
-  const [config, setConfig] = useState<ConfigWithInheritance[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
   const sourceNames = useAncestorNames();
 
-  const fetchConfig = useCallback(async () => {
-    if (!tenant) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await apiCall<Record<string, ResolvedConfigEntry>>(
-        `/api/v1/tenants/${encodeURIComponent(tenant.id)}/config`,
-      );
-      setConfig(
-        Object.entries(result).map(([key, entry]) => ({
-          key,
-          value: entry.value,
-          source_tenant_id: entry.source_tenant_id,
-          inherited: entry.inherited,
-          locked: entry.locked,
-          ...(entry.sensitive ? { sensitive: true } : {}),
-          ...(entry.masked ? { masked: true } : {}),
-        })),
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err : new Error(String(err)));
-    } finally {
-      setLoading(false);
-    }
+  const loadConfig = useCallback(async () => {
+    const result = await apiCall<Record<string, ResolvedConfigEntry>>(
+      `/api/v1/tenants/${encodeURIComponent(tenant!.id)}/config`,
+    );
+    return Object.entries(result).map(([key, entry]) => ({
+      key,
+      value: entry.value,
+      source_tenant_id: entry.source_tenant_id,
+      inherited: entry.inherited,
+      locked: entry.locked,
+      ...(entry.sensitive ? { sensitive: true } : {}),
+      ...(entry.masked ? { masked: true } : {}),
+    }));
   }, [apiCall, tenant]);
-
-  useEffect(() => {
-    fetchConfig();
-  }, [fetchConfig]);
+  const { data: config, loading, error, refresh: fetchConfig } = useTenantData(tenant ? loadConfig : null, NO_CONFIG);
 
   const namedConfig = useMemo(
     () =>

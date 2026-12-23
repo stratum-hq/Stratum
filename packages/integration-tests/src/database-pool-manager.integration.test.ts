@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import type pg from "pg";
-import { DatabasePoolManager, createDatabase, dropDatabase } from "@stratum-hq/db-adapters";
+import { DatabasePoolManager, DatabaseRawAdapter, createDatabase, dropDatabase } from "@stratum-hq/db-adapters";
 import { getPool, closePool } from "./helpers/db.js";
 
 /**
@@ -98,5 +98,27 @@ describe("DatabasePoolManager against a real PostgreSQL server", () => {
     }
     const again = await held.query<{ one: number }>("SELECT 1 AS one");
     expect(again.rows[0].one).toBe(1);
+  });
+
+  it("survives the server closing an idle connection, and reconnects for the next query", async () => {
+    manager = new DatabasePoolManager({ baseConnectionConfig });
+    const adapter = new DatabaseRawAdapter(manager);
+    const backend = async () =>
+      (await adapter.query<{ pid: number }>(slugA, "SELECT pg_backend_pid() AS pid")).rows[0].pid;
+    const pid = await backend();
+    const pool = await manager.getPool(slugA);
+    manager.releasePool(slugA);
+
+    const uncaught: Error[] = [];
+    const onUncaught = (err: Error) => uncaught.push(err);
+    process.on("uncaughtException", onUncaught);
+    try {
+      await getPool().query("SELECT pg_terminate_backend($1)", [pid]);
+      await expect.poll(() => pool.totalCount).toBe(0);
+      expect(await backend()).not.toBe(pid);
+    } finally {
+      process.off("uncaughtException", onUncaught);
+    }
+    expect(uncaught).toEqual([]);
   });
 });
