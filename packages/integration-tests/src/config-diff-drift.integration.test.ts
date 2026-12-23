@@ -171,6 +171,32 @@ describe("config diff & drift against real Postgres (integration)", () => {
     expect(drift.details.find((d) => d.key === "shared")!.status).toBe("ok");
   });
 
+  it.each([false, true])(
+    "reports a key that an intermediate tenant overrode as an override (sensitive: %s)",
+    async (sensitive) => {
+      const create = (name: string, parent_id?: string) =>
+        stratum.createTenant({ name, slug: uniqueSlug("dmid"), parent_id });
+      const root = await create("Root");
+      const parent = await create("Parent", root.id);
+      const middle = await create("Middle", parent.id);
+      const leaf = await create("Leaf", middle.id);
+      await stratum.setConfig(root.id, "k", { value: 1000, sensitive });
+      await stratum.setConfig(root.id, "shared", { value: "same", sensitive });
+      await stratum.setConfig(middle.id, "k", { value: 5, sensitive });
+
+      // The root holds its own value; the parent inherits it, masked when sensitive.
+      for (const from of [root, parent]) {
+        const drift = await stratum.computeDrift(from.id, leaf.id);
+        expect(drift).toMatchObject({ status: "override", overrides: 1, missing: 0, conflicts: 0 });
+        expect(drift.details.map((d) => [d.key, d.status])).toEqual([["k", "override"], ["shared", "ok"]]);
+
+        const batch = await stratum.batchComputeDrift(from.id, [leaf.id]);
+        expect(batch.results).toEqual([drift]);
+        expect(batch.summary.override).toBe(1);
+      }
+    },
+  );
+
   it("counts a parent-only key as 'missing' for a non-descendant pair", async () => {
     // computeDrift accepts any two tenants. For two unrelated roots the child
     // does not inherit the parent's keys, so a parent-only key shows as missing

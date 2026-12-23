@@ -575,20 +575,22 @@ export class Stratum {
           status = "missing";
           missing++;
         } else if (parentEntry !== null && childEntry !== null) {
-          const sameValue = JSON.stringify(parentEntry.value) === JSON.stringify(childEntry.value);
-          // A masked entry is always inherited; its value is withheld, so it
-          // cannot be compared with the parent's.
-          const childIsInherited = childEntry.status === "inherited" || childEntry.masked === true;
+          // A masked value is withheld, so it cannot be compared. Entries with
+          // the same source are the same stored entry.
+          const masked = parentEntry.masked === true || childEntry.masked === true;
+          const sameValue =
+            parentEntry.source === childEntry.source ||
+            (!masked && JSON.stringify(parentEntry.value) === JSON.stringify(childEntry.value));
 
-          if (sameValue || childIsInherited) {
-            // Child inherits or has the same value
+          if (sameValue) {
+            // Child inherits the parent's value or has the same value
             status = "ok";
           } else if (locked) {
             // Child has overridden a locked parent value
             status = "conflict";
             conflicts++;
           } else {
-            // Child has its own value that differs from parent
+            // The child, or a tenant between the two, has set another value
             status = "override";
             overrides++;
           }
