@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import pg from "pg";
 import * as tenantService from "./services/tenant-service.js";
 import * as tenantDomainService from "./services/tenant-domain-service.js";
+import * as hostService from "./services/host-service.js";
 import * as configService from "./services/config-service.js";
 import * as permissionService from "./services/permission-service.js";
 import * as apiKeyService from "./services/api-key-service.js";
@@ -762,6 +763,13 @@ export class Stratum {
   }
   listTenantDomains(tenantId: string): Promise<TenantDomain[]> {
     return tenantDomainService.listTenantDomains(this.pool, tenantId);
+  }
+  /**
+   * Returns the active or suspended tenant of a request host, or null.
+   * A host selects a tenant. It does not authenticate a user.
+   */
+  resolveTenantByHost(host: string, options?: { baseDomains?: string[] }): Promise<TenantNode | null> {
+    return hostService.resolveTenantByHost(this.pool, host, options);
   }
 
   // Webhook operations
