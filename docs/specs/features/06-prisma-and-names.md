@@ -101,4 +101,4 @@ None.
 
 ## Open questions
 
-Q3 in `spec.md` has a default. It does not block this feature.
+None. The maintainer decided Q3 in `spec.md` on 2026-12-23.
