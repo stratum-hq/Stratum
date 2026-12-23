@@ -30,6 +30,14 @@ function writeFile(filePath: string, content: string): void {
 /** Local development password for the generated MongoDB app user. */
 const MONGODB_APP_PASSWORD = "dev_app_password";
 
+/**
+ * MySQL 8 logs a user in with caching_sha2_password. Without TLS, mysql2 3.26
+ * and later refuse to fetch the server's public key for it unless the URL asks
+ * for that. The option is only in the local URLs of .env.example, so the
+ * generated code keeps the safe default for every other server.
+ */
+const MYSQL_LOCAL_OPTIONS = "?allowPublicKeyRetrieval=true";
+
 export function generatePresetEnv(projectName: string, preset: StackPreset): string {
   const dbName = projectName.replace(/[^a-z0-9]/gi, "_").toLowerCase();
   const jwtSecret = crypto.randomBytes(32).toString("base64url");
@@ -53,21 +61,28 @@ export function generatePresetEnv(projectName: string, preset: StackPreset): str
       adminUrlLine = `\n# Admin user (the root user of docker-compose.yml): npm run db:init and npm run tenant:provision only.\nMONGODB_ADMIN_URI=mongodb://${dbName}:dev_password@localhost:27017/${dbName}?authSource=admin\n`;
       break;
     case "mysql":
-      dbUrl = `mysql://${dbName}:dev_password@localhost:3306/${dbName}`;
+      dbUrl = `mysql://${dbName}:dev_password@localhost:3306/${dbName}${MYSQL_LOCAL_OPTIONS}`;
       adminUrlLine =
         preset.strategy === "shared"
-          ? `\n# Admin user: creating and changing tables only. The app user cannot.\nDATABASE_SUPERUSER_URL=mysql://root:dev_root_password@localhost:3306/${dbName}\n`
-          : `\n# Admin user: tenant provisioning only (npm run tenant:provision).\nDATABASE_SUPERUSER_URL=mysql://root:dev_root_password@localhost:3306/${dbName}\n`;
+          ? `\n# Admin user: creating and changing tables only. The app user cannot.\nDATABASE_SUPERUSER_URL=mysql://root:dev_root_password@localhost:3306/${dbName}${MYSQL_LOCAL_OPTIONS}\n`
+          : `\n# Admin user: tenant provisioning only (npm run tenant:provision).\nDATABASE_SUPERUSER_URL=mysql://root:dev_root_password@localhost:3306/${dbName}${MYSQL_LOCAL_OPTIONS}\n`;
       break;
   }
 
   const urlKey = preset.database === "mongodb" ? "MONGODB_URI" : "DATABASE_URL";
+  const urlNote =
+    preset.database === "mysql"
+      ? `# allowPublicKeyRetrieval=true is for the local server of docker-compose.yml only.
+# Over a network, remove it and connect with TLS: without TLS, anyone on the
+# network path could recover the password.
+`
+      : "";
 
   return `# Environment variables for ${projectName}
 # Copy to .env and fill in values
 
 # Database
-${urlKey}=${dbUrl}
+${urlNote}${urlKey}=${dbUrl}
 ${adminUrlLine}
 # Authentication
 JWT_SECRET=${jwtSecret}

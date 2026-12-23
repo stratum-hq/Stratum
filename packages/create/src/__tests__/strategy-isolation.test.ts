@@ -404,6 +404,24 @@ describe("MySQL shared-table presets", () => {
     },
   );
 
+  // mysql2 3.26 and later log in to the local MySQL 8 server only with this option.
+  it.each([...mysqlPresets, ...mysqlShared].map(formatPresetString))(
+    "%s allows public key retrieval in the local URLs only",
+    (name) => {
+      const files = generatedFiles([...mysqlPresets, ...mysqlShared].find((p) => formatPresetString(p) === name)!);
+      const env = files.get(".env.example")!;
+      const urls = [...env.matchAll(/^DATABASE_(?:SUPERUSER_)?URL=(.*)$/gm)].map((m) => new URL(m[1]));
+      expect(urls).toHaveLength(2);
+      for (const url of urls) {
+        expect(url.hostname).toBe("localhost");
+        expect(url.searchParams.get("allowPublicKeyRetrieval")).toBe("true");
+      }
+      for (const [file, content] of files) {
+        if (file !== ".env.example") expect(content, file).not.toContain("allowPublicKeyRetrieval");
+      }
+    },
+  );
+
   it.each(mysqlShared.map(formatPresetString))("%s runs DDL only as the admin user", (name) => {
     const preset = mysqlShared.find((p) => formatPresetString(p) === name)!;
     const files = generatedFiles(preset);

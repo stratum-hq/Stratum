@@ -127,11 +127,11 @@ function generatePackageJson(projectName: string, template: Template): string {
       "@types/express": "^4.17.21",
     },
     fastify: {
-      fastify: "^5.12.5",
+      fastify: "^5.12.6",
     },
     nextjs: {
-      // Every release before 16.3.0 bundles a postcss with published advisories.
-      next: "^16.3.8",
+      // Every release before 16.4.5 has published advisories.
+      next: "^16.4.5",
       react: "^19.2.0",
       "react-dom": "^19.2.0",
       "@types/react": "^19.0.0",
