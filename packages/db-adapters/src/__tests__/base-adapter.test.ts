@@ -220,8 +220,9 @@ describe("BaseAdapter", () => {
 
       await adapter.runWithTenant("tenant-1", async () => "ok");
 
-      // Client should still be released even though RESET threw
+      // The connection still has the tenant's setting, so it is destroyed.
       expect(mockRelease).toHaveBeenCalledTimes(1);
+      expect(mockRelease.mock.calls[0][0]).toBeInstanceOf(Error);
     });
 
     it("propagates the original error even if ROLLBACK fails", async () => {
@@ -232,17 +233,15 @@ describe("BaseAdapter", () => {
         return { rows: [] };
       });
 
-      // The queryFn throws. We want the original error, but ROLLBACK also throws.
-      // In the current implementation, ROLLBACK failure replaces the original error
-      // because there's no catch around ROLLBACK. Let's verify behavior:
       await expect(
         adapter.runWithTenant("tenant-1", async () => {
           throw new Error("original error");
         }),
-      ).rejects.toThrow();
+      ).rejects.toThrow("original error");
 
-      // Client should still be released
+      // The error makes pg-pool destroy the connection instead of reusing it.
       expect(mockRelease).toHaveBeenCalledTimes(1);
+      expect(mockRelease.mock.calls[0][0]).toBeInstanceOf(Error);
     });
   });
 });

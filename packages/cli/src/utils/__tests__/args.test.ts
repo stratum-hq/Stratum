@@ -79,4 +79,18 @@ describe("parseArgs", () => {
     const result = parseArgs(["doctor", "--depth-warning", "-1"]);
     expect(result.flags["depth-warning"]).toBe("-1");
   });
+
+  it("parses --flag=value, and keeps later equals signs in the value", () => {
+    const { flags, args } = parseArgs(["migrate", "orders", "--tenant=abc", "--database-url=postgres://h/db?a=b"]);
+    expect(flags).toEqual({ tenant: "abc", "database-url": "postgres://h/db?a=b" });
+    expect(args).toEqual(["orders"]);
+  });
+
+  it("parses --flag=true, --flag=false and --flag= without a value", () => {
+    expect(parseArgs(["init", "--force=false", "--apply=true", "--tenant="]).flags).toEqual({
+      force: false,
+      apply: true,
+      tenant: "",
+    });
+  });
 });

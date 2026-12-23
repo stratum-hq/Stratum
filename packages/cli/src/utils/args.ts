@@ -11,7 +11,13 @@ export function parseArgs(argv: string[]): ParsedArgs {
   let i = 0;
   while (i < argv.length) {
     const arg = argv[i];
-    if (arg.startsWith("--")) {
+    const equals = arg.indexOf("=");
+    if (arg.startsWith("--") && equals !== -1) {
+      // --flag=value. Everything after the first "=" is the value.
+      const value = arg.slice(equals + 1);
+      flags[arg.slice(2, equals)] = value === "true" ? true : value === "false" ? false : value;
+      i += 1;
+    } else if (arg.startsWith("--")) {
       const key = arg.slice(2);
       const next = argv[i + 1];
       // The next token is the value unless it is another flag, long or short.

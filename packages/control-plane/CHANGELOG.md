@@ -1,5 +1,15 @@
 # @stratum-hq/control-plane
 
+## 1.6.2
+
+### Patch Changes
+
+- 5adbdfa: The `fastify` range starts at 5.12.10, past the December 2026 advisories, which include an authentication bypass.
+- 5adbdfa: The server delivers due webhook deliveries when it starts and every 30 seconds, so a restart no longer strands a retry.
+- Updated dependencies [5adbdfa]
+- Updated dependencies [5adbdfa]
+  - @stratum-hq/lib@1.10.1
+
 ## 1.6.1
 
 ### Patch Changes

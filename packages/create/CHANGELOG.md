@@ -1,5 +1,11 @@
 # @stratum-hq/create
 
+## 0.9.4
+
+### Patch Changes
+
+- 5adbdfa: The `fastify` range starts at 5.12.10, past the December 2026 advisories, which include an authentication bypass.
+
 ## 0.9.3
 
 ### Patch Changes

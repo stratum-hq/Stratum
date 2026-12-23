@@ -1,6 +1,6 @@
 {
   "name": "@stratum-hq/control-plane",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "Multi-tenancy REST API server (Fastify): tenants, config, permissions, API keys, webhooks, and audit over HTTP",
   "keywords": [
     "multi-tenancy",
@@ -55,7 +55,7 @@
     "@fastify/swagger": "^9.9.0",
     "@fastify/swagger-ui": "^6.1.1",
     "@stratum-hq/core": "^1.8.0",
-    "@stratum-hq/lib": "^1.10.0",
+    "@stratum-hq/lib": "^1.10.1",
     "fastify": "^5.12.10",
     "jsonwebtoken": "^9.0.0",
     "ioredis": "^5.4.0",

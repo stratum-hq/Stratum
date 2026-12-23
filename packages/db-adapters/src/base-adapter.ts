@@ -1,4 +1,5 @@
 import pg from "pg";
+import { rollback } from "./transaction.js";
 
 export abstract class BaseAdapter {
   protected pool: pg.Pool;
@@ -12,6 +13,7 @@ export abstract class BaseAdapter {
     queryFn: (client: pg.PoolClient) => Promise<T>,
   ): Promise<T> {
     const client = await this.pool.connect();
+    let releaseErr: Error | undefined;
     try {
       await client.query("BEGIN");
       await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
@@ -19,11 +21,17 @@ export abstract class BaseAdapter {
       await client.query("COMMIT");
       return result;
     } catch (err) {
-      await client.query("ROLLBACK");
+      releaseErr = await rollback(client);
       throw err;
     } finally {
-      try { await client.query("RESET app.current_tenant_id"); } catch { /* connection already broken */ }
-      client.release();
+      if (!releaseErr) {
+        try {
+          await client.query("RESET app.current_tenant_id");
+        } catch (err) {
+          releaseErr = err instanceof Error ? err : new Error(String(err));
+        }
+      }
+      client.release(releaseErr);
     }
   }
 }
