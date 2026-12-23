@@ -12,7 +12,7 @@ import {
   POSTGRES_APP_PASSWORD,
   POSTGRES_STRATUM_PASSWORD,
 } from "./generators/init-sql.js";
-import { generateDbSetup } from "./generators/db-setup.js";
+import { constructsStratum, generateDbSetup } from "./generators/db-setup.js";
 import { generateGitignore } from "./generators/gitignore.js";
 import { generateMiddleware } from "./generators/middleware.js";
 import { generatePresetPackageJson } from "./generators/package-json.js";
@@ -79,6 +79,17 @@ export function generatePresetEnv(projectName: string, preset: StackPreset): str
 `
       : "";
 
+  // The library refuses to load in production without both values.
+  const keyLines = constructsStratum(preset)
+    ? `
+# Key material of @stratum-hq/lib, which production requires. Use other values
+# for each environment. Do not lose the encryption key: the encrypted data
+# needs it.
+STRATUM_ENCRYPTION_KEY=${crypto.randomBytes(32).toString("hex")}
+STRATUM_HKDF_SALT=${crypto.randomBytes(32).toString("hex")}
+`
+    : "";
+
   return `# Environment variables for ${projectName}
 # Copy to .env and fill in values
 
@@ -87,7 +98,7 @@ ${urlNote}${urlKey}=${dbUrl}
 ${adminUrlLine}
 # Authentication
 JWT_SECRET=${jwtSecret}
-
+${keyLines}
 # Stratum Control Plane
 STRATUM_URL=http://localhost:3001
 STRATUM_API_KEY=sk_test_your_key_here

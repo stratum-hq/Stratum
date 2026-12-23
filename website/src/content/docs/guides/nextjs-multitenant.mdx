@@ -35,7 +35,22 @@ npm install @stratum-hq/lib @stratum-hq/db-adapters pg @prisma/client@7 jose
 npm install -D prisma@7 @types/pg
 ```
 
-### 3. Database setup
+### 3. Configure Next.js
+
+Keep the Stratum server packages outside the bundle. Without this setting, `next build` stops with `Can't resolve 'drizzle-orm'`. Replace the `next.config.ts` file that `create-next-app` made with `next.config.mjs`:
+
+```js
+// next.config.mjs
+const nextConfig = {
+  serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"],
+};
+
+export default nextConfig;
+```
+
+The [library page](/packages/lib/#nextjs) gives the reasons, and the setting for a standalone deployment. A production build also needs [the two encryption variables](/packages/lib/#encryption).
+
+### 4. Database setup
 
 Start PostgreSQL and create tables with RLS. See the [Prisma + RLS guide](/guides/prisma-rls/) for the full Docker and SQL setup. The short version:
 

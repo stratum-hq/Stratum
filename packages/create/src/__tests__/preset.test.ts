@@ -6,6 +6,9 @@ import { parseArgs, createProject } from "../index.js";
 import { createPresetProject } from "../preset-project.js";
 import { VALID_COMBINATIONS, ormsFor, type Database, type StackPreset } from "../matrix.js";
 
+const NEXTJS_EXTERNALS =
+  'serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"]';
+
 // ─── parseArgs --preset tests ────────────────────────────────────────────────
 
 describe("parseArgs --preset", () => {
@@ -63,6 +66,7 @@ describe("regression: --template path unchanged", () => {
     expect(fs.existsSync(path.join(projectDir, "src", "app", "page.tsx"))).toBe(true);
     expect(fs.existsSync(path.join(projectDir, "src", "proxy.ts"))).toBe(true);
     expect(fs.existsSync(path.join(projectDir, "src", "middleware.ts"))).toBe(false);
+    expect(fs.readFileSync(path.join(projectDir, "next.config.mjs"), "utf8")).toContain(NEXTJS_EXTERNALS);
   });
 });
 
@@ -307,9 +311,72 @@ describe("Next.js presets", () => {
         const { compilerOptions } = JSON.parse(fs.readFileSync(path.join(dir, "tsconfig.json"), "utf8"));
         expect(compilerOptions.rootDir).toBeUndefined();
         expect(compilerOptions.moduleResolution).toBe("Bundler");
+        // Knex and Sequelize require database drivers that the app does not install.
+        const externals =
+          preset.orm === "knex" || preset.orm === "sequelize"
+            ? NEXTJS_EXTERNALS.replace(/]$/, `, "${preset.orm}"]`)
+            : NEXTJS_EXTERNALS;
+        expect(fs.readFileSync(path.join(dir, "next.config.mjs"), "utf8")).toContain(externals);
+        // The bundler of Next.js does not resolve a `.js` specifier to a `.ts` file.
+        for (const file of fs.readdirSync(path.join(dir, "src")).filter((f) => f.endsWith(".ts"))) {
+          expect(fs.readFileSync(path.join(dir, "src", file), "utf8"), file).not.toMatch(/from "\.{1,2}\/[^"]+\.js"/);
+        }
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
     });
   }
+});
+
+// ─── Key material of the library ─────────────────────────────────────────────
+
+describe("STRATUM_ENCRYPTION_KEY and STRATUM_HKDF_SALT in a preset project", () => {
+  const presets: StackPreset[] = (Object.keys(VALID_COMBINATIONS) as Database[]).flatMap((database) =>
+    VALID_COMBINATIONS[database].strategies.flatMap((strategy) =>
+      ormsFor(database, strategy).flatMap((orm) =>
+        VALID_COMBINATIONS[database].frameworks.map((framework) => ({ database, strategy, orm, framework })),
+      ),
+    ),
+  );
+
+  /** Create the project and return the content of each of its files, by relative path. */
+  function generate(preset: StackPreset): Map<string, string> {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stratum-preset-keys-"));
+    try {
+      createPresetProject("test-project", preset, dir, true);
+      const names = (fs.readdirSync(dir, { recursive: true }) as string[]).filter((name) =>
+        fs.statSync(path.join(dir, name)).isFile(),
+      );
+      return new Map(names.map((name) => [name, fs.readFileSync(path.join(dir, name), "utf8")]));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  const value = (env: string, name: string): string | undefined =>
+    new RegExp(`^${name}=(.*)$`, "m").exec(env)?.[1];
+
+  it.each(presets.map((p) => [`${p.database}-${p.strategy}-${p.orm}-${p.framework}`, p] as const))(
+    "%s names both variables exactly when its code constructs Stratum",
+    (_name, preset) => {
+      const files = generate(preset);
+      const constructs = [...files.values()].some((content) => content.includes("new Stratum("));
+      const env = files.get(".env.example")!;
+      const readme = files.get("README.md")!;
+      for (const name of ["STRATUM_ENCRYPTION_KEY", "STRATUM_HKDF_SALT"]) {
+        // 32 random bytes in hex satisfy both rules of the library.
+        expect(/^[0-9a-f]{64}$/.test(value(env, name) ?? "")).toBe(constructs);
+        expect(env.includes(name)).toBe(constructs);
+        expect(readme.includes(name)).toBe(constructs);
+      }
+    },
+  );
+
+  it("gives two projects different values", () => {
+    const preset: StackPreset = { database: "postgres", strategy: "schema", orm: "pg", framework: "express" };
+    const [first, second] = [generate(preset), generate(preset)].map((files) => files.get(".env.example")!);
+    for (const name of ["STRATUM_ENCRYPTION_KEY", "STRATUM_HKDF_SALT"]) {
+      expect(value(first, name) === value(second, name)).toBe(false);
+    }
+  });
 });

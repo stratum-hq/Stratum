@@ -49,7 +49,9 @@ describe("Prisma presets", () => {
 
   it.each(names(prismaPresets))("%s imports the client that prisma generate writes to src/generated/prisma", (name) => {
     const helper = files(byName(name)).get("src/stratum-prisma.ts")!;
-    expect(helper).toContain('import { PrismaClient } from "./generated/prisma/client.js";');
+    // The bundler of Next.js does not resolve a `.js` specifier to a `.ts` file.
+    const js = byName(name).framework === "nextjs" ? "" : ".js";
+    expect(helper).toContain(`import { PrismaClient } from "./generated/prisma/client${js}";`);
     expect(helper).not.toContain("@prisma/client");
   });
 

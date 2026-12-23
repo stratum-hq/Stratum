@@ -183,7 +183,17 @@ export async function init(flags: Record<string, string | boolean>): Promise<voi
   log.dim(`   stratum health`);
   log.dim(`   stratum migrate --scan`);
   console.log();
-  log.info(`3. Check the generated files and integrate into your app.`);
+  let step = 3;
+  // The generated lib/stratum.ts imports the library, which a Next.js bundle
+  // breaks. The next.config file belongs to the user, so init does not edit it.
+  if (info.framework === "nextjs" && info.integrationPath === "lib") {
+    log.info(`${step++}. Add this to the next.config file of your project, or \`next build\` fails:`);
+    log.dim(`   serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"],`);
+    log.dim(`   https://docs.stratum-hq.org/packages/lib/#nextjs`);
+    log.dim(`   Next.js does not read .env.stratum: copy its values to .env.local, and set them for the build.`);
+    console.log();
+  }
+  log.info(`${step}. Check the generated files and integrate into your app.`);
   console.log();
 }
 
