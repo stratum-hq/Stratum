@@ -209,14 +209,19 @@ export async function withRlsBypass<T>(pool: pg.Pool, fn: CrossTenantFn<T>): Pro
  * and without that policy always accepts the setting.
  */
 async function assertLegacyBypassOpen(client: pg.PoolClient): Promise<void> {
-  const res = await client.query<{ open: boolean }>(
-    `SELECT CASE WHEN to_regprocedure('public.stratum_legacy_bypass()') IS NULL
-                 THEN NOT EXISTS (SELECT 1 FROM pg_policies
-                                   WHERE schemaname = 'public' AND tablename = 'tenants'
-                                     AND policyname = 'stratum_control_plane')
-                 ELSE public.stratum_legacy_bypass() END AS open`,
+  const res = await client.query<{ has_switch: boolean; has_control_policy: boolean }>(
+    `SELECT to_regprocedure('public.stratum_legacy_bypass()') IS NOT NULL AS has_switch,
+            EXISTS (SELECT 1 FROM pg_policies
+                     WHERE schemaname = 'public' AND tablename = 'tenants'
+                       AND policyname = 'stratum_control_plane') AS has_control_policy`,
   );
-  if (res.rows[0]?.open !== true) {
+  let open = res.rows[0]?.has_control_policy !== true;
+  // PostgreSQL refuses a statement that names a function which does not exist, also in an unused branch.
+  if (res.rows[0]?.has_switch) {
+    const bypass = await client.query<{ open: boolean }>("SELECT public.stratum_legacy_bypass() AS open");
+    open = bypass.rows[0]?.open === true;
+  }
+  if (!open) {
     throw new Error(
       "The legacy app.bypass_rls path is closed (stratum db lock, or a 2.0 schema). " +
         "Pass --admin-database-url or set DATABASE_ADMIN_URL to a member of the control role.",
