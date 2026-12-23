@@ -49,13 +49,15 @@ function validTimeoutMs(value: number): number {
   return value;
 }
 
-// An HTTP field value (RFC 9110 section 5.5). The empty string passes, because an
-// application can construct a client before it has a key.
-const HEADER_VALUE = /^(?:[\x21-\x7e\x80-\xff](?:[\t\x20-\x7e\x80-\xff]*[\x21-\x7e\x80-\xff])?)?$/;
-
+/**
+ * Return `value`, or throw a `TypeError` when `fetch` cannot send it as a header value.
+ * The runtime decides, so the client accepts each value that `fetch` accepts.
+ */
 function validApiKey(value: string): string {
-  if (typeof value !== "string" || !HEADER_VALUE.test(value)) {
-    // The message is constant, so that it never contains the key.
+  try {
+    new Headers({ "X-API-Key": value });
+  } catch {
+    // The error of the runtime can contain the key, so it is not the cause.
     throw new TypeError("apiKey must be a string that is valid as an HTTP header value");
   }
   return value;

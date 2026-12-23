@@ -66,7 +66,7 @@ const client = new StratumClient({
 });
 ```
 
-The constructor throws a `TypeError` when `apiKey` is not a string that is valid as an HTTP header value, for example when it has a line break or a space at its start or end. It accepts the empty string.
+The constructor throws a `TypeError` when the `Headers` class of the runtime refuses `apiKey` as a header value, for example when the key has a line break inside it. It accepts each other value. `fetch` removes spaces, tabs and line breaks at the start and end of a header value.
 
 ### Client methods
 
