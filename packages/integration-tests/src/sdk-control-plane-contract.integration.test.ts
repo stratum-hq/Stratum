@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
@@ -171,6 +171,24 @@ describe("SDK against the real control plane (integration)", () => {
 
     const status = await middlewareStatus(client, childId);
     expect(status).toBe(403);
+  });
+
+  it("answers DELETE /api/v1/tenants/:id with no deprecation warning", async () => {
+    delete (globalThis as Record<symbol, unknown>)[Symbol.for("stratum.emitted-warnings")];
+    const emitWarning = vi.spyOn(process, "emitWarning");
+    try {
+      const res = await app.inject({
+        method: "DELETE",
+        url: `/api/v1/tenants/${childId}`,
+        headers: { "x-api-key": adminKey },
+      });
+      expect(res.statusCode).toBe(204);
+      expect(emitWarning).not.toHaveBeenCalled();
+    } finally {
+      emitWarning.mockRestore();
+    }
+    const audit = await getPool().query("SELECT action FROM audit_logs WHERE resource_id = $1", [childId]);
+    expect(audit.rows).toContainEqual({ action: "tenant.deleted" });
   });
 
   // The control plane rejects a JSON content type with an empty body, so these

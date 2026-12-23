@@ -242,7 +242,15 @@ describe("withTenant (convenience function)", () => {
 });
 
 describe("withTenantScope (deprecated alias)", () => {
-  it("is the same function as withTenant", () => {
-    expect(withTenantScope).toBe(withTenant);
+  it("scopes a query to the tenant as withTenant does", async () => {
+    const pool = new MockPool() as unknown as Pool;
+    const run = async (helper: typeof withTenant) => {
+      const mock = createMockDrizzle();
+      await helper(mock, () => "tenant-a", pool).execute({ sql: "SELECT 1" });
+      return mock;
+    };
+    const [deprecated, current] = [await run(withTenantScope), await run(withTenant)];
+    expect(deprecated.executions).toHaveLength(2);
+    expect(deprecated.executions).toEqual(current.executions);
   });
 });

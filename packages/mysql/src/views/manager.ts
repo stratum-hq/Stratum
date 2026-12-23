@@ -1,3 +1,4 @@
+import { warnDeprecated } from "@stratum-hq/core";
 import type { MysqlPoolLike, MysqlConnectionLike } from "../types.js";
 import { escapeIdentifier } from "../utils.js";
 
@@ -19,11 +20,20 @@ export async function createTenantView(
   );
 }
 
-/** Drops a tenant view if it exists. */
+/**
+ * Drops a tenant view if it exists.
+ *
+ * @deprecated Removed in 2.0. Use the scoped methods of `MysqlSharedAdapter`.
+ */
 export async function dropTenantView(
   pool: MysqlPoolLike,
   viewName: string,
 ): Promise<void> {
+  warnDeprecated(
+    "STRATUM_MYSQL_DROP_TENANT_VIEW",
+    "dropTenantView is deprecated and will be removed in 2.0. Use the scoped methods of " +
+      "MysqlSharedAdapter, and remove an old view with DROP VIEW.",
+  );
   const escapedView = escapeIdentifier(viewName);
   await pool.query(`DROP VIEW IF EXISTS ${escapedView}`);
 }
@@ -31,11 +41,17 @@ export async function dropTenantView(
 /**
  * Sets the session variable used by tenant views.
  * Pass null to clear the variable after a request completes.
+ *
+ * @deprecated Removed in 2.0. Use the scoped methods of `MysqlSharedAdapter`.
  */
 export async function setTenantSession(
   connection: MysqlConnectionLike,
   tenantId: string | null,
 ): Promise<void> {
+  warnDeprecated(
+    "STRATUM_MYSQL_SET_TENANT_SESSION",
+    "setTenantSession is deprecated and will be removed in 2.0. Use the scoped methods of MysqlSharedAdapter.",
+  );
   if (tenantId === null) {
     await connection.execute(`SET @stratum_tenant_id = NULL`);
   } else {

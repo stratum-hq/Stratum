@@ -1,4 +1,5 @@
 import pg from "pg";
+import { warnDeprecated } from "@stratum-hq/core";
 import { rollback } from "../transaction.js";
 
 /**
@@ -82,8 +83,6 @@ export async function withTenantContext<T>(
   }
 }
 
-let warnedRlsBypass = false;
-
 /**
  * @deprecated Since 1.8 the library reaches across tenants through the control
  * role of migration 032 (Stratum's `adminPool`), not through this setting.
@@ -106,14 +105,11 @@ export async function withRlsBypass<T>(
   pool: pg.Pool,
   fn: (client: pg.PoolClient) => Promise<T>,
 ): Promise<T> {
-  if (!warnedRlsBypass) {
-    warnedRlsBypass = true;
-    process.emitWarning(
-      "withRlsBypass is deprecated and will be removed in 2.0. Run cross-tenant work on a pool whose " +
-        "login is a member of the Stratum control role (migration 032) instead.",
-      { type: "DeprecationWarning", code: "STRATUM_WITH_RLS_BYPASS" },
-    );
-  }
+  warnDeprecated(
+    "STRATUM_WITH_RLS_BYPASS",
+    "withRlsBypass is deprecated and will be removed in 2.0. Run cross-tenant work on a pool whose " +
+      "login is a member of the Stratum control role (migration 032) instead.",
+  );
   const client = await pool.connect();
   let releaseErr: Error | undefined;
   try {

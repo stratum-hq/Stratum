@@ -145,7 +145,7 @@ If any tenant fails validation (duplicate slug, missing parent, etc.), the entir
 Archiving sets `status = 'archived'` and `deleted_at` to the current timestamp:
 
 ```typescript
-await stratum.deleteTenant(client.id);
+await stratum.archiveTenant(client.id);
 ```
 
 <Aside type="note">

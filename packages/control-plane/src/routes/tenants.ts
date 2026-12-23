@@ -181,7 +181,7 @@ export function createTenantRoutes(stratum: Stratum) {
     // A scoped key reaches its own pending child here, so it gets the state
     // error that archive gives a pending tenant, not a scope error.
     app.delete<{ Params: { id: string } }>("/:id", { config: { tenantScopeIncludesPending: true } }, async (request, reply) => {
-      await stratum.deleteTenant(request.params.id, buildAuditContext(request));
+      await stratum.archiveTenantAsDeleted(request.params.id, buildAuditContext(request));
       reply.status(204).send();
     });
 
