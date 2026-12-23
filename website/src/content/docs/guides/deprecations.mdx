@@ -28,7 +28,7 @@ Each warning has the type `DeprecationWarning` and a code that starts with `STRA
 A constant or a type cannot emit a warning. 2.0 removes these names:
 
 - `SUPPORTED_ISOLATION_STRATEGIES_V1`
-- `TENANT_PURGED` (the webhook event `tenant.purged`)
+- `TENANT_PURGED`, the webhook event `tenant.purged`, which is deprecated and never emitted
 
 `withSchemaTenant` and `createTenantView` always throw, so they also emit no warning. 2.0 removes them.
 
