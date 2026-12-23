@@ -187,7 +187,12 @@ import { isMember, stratum } from "./app.js";
 
 const app = new Hono<{ Variables: { jwtPayload: { sub?: string }; tenantId: string } }>();
 
-app.use("*", jwt({ secret: process.env.JWT_SECRET!, alg: "HS256" }));
+const jwtSecret = process.env.JWT_SECRET;
+if (!jwtSecret) {
+  throw new Error("JWT_SECRET is required to verify bearer tokens.");
+}
+
+app.use("*", jwt({ secret: jwtSecret, alg: "HS256" }));
 
 app.use("*", async (c, next) => {
   const tenant = await stratum.resolveTenantByHost(c.req.header("host") ?? "", {
