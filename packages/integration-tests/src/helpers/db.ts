@@ -176,6 +176,7 @@ export async function cleanTestData(): Promise<void> {
     "api_key_roles",
     "api_keys",
     "roles",
+    "tenant_domains",
     // tenants.region_id REFERENCES regions(id) (RESTRICT), so tenants (the
     // child) must be deleted before regions (the parent). Any test that assigns
     // a region via migrateRegion would otherwise leave an undeletable region.

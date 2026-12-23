@@ -4,10 +4,11 @@ import { PINNED_SEARCH_PATH, quoteIdentifier, schemaOfTable } from "./pinned-que
 
 /**
  * The canonical row-level security of the Stratum tables: the tables that
- * have it and every policy on them, as migrations 019, 020, 031 and 032
- * leave them. stratum_apply_control_role() of migration 032 drops every
- * policy on these tables and re-creates exactly this set (a unit test checks
- * that the function's SQL is the one policiesPlpgsql() renders), and
+ * have it and every policy on them, as migrations 019, 020, 031, 032 and 035
+ * leave them. stratum_apply_control_role(), as the newest migration that
+ * defines it leaves it, drops every policy on these tables and re-creates
+ * exactly this set (a unit test checks that the function's SQL is the one
+ * policiesPlpgsql() renders), and
  * stratumPolicyDrift() compares a database with it.
  */
 
@@ -23,6 +24,7 @@ export const STRATUM_RLS_TABLES: readonly string[] = Object.freeze([
   "consent_records",
   "abac_policies",
   "api_keys",
+  "tenant_domains",
   "roles",
   "principal_roles",
   "usage_events",
@@ -55,12 +57,14 @@ const TENANT_ID_TABLES = [
   "consent_records",
   "abac_policies",
   "api_keys",
+  "tenant_domains",
   "roles",
   "usage_events",
 ];
 
-/** Tables with the subtree read of migration 031 (not webhooks or api_keys, which hold credentials). */
-const SUBTREE_TENANT_ID_TABLES = TENANT_ID_TABLES.filter((t) => t !== "webhooks" && t !== "api_keys");
+/** Tables without the subtree read of migration 031: only their own tenant reads their rows. */
+const EXACT_TENANT_TABLES = ["webhooks", "api_keys", "tenant_domains"];
+const SUBTREE_TENANT_ID_TABLES = TENANT_ID_TABLES.filter((t) => !EXACT_TENANT_TABLES.includes(t));
 
 /** Rows scoped through a parent table: the scope of the parent's tenant_id. */
 const VIA_PARENT: Record<string, string> = {
@@ -238,7 +242,7 @@ export async function stratumPolicyDrift(pool: pg.Pool, options: PolicyDriftOpti
         l.roles.join(",") !== c.roles.join(",") ||
         l.qual !== c.qual ||
         l.chk !== c.chk;
-      if (differs) issues.push(`${c.tbl}: policy ${c.name} differs from migration 032`);
+      if (differs) issues.push(`${c.tbl}: policy ${c.name} differs from the Stratum policy`);
     }
     for (const l of liveByKey.values()) issues.push(`${l.tbl}: policy ${l.name} is not a Stratum policy`);
     return issues;

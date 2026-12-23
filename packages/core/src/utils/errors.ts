@@ -31,6 +31,8 @@ export enum ErrorCode {
   WEBHOOK_URL_INVALID = "WEBHOOK_URL_INVALID",
   REGION_NOT_FOUND = "REGION_NOT_FOUND",
   DECRYPTION_FAILED = "DECRYPTION_FAILED",
+  TENANT_DOMAIN_CONFLICT = "TENANT_DOMAIN_CONFLICT",
+  TENANT_DOMAIN_NOT_FOUND = "TENANT_DOMAIN_NOT_FOUND",
 }
 
 export class StratumError extends Error {
@@ -453,5 +455,23 @@ export class DecryptionError extends StratumError {
     if (options && "cause" in options) {
       Object.defineProperty(this, "cause", { value: options.cause, writable: true, configurable: true });
     }
+  }
+}
+
+/**
+ * Raised when a tenant already has the domain, or when another tenant has it as
+ * a verified domain. The message does not name the other tenant.
+ */
+export class TenantDomainConflictError extends StratumError {
+  constructor(domain: string) {
+    super(ErrorCode.TENANT_DOMAIN_CONFLICT, `Domain '${domain}' is already in use`, 409);
+    this.name = "TenantDomainConflictError";
+  }
+}
+
+export class TenantDomainNotFoundError extends StratumError {
+  constructor(domain: string) {
+    super(ErrorCode.TENANT_DOMAIN_NOT_FOUND, `The tenant does not have the domain '${domain}'`, 404);
+    this.name = "TenantDomainNotFoundError";
   }
 }

@@ -33,7 +33,7 @@ export const APP_READ_TABLES: readonly string[] = Object.freeze([
 ]);
 
 /** Tables whose rows hold credentials or infrastructure; the application role reads none of them. */
-const CREDENTIAL_TABLES = ["api_keys", "webhooks", "regions", "stratum_security"];
+const CREDENTIAL_TABLES = ["api_keys", "webhooks", "regions", "stratum_security", "tenant_domains"];
 
 /** Functions of the Stratum migrations, which the application role must not own. */
 const STRATUM_FUNCTIONS = [
@@ -56,7 +56,16 @@ export const STRATUM_FUNCTION_BODY_MD5: Readonly<Record<string, string>> = Objec
   update_updated_at_column: "301a884953d37769916294bb60562e05",
   maintain_ancestry_ltree: "ddce857b77ffe5dad27239825949c886",
   propagate_ancestry_ltree: "a79bc2cb286893cb622c336876491759",
-  stratum_apply_control_role: "78e5309852d1a441403e8d7f743b9446",
+  stratum_apply_control_role: "c5b73cf28506850bd4fce4b02a7442e2",
+});
+
+/**
+ * The md5 of bodies that an earlier migration gave a function. The integrity
+ * check accepts them, so that `stratum db roles` also runs on a database that
+ * has not run the newer migration yet.
+ */
+export const SUPERSEDED_FUNCTION_BODY_MD5: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  stratum_apply_control_role: ["78e5309852d1a441403e8d7f743b9446"],
 });
 
 export interface BootstrapRolesOptions {
@@ -235,13 +244,13 @@ END $$;`,
  *
  * They expect the variables v_ns oid, v_tables text[], v_functions text[],
  * v_problems text[] and r record, and run with search_path = pg_catalog,
- * pg_temp. bootstrapRolesSql() raises when they find anything; migration 032
- * renders the same statements (a unit test keeps them identical) and then
- * warns and leaves the control role unapplied.
+ * pg_temp. bootstrapRolesSql() raises when they find anything. The newest
+ * migration that applies the control role renders the same statements (a unit
+ * test keeps them identical) and then warns and leaves it unapplied.
  */
 export function integrityChecksPlpgsql(): string {
   const bodies = Object.entries(STRATUM_FUNCTION_BODY_MD5)
-    .map(([name, md5]) => `(${literal(name)}, ${literal(md5)})`)
+    .map(([name, md5]) => `(${literal(name)}, ${sqlArray([md5, ...(SUPERSEDED_FUNCTION_BODY_MD5[name] ?? [])])})`)
     .join(", ");
   return `  v_tables := ${sqlArray(STRATUM_TABLES)};
   v_functions := ${sqlArray(STRATUM_FUNCTIONS)};
@@ -331,7 +340,7 @@ export function integrityChecksPlpgsql(): string {
     v_problems := v_problems || format('operator %s in the schema', r.op);
   END LOOP;
   FOR r IN
-    SELECT f.name, p.oid IS NOT NULL AS present, md5(p.prosrc) = f.md5 AS same_body, p.proconfig, p.prosecdef
+    SELECT f.name, p.oid IS NOT NULL AS present, md5(p.prosrc) = ANY (f.md5) AS same_body, p.proconfig, p.prosecdef
       FROM (VALUES ${bodies}) AS f(name, md5)
       LEFT JOIN pg_proc p ON p.pronamespace = v_ns AND p.proname = f.name
   LOOP

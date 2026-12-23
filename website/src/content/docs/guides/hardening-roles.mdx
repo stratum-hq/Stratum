@@ -23,7 +23,7 @@ The role model moves both decisions into PostgreSQL's role system. Whether a ses
 | Admin login, for example `stratum_admin` | Yes | Stratum's own connection: `adminPool` in the library, `DATABASE_ADMIN_URL` in the control plane and the CLI. Runs the migrations. | Member of `stratum_control` (with `INHERIT`). Owns the Stratum tables. Needs neither `SUPERUSER` nor `BYPASSRLS`. |
 | Application login, for example `stratum_app` | Yes | Your application's connection: `pool` in the library, `DATABASE_URL`. | Not a member of `stratum_control`, owns no Stratum object, writes no Stratum table, and reads only the read list below. |
 
-The read list, `APP_READ_TABLES` in `@stratum-hq/lib`: `tenants`, `config_entries`, `permission_policies`, `audit_logs`, `webhook_events`, `webhook_deliveries`, `consent_records`, `abac_policies`, `roles`, `principal_roles`, `usage_events`. Row-level security still limits each of them to the current tenant. The application login gets nothing on `api_keys`, `webhooks`, `regions` and `stratum_security`.
+The read list, `APP_READ_TABLES` in `@stratum-hq/lib`: `tenants`, `config_entries`, `permission_policies`, `audit_logs`, `webhook_events`, `webhook_deliveries`, `consent_records`, `abac_policies`, `roles`, `principal_roles`, `usage_events`. Row-level security still limits each of them to the current tenant. The application login gets nothing on `api_keys`, `tenant_domains`, `webhooks`, `regions` and `stratum_security`.
 
 The control role's name is configurable per database, because roles are cluster-wide: pass `controlRole` to `migrate()`, `migrateAllSchemas()` or `new Stratum()`, set `STRATUM_CONTROL_ROLE` for the control plane, `--control-role` for the CLI, or run `ALTER DATABASE <db> SET stratum.control_role = '<name>'`. Without any of these, a database keeps the role its policies already name, else `stratum_control`.
 
@@ -32,7 +32,7 @@ The control role's name is configurable per database, because roles are cluster-
 With the role model applied and the legacy switch off, SQL that runs as the application login:
 
 - reaches no other tenant's rows in the Stratum tables through `app.bypass_rls`;
-- reads no row of `api_keys`, `webhooks`, `regions` or `stratum_security`;
+- reads no row of `api_keys`, `tenant_domains`, `webhooks`, `regions` or `stratum_security`;
 - inserts, updates and deletes no row of a Stratum table;
 - cannot change the Stratum tables, their policies or Stratum's functions, and cannot join `stratum_control`.
 
@@ -88,7 +88,7 @@ The SQL is the output of `bootstrapRolesSql()` from `@stratum-hq/lib`, so you ca
 - creates `stratum_control` (NOLOGIN) when it does not exist, and makes the admin login a member;
 - moves the Stratum tables and functions that the application login owns to the admin login. It never touches your application's tables;
 - revokes `CREATE` on the schema of the Stratum tables from `PUBLIC` and from the application login, so that only logins you grant it to by name can add objects there;
-- applies the control role through `stratum_apply_control_role()`, which migration 032 installs. This also resets row-level security on every Stratum table: it drops every policy on them, enables and forces RLS, and creates the canonical Stratum policies again, so a policy that a former owner changed, dropped or added is restored;
+- applies the control role through `stratum_apply_control_role()`, which migration 032 installs and migration 035 replaces. This also resets row-level security on every Stratum table: it drops every policy on them, enables and forces RLS, and creates the canonical Stratum policies again, so a policy that a former owner changed, dropped or added is restored;
 - removes the application login from the control role, revokes its privileges on the Stratum tables, and grants `SELECT` on the read list.
 
 Migration 032 runs the same integrity check before it applies the control role. When the check finds something, the migration still succeeds, but it warns with the list and leaves the control role unapplied until `stratum db roles --apply` runs on a clean schema.
@@ -115,7 +115,7 @@ The check never repairs anything itself: you decide what each object is. The err
 
 3. **Move functions and operators out of the Stratum schema.** For each function or operator the check names in the schema, drop it (`DROP FUNCTION <schema>.<name>(<argument types>);`, `DROP OPERATOR <schema>.<name> (<left type>, <right type>);`), or, if your application needs it, re-create it in a schema of your own (for example the application login's schema, below) and use it from there. Then make sure no login other than the admin login has `CREATE` on the Stratum schema: `REVOKE CREATE ON SCHEMA <schema> FROM <login>;`.
 
-4. **Restore a changed Stratum function.** Run its `CREATE OR REPLACE FUNCTION` statement again as the owner of the Stratum tables (or a superuser). The statement is in the migration file that creates the function last, in `node_modules/@stratum-hq/lib/dist/migrations/`: `update_updated_at_column` and `maintain_ancestry_ltree` in `001_init.sql`, `propagate_ancestry_ltree` in `024_propagate_ancestry_ltree.sql`, and `stratum_apply_control_role` in `032_control_role.sql`. The control role re-creates the other Stratum functions itself when it is applied. If you defined a function of the same name for your own tables, give yours another name.
+4. **Restore a changed Stratum function.** Run its `CREATE OR REPLACE FUNCTION` statement again as the owner of the Stratum tables (or a superuser). The statement is in the migration file that creates the function last, in `node_modules/@stratum-hq/lib/dist/migrations/`: `update_updated_at_column` and `maintain_ancestry_ltree` in `001_init.sql`, `propagate_ancestry_ltree` in `024_propagate_ancestry_ltree.sql`, and `stratum_apply_control_role` in `035_tenant_domains.sql`. The control role re-creates the other Stratum functions itself when it is applied. If you defined a function of the same name for your own tables, give yours another name.
 
 5. **Run `stratum db roles --apply` again.** It applies once nothing is left to report.
 

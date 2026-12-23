@@ -135,7 +135,7 @@ Migration 031 of `@stratum-hq/lib` adds the subtree policy to these Stratum tabl
 - `webhook_events` and `webhook_deliveries`
 - `tenants`, so a parent also reads the registry rows of its descendants
 
-Credential-bearing rows stay exact-tenant in every scope: `api_keys` rows, `webhooks` rows and `config_entries` rows with `sensitive = true`. An API key row holds a key hash, a webhook row holds a signing secret hash and a URL that can carry credentials, and a sensitive config row holds a secret value. Only the exact tenant reads them. `webhook_deliveries` is scoped through `webhook_events`, so a parent reads a descendant's delivery rows but not the webhook they belong to.
+Credential-bearing rows stay exact-tenant in every scope: `api_keys` rows, `webhooks` rows and `config_entries` rows with `sensitive = true`. `tenant_domains` rows also stay exact-tenant. An API key row holds a key hash, a webhook row holds a signing secret hash and a URL that can carry credentials, and a sensitive config row holds a secret value. Only the exact tenant reads them. `webhook_deliveries` is scoped through `webhook_events`, so a parent reads a descendant's delivery rows but not the webhook they belong to.
 
 For your own tables, ask `createPolicy` for the subtree policy:
 
