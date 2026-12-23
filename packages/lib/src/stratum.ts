@@ -895,9 +895,10 @@ export class Stratum {
   }
   async revokeConsent(tenantId: string, subjectId: string, purpose: string, audit?: AuditContext): Promise<boolean> {
     const result = await consentService.revokeConsent(this.pool, tenantId, subjectId, purpose);
-    if (audit) {
+    if (audit && result) {
       await auditService.createAuditEntry(
         this.pool, audit, "consent.revoked", "consent", purpose, tenantId,
+        null, { subject_id: subjectId, purpose } as Record<string, unknown>,
       );
     }
     return result;

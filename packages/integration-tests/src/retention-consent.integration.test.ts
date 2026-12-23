@@ -122,6 +122,18 @@ describe("retention + consent (integration)", () => {
     expect(listed[0].revoked_at).not.toBeNull();
   });
 
+  it("audits a revocation with the subject and purpose, and only when a consent was revoked", async () => {
+    const t = await stratum.createTenant({ name: "T", slug: uniqueSlug("caud") });
+    const actor = { actor_id: "admin-1", actor_type: "system" as const };
+    await stratum.grantConsent(t.id, { subject_id: "subj-1", purpose: "marketing" });
+
+    expect(await stratum.revokeConsent(t.id, "someone-else", "marketing", actor)).toBe(false);
+    expect(await stratum.revokeConsent(t.id, "subj-1", "marketing", actor)).toBe(true);
+
+    const entries = await stratum.queryAuditLogs({ tenant_id: t.id, action: "consent.revoked", limit: 50 });
+    expect(entries.map((e) => e.after_state)).toEqual([{ subject_id: "subj-1", purpose: "marketing" }]);
+  });
+
   it("treats an expired consent as inactive via the expires_at > now() predicate", async () => {
     const t = await stratum.createTenant({
       name: "T",
