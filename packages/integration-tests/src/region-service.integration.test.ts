@@ -62,7 +62,7 @@ describe("region service against real Postgres (integration)", () => {
     await stratum.createRegion({ display_name: "First", slug });
     await expect(
       stratum.createRegion({ display_name: "Second", slug }),
-    ).rejects.toThrow(/duplicate key|unique/i);
+    ).rejects.toThrow(/already exists/i);
   });
 
   it("getRegion throws for an unknown id", async () => {

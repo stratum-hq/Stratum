@@ -1,6 +1,7 @@
 import pg from "pg";
 import { withClient, withTransaction } from "../pool-helpers.js";
 import {
+  RegionAlreadyExistsError,
   RegionInUseError,
   RegionNotActiveError,
   RegionNotFoundError,
@@ -17,6 +18,11 @@ export async function createRegion(pool: pg.Pool, input: CreateRegionInput): Pro
       [input.display_name, input.slug, input.control_plane_url ?? null, input.is_primary ?? false, input.status ?? "active", JSON.stringify(input.metadata ?? {})],
     );
     return res.rows[0] as Region;
+  }).catch((err: unknown) => {
+    if (err instanceof Error && (err as NodeJS.ErrnoException).code === "23505") {
+      throw new RegionAlreadyExistsError(input.slug);
+    }
+    throw err;
   });
 }
 

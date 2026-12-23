@@ -16,12 +16,14 @@ export enum ErrorCode {
   ISOLATION_STRATEGY_UNSUPPORTED = "ISOLATION_STRATEGY_UNSUPPORTED",
   PERMISSION_LOCKED = "PERMISSION_LOCKED",
   PERMISSION_NOT_FOUND = "PERMISSION_NOT_FOUND",
+  PERMISSION_ALREADY_EXISTS = "PERMISSION_ALREADY_EXISTS",
   PERMISSION_REVOCATION_DENIED = "PERMISSION_REVOCATION_DENIED",
   CONFIG_LOCKED = "CONFIG_LOCKED",
   CONFIG_NOT_FOUND = "CONFIG_NOT_FOUND",
   VALIDATION_ERROR = "VALIDATION_ERROR",
   UNAUTHORIZED = "UNAUTHORIZED",
   FORBIDDEN = "FORBIDDEN",
+  REGION_ALREADY_EXISTS = "REGION_ALREADY_EXISTS",
   REGION_IN_USE = "REGION_IN_USE",
   REGION_NOT_ACTIVE = "REGION_NOT_ACTIVE",
   WEBHOOK_NOT_FOUND = "WEBHOOK_NOT_FOUND",
@@ -249,6 +251,17 @@ export class PermissionNotFoundError extends StratumError {
   }
 }
 
+export class PermissionAlreadyExistsError extends StratumError {
+  constructor(tenantId: string, key: string) {
+    super(
+      ErrorCode.PERMISSION_ALREADY_EXISTS,
+      `Permission '${key}' already exists for tenant ${tenantId}`,
+      409,
+    );
+    this.name = "PermissionAlreadyExistsError";
+  }
+}
+
 export class PermissionRevocationDeniedError extends StratumError {
   constructor(key: string) {
     super(
@@ -301,6 +314,17 @@ export class ForbiddenError extends StratumError {
   constructor(message: string = "Access denied") {
     super(ErrorCode.FORBIDDEN, message, 403);
     this.name = "ForbiddenError";
+  }
+}
+
+export class RegionAlreadyExistsError extends StratumError {
+  constructor(slug: string) {
+    super(
+      ErrorCode.REGION_ALREADY_EXISTS,
+      `Region with slug '${slug}' already exists`,
+      409,
+    );
+    this.name = "RegionAlreadyExistsError";
   }
 }
 
