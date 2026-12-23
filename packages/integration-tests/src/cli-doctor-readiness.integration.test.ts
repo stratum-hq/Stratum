@@ -171,7 +171,9 @@ beforeAll(async () => {
 afterAll(async () => {
   await admin?.end();
   await su?.end();
-  await base.query(`DROP DATABASE IF EXISTS "${DB}" WITH (FORCE)`);
+  // Not WITH (FORCE): pool.end() returns before the server ends the sessions, and a
+  // terminated session is an uncaught error in the test process. DROP waits for them.
+  await base.query(`DROP DATABASE IF EXISTS "${DB}"`);
   for (const role of [APP, ADMIN, AUDITOR, ODD_LOGIN]) await dropRole(role);
   await base.end();
 });
@@ -543,7 +545,7 @@ describe("stratum doctor on Stratum in a schema other than public", () => {
   }, 120_000);
 
   afterAll(async () => {
-    await base.query(`DROP DATABASE IF EXISTS "${otherDb}" WITH (FORCE)`);
+    await base.query(`DROP DATABASE IF EXISTS "${otherDb}"`);
   });
 
   it("exits with 0 and says which checks of the public schema were not done", () => {

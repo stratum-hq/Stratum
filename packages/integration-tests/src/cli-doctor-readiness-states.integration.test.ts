@@ -220,8 +220,15 @@ async function setUpPublic(database: string, schema = "public"): Promise<void> {
   }
 }
 
-async function dropAll(): Promise<void> {
-  for (const database of [PUBLIC_DB, DB, OTHER_DB, COPY_DB]) await base.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+/**
+ * Drop the databases and roles of this test. `force` also ends the sessions that a
+ * stopped run left. Do not use it after pool.end(), which returns before the server
+ * ends the sessions: a terminated session is an uncaught error in the test process.
+ */
+async function dropAll(force: boolean): Promise<void> {
+  for (const database of [PUBLIC_DB, DB, OTHER_DB, COPY_DB]) {
+    await base.query(`DROP DATABASE IF EXISTS "${database}"${force ? " WITH (FORCE)" : ""}`);
+  }
   for (const role of ROLES) {
     const exists = await base.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [role]);
     if (exists.rows.length > 0) await base.query(`DROP OWNED BY "${role}"; DROP ROLE "${role}"`);
@@ -232,7 +239,7 @@ beforeAll(async () => {
   base = new pg.Client({ connectionString: BASE_URL });
   await base.connect();
   control = await controlRoleName(base);
-  await dropAll();
+  await dropAll(true);
   for (const role of ROLES) {
     const kind = role === GROUP ? "NOLOGIN" : `LOGIN PASSWORD '${PASSWORD}'`;
     await base.query(`CREATE ROLE "${role}" ${kind} NOSUPERUSER NOBYPASSRLS`);
@@ -257,7 +264,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   for (const pool of [app, admin, su]) await pool?.end();
-  await dropAll();
+  await dropAll(false);
   await base.end();
 }, 60_000);
 
