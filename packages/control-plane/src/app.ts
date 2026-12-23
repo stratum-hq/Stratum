@@ -30,6 +30,9 @@ import { registerTelemetryHooks } from "./middleware/telemetry.js";
 import { config } from "./config.js";
 import { getAdminPool, getPool } from "./db/connection.js";
 
+/** How often the server looks for webhook deliveries that are due. */
+const WEBHOOK_DELIVERY_INTERVAL_MS = 30_000;
+
 /** Parse a duration string like "1 minute" into milliseconds. */
 function parseWindowForApp(window: string): number {
   const match = window.match(/^(\d+)\s*(second|minute|hour|day)s?$/i);
@@ -143,6 +146,20 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(createMaintenanceRoutes(stratum), { prefix: "/api/v1/maintenance" });
   await app.register(createConfigDiffRoutes(stratum), { prefix: "/api/v1/config" });
   await app.register(createAbacRoutes(stratum), { prefix: "/api/v1/tenants/:tenantId/abac-policies" });
+
+  // Picks up webhook deliveries that another or an earlier process left due.
+  const deliverDue = () => {
+    stratum.processWebhookDeliveries().catch((err: unknown) => {
+      app.log.warn(`Webhook delivery pass failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  };
+  let deliveryTimer: NodeJS.Timeout | undefined;
+  app.addHook("onListen", async () => {
+    deliverDue();
+    deliveryTimer = setInterval(deliverDue, WEBHOOK_DELIVERY_INTERVAL_MS);
+    deliveryTimer.unref();
+  });
+  app.addHook("onClose", async () => clearInterval(deliveryTimer));
 
   return app;
 }

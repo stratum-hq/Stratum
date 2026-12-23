@@ -68,6 +68,15 @@ const major = Number(process.env.PRISMA_MAJOR);
 const PrismaPg = major >= 7 ? require("@prisma/adapter-pg").PrismaPg : undefined;
 const [mode, url, a, b] = process.argv.slice(2);
 
+function rlsClient(url) {
+  const parsed = new URL(url);
+  const schema = parsed.searchParams.get("schema");
+  if (!PrismaPg) return new PrismaClient({ datasources: { db: { url } } });
+  parsed.searchParams.delete("schema");
+  parsed.searchParams.set("options", "-c search_path=" + schema);
+  return new PrismaClient({ adapter: new PrismaPg({ connectionString: parsed.toString() }, { schema }) });
+}
+
 async function useTenants(getClient, tenantOf) {
   await getClient(a).order.create({ data: { tenantId: tenantOf(a) } });
   await getClient(b).order.create({ data: { tenantId: tenantOf(b) } });
@@ -104,14 +113,39 @@ async function main() {
     const adapter = new DatabasePrismaAdapter({}, PrismaClient, url, options);
     seen = await useTenants((s) => adapter.getClient(s), (s) => s);
     await adapter.disconnectAll();
+  } else if (mode === "transactions") {
+    // a is the tenant, and b is the tenant that owns the seed row.
+    const prisma = rlsClient(url);
+    const db = prismaWithTenant(prisma, () => a, {});
+    const ids = async () => (await db.order.findMany({ orderBy: { id: "asc" } })).map((o) => o.id);
+    const order = (id, tenantId = a) => ({ data: { id, tenantId } });
+    const fails = (promise) => promise.then(() => { throw new Error("did not fail"); }, () => {});
+    seen = { before: await ids() };
+    await fails(db.$transaction(async (tx) => {
+      await tx.order.create(order("t1"));
+      throw new Error("abort");
+    }));
+    seen.callbackAborted = await ids();
+    await fails(db.$transaction([db.order.create(order("t2")), db.order.create(order("t2"))]));
+    seen.arrayFailed = await ids();
+    await fails(db.$transaction([db.order.create(order("t3")), db.order.create(order("t4", b))]));
+    seen.otherTenant = await ids();
+    const batch = await db.$transaction([
+      db.order.create(order("t5")),
+      db.order.count(),
+      db.$queryRaw\`SELECT id FROM orders WHERE id = \${"t5"}\`,
+      db.$queryRawUnsafe("SELECT id FROM orders WHERE id = $1", "b-seed"),
+    ]);
+    seen.arrayResults = [batch[0].id, String(batch[1]), ...batch[2].map((r) => r.id), ...batch[3].map((r) => r.id)];
+    seen.callbackResults = await db.$transaction(async (tx) => {
+      await tx.order.create(order("t6"));
+      return (await tx.order.findMany({ orderBy: { id: "asc" } })).map((o) => o.id);
+    });
+    seen.after = await ids();
+    await prisma.$disconnect();
   } else {
     // "rls": a and b are tenant IDs, and url names the schema of the RLS table.
-    const parsed = new URL(url);
-    const schema = parsed.searchParams.get("schema");
-    parsed.searchParams.delete("schema");
-    const prisma = PrismaPg
-      ? new PrismaClient({ adapter: new PrismaPg({ connectionString: parsed.toString() }, { schema }) })
-      : new PrismaClient({ datasources: { db: { url } } });
+    const prisma = rlsClient(url);
     const clients = { [a]: prismaWithTenant(prisma, () => a, {}), [b]: prismaWithTenant(prisma, () => b, {}) };
     seen = await useTenants((t) => clients[t], (t) => t);
     await prisma.$disconnect();
@@ -281,6 +315,18 @@ for (const { major, packages } of VERSIONS) {
       url.searchParams.set("schema", rlsSchema);
       const seen = check("rls", url.toString(), TENANT_A, TENANT_B);
       expect(seen).toEqual({ [TENANT_A]: [TENANT_A, TENANT_A], [TENANT_B]: [TENANT_B, TENANT_B] });
+
+      // Both forms of $transaction are one transaction of the tenant.
+      await admin.query(`DELETE FROM "${rlsSchema}".orders WHERE id NOT IN ('a-seed', 'b-seed')`);
+      expect(check("transactions", url.toString(), TENANT_A, TENANT_B)).toEqual({
+        before: ["a-seed"],
+        callbackAborted: ["a-seed"],
+        arrayFailed: ["a-seed"],
+        otherTenant: ["a-seed"],
+        arrayResults: ["t5", "2", "t5"],
+        callbackResults: ["a-seed", "t5", "t6"],
+        after: ["a-seed", "t5", "t6"],
+      });
     });
   });
 }

@@ -15,7 +15,7 @@ const SAFE_FLOORS: Record<string, string> = {
   "drizzle-orm": "0.45.2", // GHSA-gpj5-g38j-94v9
   "drizzle-kit": "0.31.11",
   express: "4.22.3", // body-parser, path-to-regexp, qs, send, cookie
-  fastify: "5.12.6", // every 4.x release is affected by fastify advisories
+  fastify: "5.12.10", // every 4.x release is affected by fastify advisories
   hono: "4.13.26",
   "@hono/node-server": "2.1.6",
   "@nestjs/core": "11.1.18", // GHSA-36xv-jgw5-4q75

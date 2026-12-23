@@ -112,7 +112,12 @@ export async function queryAuditLogs(
       values.push(query.to);
     }
     if (query.cursor !== undefined) {
-      conditions.push(`id < $${idx++}`);
+      // The keyset covers both sort columns: ids are random, so an id alone
+      // says nothing about the order. Purges delete the oldest entries first,
+      // so when the cursor's entry is gone, no older page is left either.
+      conditions.push(
+        `(created_at, id) < (SELECT c.created_at, c.id FROM audit_logs c WHERE c.id = $${idx++})`,
+      );
       values.push(query.cursor);
     }
 

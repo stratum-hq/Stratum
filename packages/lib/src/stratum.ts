@@ -844,6 +844,14 @@ export class Stratum {
   retryDelivery(deliveryId: string): Promise<boolean> {
     return eventService.retryDelivery(this.pool, deliveryId);
   }
+  /**
+   * Delivers every webhook delivery that is due. Retries run by themselves
+   * while the process lives; call this at startup and on a schedule to also
+   * pick up deliveries that a stopped process left behind.
+   */
+  processWebhookDeliveries(): Promise<void> {
+    return eventService.processDeliveries(this.pool);
+  }
   retryFailedDeliveries(tenantId?: string): Promise<number> {
     return eventService.retryFailedDeliveries(this.pool, tenantId);
   }

@@ -181,7 +181,8 @@ describe("queryAuditLogs", () => {
     });
 
     const [sql, params] = mockQuery.mock.calls[0];
-    expect(sql).toContain("id < $1");
+    expect(sql).toContain("(created_at, id) <");
+    expect(sql).toContain("c.id = $1");
     expect(params[0]).toBe("550e8400-e29b-41d4-a716-446655440000");
   });
 

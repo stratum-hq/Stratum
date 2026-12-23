@@ -19,6 +19,8 @@ const DELIVERY_BATCH_SIZE = 10;
  * delivery can take, so a row is only reclaimed if its worker died mid-flight.
  */
 const DELIVERY_LEASE_MS = 60_000;
+/** Puts a retry timer safely past next_retry_at, which the database clock sets. */
+const RETRY_TIMER_SLACK_MS = 100;
 
 /**
  * Reserved, private, loopback, link-local, and cloud-metadata ranges, plus the
@@ -524,6 +526,13 @@ async function deliverClaimed(pool: pg.Pool, claimed: ClaimedDelivery): Promise<
          WHERE id = $4 AND status = 'pending'`,
         [result.responseCode, result.error, nextRetryMs, delivery.id],
       );
+      // Retry on time without waiting for another event. unref: a pending
+      // retry must not keep the process alive.
+      setTimeout(() => {
+        processDeliveries(pool).catch(() => {
+          // Non-critical: the delivery stays pending for the next pass.
+        });
+      }, nextRetryMs + RETRY_TIMER_SLACK_MS).unref();
     }
   });
 }

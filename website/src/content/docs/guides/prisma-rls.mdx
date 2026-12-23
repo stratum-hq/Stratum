@@ -34,7 +34,7 @@ This breaks in several ways:
 
 ## The Stratum approach
 
-Stratum's Prisma adapter is a thin wrapper (under 40 lines) that uses `prisma.$extends` with `$allOperations` to wrap every query in a transaction. Before the query executes, it calls `set_config('app.current_tenant_id', tenantId, true)` to set the tenant context. PostgreSQL RLS policies handle the rest.
+Stratum's Prisma adapter is a thin wrapper that uses `prisma.$extends` with `$allOperations` to wrap every query in a transaction. Before the query executes, it calls `set_config('app.current_tenant_id', tenantId, true)` to set the tenant context. PostgreSQL RLS policies handle the rest.
 
 ```typescript
 import { PrismaClient } from "@prisma/client";
@@ -197,8 +197,8 @@ npx prisma generate
 ### 4. Install dependencies
 
 ```bash
-npm install @stratum-hq/lib @stratum-hq/db-adapters pg @prisma/client jsonwebtoken
-npm install -D prisma @types/pg @types/jsonwebtoken
+npm install @stratum-hq/lib @stratum-hq/db-adapters pg @prisma/client@7 jsonwebtoken
+npm install -D prisma@7 @types/pg @types/jsonwebtoken
 ```
 
 ### 5. Express app with tenant middleware
@@ -377,6 +377,17 @@ The Prisma adapter is intentionally minimal. Here is what it does on every query
 6. Commits the transaction
 
 The `true` argument to `set_config` makes the value transaction-local, so it is automatically cleaned up when the transaction ends. There is no risk of tenant context leaking between requests in a connection pool.
+
+### Transactions
+
+`tenantPrisma.$transaction()` sets the tenant once and runs all of its operations in one transaction, so a failure rolls back every write. Both the callback form and the array form work. The array form has a time limit of 60 seconds; pass `{ timeout }` in milliseconds to change it.
+
+```typescript
+await tenantPrisma.$transaction(async (tx) => {
+  const order = await tx.order.create({ data: { tenantId, total: 100 } });
+  await tx.payment.create({ data: { tenantId, orderId: order.id } });
+});
+```
 
 <Aside type="note">
   The adapter does not create RLS policies. It only sets the session variable that

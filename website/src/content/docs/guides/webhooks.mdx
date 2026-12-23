@@ -143,6 +143,8 @@ Stratum reads the subscription and the `active` flag of a webhook when it create
 
 A delivery fails on a non-2xx response or a network error. Stratum makes up to 5 attempts. After a failed attempt `n`, it waits `n² × 5` seconds before the next one (5, 20, 45 and 80 seconds). A delivery that fails its fifth attempt is marked `failed` and lands in the [dead-letter queue](#dead-letter-queue).
 
+The control plane server also looks for due deliveries when it starts and every 30 seconds, so a restart does not lose a retry. If you use `@stratum-hq/lib` without the server, call [`processWebhookDeliveries()`](/packages/lib/#webhook-deliveries-dlq) at startup and on a schedule.
+
 ## Testing webhooks
 
 Send a test event to verify your endpoint:
