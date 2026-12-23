@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { StratumClient } from "../client.js";
 
 const make = (apiKey: unknown) =>
@@ -35,5 +35,16 @@ describe("the apiKey option of StratumClient", () => {
     expect(message).toBe("apiKey must be a string that is valid as an HTTP header value");
     expect(cause).toBeUndefined();
     expect(stack).not.toContain("secret");
+  });
+});
+
+describe("the apiKey option where Headers is not defined", () => {
+  it("accepts the value without a check", () => {
+    vi.stubGlobal("Headers", undefined);
+    try {
+      expect(() => make("sk_live_your_key")).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

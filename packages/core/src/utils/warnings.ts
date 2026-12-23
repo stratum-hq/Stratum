@@ -15,7 +15,7 @@ function nodeProcess(): WarningProcess | undefined {
 
 /**
  * Emits one Node.js `DeprecationWarning` for each code in the life of a process.
- * It does nothing where `process.emitWarning` does not exist.
+ * It does nothing where `process.emitWarning` does not exist or throws.
  *
  * @param code A code that starts with `STRATUM_`, so that a user can filter it.
  * @param message The text of the warning. It must not contain a secret or a tenant ID.
@@ -27,7 +27,11 @@ export function warnDeprecated(code: string, message: string): void {
   const emitted = (registry[REGISTRY] ??= new Set<string>());
   if (emitted.has(code)) return;
   emitted.add(code);
-  proc.emitWarning(message, { type: "DeprecationWarning", code });
+  try {
+    proc.emitWarning(message, { type: "DeprecationWarning", code });
+  } catch {
+    // Some edge sandboxes define emitWarning and throw from it. A warning must not fail the caller.
+  }
 }
 
 /** Warns when the Node.js version is below 22.12, the lowest version that 2.0 supports. */

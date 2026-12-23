@@ -52,8 +52,10 @@ function validTimeoutMs(value: number): number {
 /**
  * Return `value`, or throw a `TypeError` when `fetch` cannot send it as a header value.
  * The runtime decides, so the client accepts each value that `fetch` accepts.
+ * A runtime without `Headers` gets no check.
  */
 function validApiKey(value: string): string {
+  if (typeof Headers === "undefined") return value;
   try {
     new Headers({ "X-API-Key": value });
   } catch {
