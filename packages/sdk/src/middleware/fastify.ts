@@ -8,7 +8,7 @@ import { controlPlaneErrorResponse, tenantErrorResponse } from "./tenant-errors.
 
 // Minimal structural types for the Fastify surface this plugin touches, so the
 // SDK does not take a hard dependency on `fastify` types in its published API.
-type DoneFn = (err?: unknown) => void;
+type DoneFn = (err?: Error) => void;
 
 interface FastifyRequestLike {
   headers?: Record<string, string | string[] | undefined>;

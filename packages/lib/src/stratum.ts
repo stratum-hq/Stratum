@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import pg from "pg";
 import * as tenantService from "./services/tenant-service.js";
+import * as tenantDomainService from "./services/tenant-domain-service.js";
+import * as hostService from "./services/host-service.js";
 import * as configService from "./services/config-service.js";
 import * as permissionService from "./services/permission-service.js";
 import * as apiKeyService from "./services/api-key-service.js";
@@ -20,6 +22,7 @@ import { defaultLogger, type StratumLogger } from "./logger.js";
 import { getTenantContext, runWithTenantContext } from "@stratum-hq/sdk";
 import type {
   TenantNode,
+  TenantDomain,
   CreateTenantInput,
   UpdateTenantInput,
   PaginationInput,
@@ -745,6 +748,48 @@ export class Stratum {
   }
   listDormantKeys(dormantDays?: number): Promise<Array<{ id: string; tenant_id: string | null; name: string | null; last_used_at: Date | null; created_at: Date }>> {
     return apiKeyService.listDormantKeys(this.pool, dormantDays);
+  }
+
+  // Custom domain operations
+  async addTenantDomain(tenantId: string, domain: string, audit?: AuditContext): Promise<TenantDomain> {
+    const added = await tenantDomainService.addTenantDomain(this.pool, tenantId, domain);
+    if (audit) {
+      await auditService.createAuditEntry(
+        this.pool, audit, "tenant_domain.added", "tenant_domain", added.id, tenantId,
+        null, { domain: added.domain, verified_at: added.verified_at },
+      );
+    }
+    return added;
+  }
+  /** Sets the domain to verified. The caller checks the ownership of the domain before this call. */
+  async verifyTenantDomain(tenantId: string, domain: string, audit?: AuditContext): Promise<TenantDomain> {
+    const { domain: verified, changed } = await tenantDomainService.verifyTenantDomain(this.pool, tenantId, domain);
+    if (audit && changed) {
+      await auditService.createAuditEntry(
+        this.pool, audit, "tenant_domain.verified", "tenant_domain", verified.id, tenantId,
+        null, { domain: verified.domain, verified_at: verified.verified_at },
+      );
+    }
+    return verified;
+  }
+  async removeTenantDomain(tenantId: string, domain: string, audit?: AuditContext): Promise<void> {
+    const removed = await tenantDomainService.removeTenantDomain(this.pool, tenantId, domain);
+    if (audit) {
+      await auditService.createAuditEntry(
+        this.pool, audit, "tenant_domain.removed", "tenant_domain", removed.id, tenantId,
+        { domain: removed.domain, verified_at: removed.verified_at },
+      );
+    }
+  }
+  listTenantDomains(tenantId: string): Promise<TenantDomain[]> {
+    return tenantDomainService.listTenantDomains(this.pool, tenantId);
+  }
+  /**
+   * Returns the active or suspended tenant of a request host, or null.
+   * A host selects a tenant. It does not authenticate a user.
+   */
+  resolveTenantByHost(host: string, options?: { baseDomains?: string[] }): Promise<TenantNode | null> {
+    return hostService.resolveTenantByHost(this.pool, host, options);
   }
 
   // Webhook operations

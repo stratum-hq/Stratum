@@ -36,6 +36,38 @@
       }
     },
     "schemas": {
+      "TenantDomain": {
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "domain",
+          "verified_at",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "verified_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "Error": {
         "type": "object",
         "properties": {
@@ -210,7 +242,8 @@
           "config": { "type": "object", "additionalProperties": true },
           "permissions": { "type": "array", "items": { "$ref": "#/components/schemas/PermissionPolicy" } },
           "consent_records": { "type": "array", "items": { "$ref": "#/components/schemas/ConsentRecord" } },
-          "audit_logs": { "type": "array", "items": { "$ref": "#/components/schemas/AuditLogEntry" } }
+          "audit_logs": { "type": "array", "items": { "$ref": "#/components/schemas/AuditLogEntry" } },
+          "tenant_domains": { "type": "array", "items": { "$ref": "#/components/schemas/TenantDomain" } }
         },
         "required": ["tenant"]
       },
@@ -967,6 +1000,364 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tenants/by-host": {
+      "get": {
+        "tags": [
+          "Tenants"
+        ],
+        "summary": "Find a tenant by host",
+        "description": "Return the active or suspended tenant of a request host. A host selects a tenant and does not authenticate a user. Requires the read scope. The answer is 404 also for a tenant that the key does not reach.",
+        "operationId": "resolveTenantByHost",
+        "parameters": [
+          {
+            "name": "host",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "base_domain",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tenant"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR: no host, or a base domain that is not a domain name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "TENANT_NOT_FOUND: no tenant for this host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tenants/{id}/domains": {
+      "get": {
+        "tags": [
+          "Tenants"
+        ],
+        "summary": "List custom domains",
+        "description": "List the custom domains of a tenant in the order of the domain. Requires the read scope.",
+        "operationId": "listTenantDomains",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The domains",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TenantDomain"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "TENANT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Tenants"
+        ],
+        "summary": "Add a custom domain",
+        "description": "Add an unverified custom domain to a tenant. Requires the write scope.",
+        "operationId": "addTenantDomain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "domain"
+                ],
+                "properties": {
+                  "domain": {
+                    "type": "string",
+                    "maxLength": 254
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The unverified domain",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantDomain"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR: not a domain name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "TENANT_SUSPENDED, or FORBIDDEN: the key does not reach the tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "TENANT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "TENANT_ARCHIVED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "TENANT_DOMAIN_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tenants/{id}/domains/{domain}/verify": {
+      "post": {
+        "tags": [
+          "Tenants"
+        ],
+        "summary": "Verify a custom domain",
+        "description": "Set a custom domain to verified. Requires a global API key with the admin scope. The caller checks the ownership of the domain before this call.",
+        "operationId": "verifyTenantDomain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 254
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The verified domain",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantDomain"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR: not a domain name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "TENANT_SUSPENDED, or FORBIDDEN: the key is not a global key with the admin scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "TENANT_DOMAIN_NOT_FOUND or TENANT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "TENANT_ARCHIVED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "TENANT_DOMAIN_CONFLICT: verified for another tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tenants/{id}/domains/{domain}": {
+      "delete": {
+        "tags": [
+          "Tenants"
+        ],
+        "summary": "Remove a custom domain",
+        "description": "Remove a custom domain from a tenant. Requires the write scope.",
+        "operationId": "removeTenantDomain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 254
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "400": {
+            "description": "VALIDATION_ERROR: not a domain name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "TENANT_DOMAIN_NOT_FOUND or TENANT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }

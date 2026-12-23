@@ -2,7 +2,7 @@
 id: tenant-by-host
 feature: Tenant lookup by host
 epic: "Epic 1: Tenant lookup by host"
-status: issued
+status: built
 issues: [662, 663, 664, 665, 666, 667]
 mockups: []
 ---
@@ -143,12 +143,16 @@ Host name syntax: RFC 1123 section 2.1, <https://www.rfc-editor.org/rfc/rfc1123#
 
 ## Edge cases & failures
 
-- The same tenant adds the same domain again: `ConflictError`, HTTP 409.
-- A second tenant verifies a domain that is verified for a first tenant: `ConflictError`, HTTP 409. The error does not name the first tenant.
+- The same tenant adds the same domain again: `TenantDomainConflictError`, HTTP 409.
+- A second tenant verifies a domain that is verified for a first tenant: `TenantDomainConflictError`, HTTP 409. The error does not name the first tenant.
 - Two tenants verify the same domain at the same time: one succeeds, one gets the conflict.
 - `by-host` finds a tenant outside the scope of the key: HTTP 404, the same body as for an unknown host.
 - `hostResolver` gets `null` from the control plane: the middleware continues with its next resolver.
 - `hostResolver` cannot reach the control plane: the middleware reports the error. It does not continue as if the host is unknown.
+- The tenant does not have the domain: `TenantDomainNotFoundError`, HTTP 404.
+- A pending, suspended or archived tenant adds or verifies a domain: the existing errors for the status of the tenant, as for webhooks.
+- A key with a tenant scope uses an unknown tenant ID: HTTP 403, as on the other routes.
+- A slug that ends with `_` has no valid subdomain. The docs page says this.
 - `by-host` must not match the route `/api/v1/tenants/:id`.
 
 ## Acceptance criteria

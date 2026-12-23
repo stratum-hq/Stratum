@@ -19,6 +19,7 @@ import { createConsentRoutes } from "../routes/consent.js";
 import { createRoleRoutes } from "../routes/roles.js";
 import { createConfigDiffRoutes } from "../routes/config-diff.js";
 import { createAbacRoutes } from "../routes/abac.js";
+import { createTenantDomainRoutes } from "../routes/tenant-domains.js";
 import { createMockStratum } from "./test-helpers.js";
 
 /**
@@ -177,6 +178,11 @@ const METHODS = [
   "grantConsent",
   "listConsent",
   "revokeConsent",
+  "addTenantDomain",
+  "verifyTenantDomain",
+  "removeTenantDomain",
+  "listTenantDomains",
+  "resolveTenantByHost",
 ] as const;
 
 type MockMap = Record<string, ReturnType<typeof vi.fn>>;
@@ -245,6 +251,10 @@ function wireStratum(): { stratum: Stratum; m: MockMap } {
     tenant_id: id === AUDIT_B ? B : A,
   }));
 
+  // Domains: the host of B resolves to B.
+  m.listTenantDomains.mockResolvedValue([]);
+  m.resolveTenantByHost.mockResolvedValue({ id: B, ancestry_path: "/", status: "active" });
+
   // API keys.
   m.createApiKey.mockResolvedValue({ id: "k", key: "sk_x" });
   m.listApiKeys.mockResolvedValue([]);
@@ -268,6 +278,7 @@ async function buildApp(stratum: Stratum): Promise<FastifyInstance> {
   const noopRedisHealth = async () => "not_configured" as const;
   await app.register(healthRoutes(noopRedisHealth));
   await app.register(createTenantRoutes(stratum), { prefix: "/api/v1/tenants" });
+  await app.register(createTenantDomainRoutes(stratum), { prefix: "/api/v1/tenants" });
   await app.register(createConfigRoutes(stratum), {
     prefix: "/api/v1/tenants/:id/config",
   });
@@ -327,6 +338,57 @@ interface Cell {
 }
 
 const MATRIX: Cell[] = [
+  {
+    id: "b2-list-sibling-domain",
+    boundary: 2,
+    desc: "A1 key cannot list the domains of its sibling A2",
+    actor: KEY_A1,
+    method: "GET",
+    url: `/api/v1/tenants/${A2}/domains`,
+    expect: "deny",
+    guarded: "listTenantDomains",
+  },
+  {
+    id: "b2-add-sibling-domain",
+    boundary: 2,
+    desc: "A1 key cannot add a domain to its sibling A2",
+    actor: KEY_A1,
+    method: "POST",
+    url: `/api/v1/tenants/${A2}/domains`,
+    body: { domain: "acme.com" },
+    expect: "deny",
+    guarded: "addTenantDomain",
+  },
+  {
+    id: "b2-verify-sibling-domain",
+    boundary: 2,
+    desc: "A1 key cannot verify a domain of its sibling A2",
+    actor: KEY_A1,
+    method: "POST",
+    url: `/api/v1/tenants/${A2}/domains/acme.com/verify`,
+    expect: "deny",
+    guarded: "verifyTenantDomain",
+  },
+  {
+    id: "b2-remove-sibling-domain",
+    boundary: 2,
+    desc: "A1 key cannot remove a domain of its sibling A2",
+    actor: KEY_A1,
+    method: "DELETE",
+    url: `/api/v1/tenants/${A2}/domains/acme.com`,
+    expect: "deny",
+    guarded: "removeTenantDomain",
+  },
+  {
+    id: "b1-host-of-foreign-tenant",
+    boundary: 1,
+    desc: "A key sees the host of B as unknown (masked)",
+    actor: KEY_A,
+    method: "GET",
+    url: `/api/v1/tenants/by-host?host=b.example.com`,
+    expect: "deny",
+    status: 404,
+  },
   // ================= Boundary 1: MSP-to-MSP (root A key -> root B) ==========
   {
     id: "b1-read-config",

@@ -2,9 +2,10 @@ import { describe, it, expect, vi } from "vitest";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { bootstrapRolesSql, integrityChecksPlpgsql, APP_READ_TABLES, STRATUM_FUNCTION_BODY_MD5 } from "../role-model.js";
+import { bootstrapRolesSql, integrityChecksPlpgsql, APP_READ_TABLES, STRATUM_FUNCTION_BODY_MD5, SUPERSEDED_FUNCTION_BODY_MD5 } from "../role-model.js";
 import { migrationSql, setApplyControlRole, STRATUM_CONTROL_ROLE } from "../migration-sql.js";
 import * as lib from "../index.js";
+import { newestControlRoleMigration } from "./newest-control-role-migration.js";
 
 describe("bootstrapRolesSql", () => {
   it("creates the default control role and grants it the schema when called without options", () => {
@@ -82,9 +83,17 @@ describe("the integrity check of bootstrapRolesSql", () => {
     expect(crypto.createHash("md5").update(lastBody(name)).digest("hex")).toBe(STRATUM_FUNCTION_BODY_MD5[name]);
   });
 
-  it("is the check migration 032 runs before it applies the control role, statement for statement", () => {
+  it("accepts the body of stratum_apply_control_role that migration 032 gave it", () => {
     const sql032 = fs.readFileSync(path.resolve(__dirname, "../migrations/032_control_role.sql"), "utf8");
-    const control = sql032.slice(sql032.indexOf("DO $control$"));
+    const body = sql032.match(/AS \$apply\$([\s\S]*?)\$apply\$;/)![1];
+    const md5 = crypto.createHash("md5").update(body).digest("hex");
+    expect(SUPERSEDED_FUNCTION_BODY_MD5.stratum_apply_control_role).toContain(md5);
+    expect(integrityChecksPlpgsql()).toContain(md5);
+  });
+
+  it("is the check the newest migration runs before it applies the control role, statement for statement", () => {
+    const sql = newestControlRoleMigration();
+    const control = sql.slice(sql.indexOf("DO $control$"));
     expect(control).toContain(integrityChecksPlpgsql());
     expect(control.indexOf(integrityChecksPlpgsql())).toBeLessThan(control.indexOf("EXECUTE pg_catalog.format('SELECT %I.stratum_apply_control_role"));
     expect(bootstrapRolesSql()).toContain(integrityChecksPlpgsql());

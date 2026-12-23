@@ -34,6 +34,8 @@ const PASSWORD = "rc_pw";
 // Overrides a stratum.control_role that PGOPTIONS may set for the whole run.
 const CONTROL_OPTION = `-c stratum.control_role=${CONTROL}`;
 const MIGRATION_032 = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../lib/src/migrations/032_control_role.sql");
+// The newest definition of stratum_apply_control_role(), which a run of 032 replaces.
+const MIGRATION_035 = path.resolve(path.dirname(MIGRATION_032), "035_tenant_domains.sql");
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../cli/dist/index.js");
 const SUPERUSER = decodeURIComponent(new URL(BASE_URL).username);
 
@@ -140,7 +142,10 @@ describe("the control-role opt-in of migration 032", () => {
     expect(await isMember(OWNER)).toBe(false);
     await su.query(`ALTER ROLE "${OWNER}" IN DATABASE "${DB}" SET stratum.apply_control_role = 'on'`);
     try {
-      await withPools([ownerUrl], (owner) => owner.query(fs.readFileSync(MIGRATION_032, "utf8")));
+      await withPools([ownerUrl], async (owner) => {
+        await owner.query(fs.readFileSync(MIGRATION_032, "utf8"));
+        await owner.query(fs.readFileSync(MIGRATION_035, "utf8"));
+      });
     } finally {
       await su.query(`ALTER ROLE "${OWNER}" IN DATABASE "${DB}" RESET stratum.apply_control_role`);
     }
@@ -206,6 +211,7 @@ describe("migration 032 run again", () => {
     client.on("notice", (n) => notices.push(n.message ?? ""));
     try {
       await client.query(fs.readFileSync(MIGRATION_032, "utf8"));
+      await client.query(fs.readFileSync(MIGRATION_035, "utf8"));
     } finally {
       client.release();
       await suDb.query("DROP TRIGGER rc_touch ON public.tenants; DROP FUNCTION public.rc_touch()");

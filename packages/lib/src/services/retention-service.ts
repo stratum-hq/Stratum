@@ -140,7 +140,8 @@ export async function purgeTenant(
     // Audit logs
     await client.query(`DELETE FROM audit_logs WHERE tenant_id = $1 OR (resource_type = 'tenant' AND resource_id = $1::text)`, [tenantId]);
 
-    // Finally, the tenant itself
+    // Finally, the tenant itself. ON DELETE CASCADE removes its custom domains, so
+    // purge also works on a database without migration 035 or its privileges.
     await client.query(`DELETE FROM tenants WHERE id = $1`, [tenantId]);
 
     if (ownsStorage(tenant, "SCHEMA_PER_TENANT")) {
@@ -184,6 +185,7 @@ export async function exportTenantData(
       `SELECT pr.* FROM principal_roles pr JOIN roles r ON pr.role_id = r.id WHERE r.tenant_id = $1`,
       [tenantId],
     );
+    const tenantDomains = await client.query(`SELECT * FROM tenant_domains WHERE tenant_id = $1`, [tenantId]);
 
     return {
       tenant: tenant.rows[0] ?? null,
@@ -201,6 +203,7 @@ export async function exportTenantData(
       abac_policies: abacPolicies.rows,
       roles: roles.rows,
       principal_roles: principalRoles.rows,
+      tenant_domains: tenantDomains.rows,
     };
   });
 }

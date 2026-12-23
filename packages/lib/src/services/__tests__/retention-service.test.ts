@@ -70,7 +70,7 @@ describe("purgeTenant", () => {
       .mockResolvedValueOnce({ rows: [tenantRow] })
       // Query 2: child count check
       .mockResolvedValueOnce({ rows: [{ count: 0 }] })
-      // Queries 3-13: deletes in FK order
+      // Queries 3-14: deletes in FK order
       .mockResolvedValue({ rowCount: 0 });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
@@ -94,7 +94,7 @@ describe("purgeTenant", () => {
     expect(mockQuery.mock.calls[5][0]).toContain("api_keys");
     expect(mockQuery.mock.calls[6][0]).toContain("roles");
     // Last delete is the tenant itself
-    expect(mockQuery.mock.calls[12][0]).toContain("tenants");
+    expect(mockQuery.mock.calls[12][0]).toContain("DELETE FROM tenants");
     // Verify tenant_id parameter
     expect(mockQuery.mock.calls[2][1]).toEqual(["tenant-123"]);
   });
@@ -131,6 +131,7 @@ describe("exportTenantData", () => {
     expect(result.webhook_deliveries).toEqual([]);
     expect(result.audit_logs).toEqual([]);
     expect(result.consent_records).toEqual([]);
+    expect(result.tenant_domains).toEqual([]);
   });
 
   it("returns null tenant when not found", async () => {
@@ -145,9 +146,9 @@ describe("exportTenantData", () => {
     const result = await retentionService.exportTenantData(pool, "nonexistent");
 
     expect(result.tenant).toBeNull();
-    // 13 queries: tenant, config, permissions, api_keys, webhooks,
+    // 14 queries: tenant, config, permissions, api_keys, webhooks,
     // webhook_events, webhook_deliveries, audit_logs, consent_records,
-    // usage_events, abac_policies, roles, principal_roles
-    expect(mockQuery).toHaveBeenCalledTimes(13);
+    // usage_events, abac_policies, roles, principal_roles, tenant_domains
+    expect(mockQuery).toHaveBeenCalledTimes(14);
   });
 });
