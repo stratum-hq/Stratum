@@ -94,6 +94,7 @@ Only terminal output. Each check prints one line with a status (`pass`, `warn` o
 | Node.js version | Node.js is older than 22.12 | Upgrade Node.js |
 
 - A check that cannot run, for example without the admin login, fails with `--target 2.0`. It never reports a pass.
+- Legacy key hashes: when an active key has a legacy hash and `STRATUM_API_KEY_HMAC_SECRET` is not set, the check cannot decide, so it fails. The action is to set the variable to the value of the application.
 - The checks cover each schema that contains Stratum tables. The output names the schema.
 - The checks for the policies cover all schemas of the database.
 - These checks and the preconditions of [2.0 schema](03-schema.md) use the same conditions. If the checks pass, the 2.0 migration does not refuse the database.
