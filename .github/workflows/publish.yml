@@ -45,6 +45,24 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+      # The publish job gets these files only. It runs no install and no build,
+      # so a development dependency never runs where a publish token can be made.
+      - name: Pack the public packages
+        run: |
+          mkdir tarballs
+          for pkg in packages/*/; do
+            if [ "$(node -p "require('./$pkg/package.json').private || false")" != "true" ]; then
+              npm pack "./$pkg" --ignore-scripts --pack-destination tarballs
+            fi
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tarballs
+          path: tarballs/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
   test:
     name: Test
     needs: build
@@ -78,9 +96,19 @@ jobs:
       - run: npm run build
       - run: npm test
 
+  integration:
+    name: Integration tests
+    needs: guard
+    uses: ./.github/workflows/ci-integration.yml
+
+  mongo-integration:
+    name: MongoDB integration tests
+    needs: guard
+    uses: ./.github/workflows/ci-mongo-integration.yml
+
   publish:
     name: Publish
-    needs: test
+    needs: [build, test, integration, mongo-integration]
     # Requires manual approval from a required reviewer on the `publish`
     # environment before any npm publish runs (arms #174).
     environment: publish
@@ -89,46 +117,40 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tarballs
+          path: tarballs
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
           registry-url: "https://registry.npmjs.org"
-          cache: "npm"
 
-      # Trusted publishing (OIDC) needs npm >= 11.5. Pin the 11.x line: npm@latest is
-      # now 12.x which requires Node 22+, and this job runs Node 20.
-      - run: npm install -g npm@^11.5.0
+      # Trusted publishing (OIDC) needs npm >= 11.5, and npm 12 needs Node 22+.
+      # An exact version, so that a new npm release cannot change this job.
+      - run: npm install -g npm@11.21.3 --ignore-scripts
 
-      - run: npm ci
-      - run: npm run build
       - name: Publish packages (skip already-published versions)
         run: |
           failed=0
-          for pkg in packages/*/; do
-            if [ -f "$pkg/package.json" ]; then
-              name=$(node -p "require('./$pkg/package.json').name")
-              version=$(node -p "require('./$pkg/package.json').version")
-              is_private=$(node -p "require('./$pkg/package.json').private || false")
-              if [ "$is_private" = "true" ]; then
-                echo "⏭️  $name (private, skipping)"
-                continue
+          for file in ./tarballs/*.tgz; do
+            manifest=$(tar -xOzf "$file" package/package.json)
+            name=$(node -p "JSON.parse(process.argv[1]).name" "$manifest")
+            version=$(node -p "JSON.parse(process.argv[1]).version" "$manifest")
+            # npm refuses a prerelease version without a tag, and `latest` must not move to one.
+            tag_args=()
+            case "$version" in *-*) tag_args=(--tag next) ;; esac
+            output=$(npm publish "$file" --ignore-scripts --access public "${tag_args[@]}" 2>&1) && {
+              echo "✅ $name@$version published"
+            } || {
+              if echo "$output" | grep -q "You cannot publish over the previously published"; then
+                echo "⏭️  $name@$version already published, skipping"
+              else
+                echo "❌ $name@$version failed to publish"
+                echo "$output"
+                failed=1
               fi
-              # npm refuses a prerelease version without a tag, and `latest` must not move to one.
-              tag_args=()
-              case "$version" in *-*) tag_args=(--tag next) ;; esac
-              output=$(cd "$pkg" && npm publish --access public "${tag_args[@]}" 2>&1) && {
-                echo "✅ $name@$version published"
-              } || {
-                if echo "$output" | grep -q "You cannot publish over the previously published"; then
-                  echo "⏭️  $name@$version already published, skipping"
-                else
-                  echo "❌ $name@$version failed to publish"
-                  echo "$output"
-                  failed=1
-                fi
-              }
-            fi
+            }
           done
           exit $failed
