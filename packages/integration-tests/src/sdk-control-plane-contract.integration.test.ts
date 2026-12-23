@@ -503,6 +503,36 @@ describe("SDK against the real control plane (integration)", () => {
       }
     });
   });
+
+  it("gives each form of a host the same answer with and without the cache of hostResolver", async () => {
+    await stratum.addTenantDomain(childId, "cached.example.com");
+    await stratum.verifyTenantDomain(childId, "cached.example.com");
+    const client = await operatorClient();
+    const cached = hostResolver(client, { cache: { ttlMs: 60_000 } });
+    const uncached = hostResolver(client, { cache: { enabled: false } });
+    const resolve = (resolver: typeof cached, host: string) => resolver.resolve({ headers: { host } });
+
+    for (const host of [
+      "cached.example.com",
+      "CACHED.Example.com:443",
+      "cached.example.com.",
+      "cached.example.com.:80",
+      "cached.example.com:",
+      "cached.example.com..",
+      "cached.example.com:80.",
+      "cached.example.com:80:90",
+      "cached.example.com\0",
+      " cached.example.com",
+      "cached.example.com.evil.com",
+      "cached.exampl\u00e9.com",
+    ]) {
+      expect([host, await resolve(cached, host)]).toEqual([host, await resolve(uncached, host)]);
+    }
+
+    await stratum.removeTenantDomain(childId, "cached.example.com");
+    expect(await resolve(cached, "cached.example.com")).toBe(childId);
+    expect(await resolve(uncached, "cached.example.com")).toBeNull();
+  });
 });
 
 /** Run the Express middleware for one tenant and return the status it sent, if any. */
