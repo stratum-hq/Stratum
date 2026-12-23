@@ -105,7 +105,7 @@ stratum.initialize(): Promise<void>
 
 Call `initialize()` once before using any other method. When `autoMigrate` is enabled it runs migrations (with an advisory lock so concurrent calls are safe); with `autoMigrate: false` it is a cheap no-op that still marks the instance ready. It is safe to call concurrently; every caller awaits the same promise. Set `enforceRls: true` in every deployment other than development and test so `initialize()` and migrations refuse to run under a `BYPASSRLS` role. The role is checked on every `initialize()`, with or without `autoMigrate`, and on every `migrate()` call, not only when a migration is applied. `initialize()` logs a warning when `autoMigrate` is on and `enforceRls` is off there.
 
-`migrate()` and `migrateAllSchemas()` make no change to a schema that has a 2.0 migration, which is a name in `_migrations` that starts with a number of 100 or higher. They give no error and log one line for each such schema, so an application on 1.11 or a later 1.x release does not change a 2.0 schema. `migrateAllSchemas()` lists such a schema in `succeeded`. `is20Schema(db, schema)` reports whether a schema has a 2.0 migration.
+`migrate()` and `migrateAllSchemas()` make no change to a schema that has a 2.0 migration, which is a name in `_migrations` that starts with three digits from 100 to 999 and an underscore, such as `100_`. Names of another form, such as `20240101_init.sql`, do not count. They give no error and log one line for each such schema, so an application on 1.11 or a later 1.x release does not change a 2.0 schema. `migrateAllSchemas()` lists such a schema in `succeeded`. `is20Schema(db, schema)` reports whether a schema has a 2.0 migration.
 
 ## API reference
 
@@ -518,6 +518,9 @@ import {
   APP_READ_TABLES,     // readonly string[]: the Stratum tables the application login may read
   bootstrapRolesSql,   // bootstrapRolesSql({ adminRole?, appRole?, controlRole?, schema? }): role setup SQL
   inspectRoleModel,    // inspectRoleModel({ appPool?, adminPool? }): the role-model checks as data
+  adminLoginIssues,    // adminLoginIssues(pool, controlRole): why the login cannot act as the control plane
+  stratumSchemas,      // stratumSchemas(client): the schemas that have Stratum tables
+  migrationNames,      // migrationNames(): the migrations of this release
   runScopedJob,        // runScopedJob(pool, tenantId, fn): tenant-scoped background job
   verifyWebhookSignature,
   signWebhookPayload,

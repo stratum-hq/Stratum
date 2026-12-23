@@ -12,6 +12,7 @@ export function printHelp(): void {
                                   (exits 1 when a check fails)
     doctor                        Deep diagnostic: RLS, indexes, stale keys, tree depth
                                   (exits 1 when a check fails)
+    doctor --target 2.0           Also fail on each check that 2.0 needs
     scan                          Scan database for tables needing tenant isolation
     scan --generate               Write migration SQL for unmigrated tables to stdout
                                   (the report goes to stderr)
@@ -59,6 +60,8 @@ export function printHelp(): void {
     --force                       Overwrite existing files
     --generate, -g                Output migration SQL (scan command)
     --exclude <tables>            Comma-separated tables to skip (scan command)
+    --target <version>            Fail when the database is not ready for that version
+                                  (doctor command; valid value: 2.0)
     --depth-warning <n>           Tree depth above which doctor warns (doctor command;
                                   default: STRATUM_DOCTOR_DEPTH_WARNING env or 20)
     --cp-port <port>              Control plane port (playground command; default: 3001)
@@ -85,6 +88,7 @@ export function printHelp(): void {
     $ stratum db roles --admin-role stratum_admin --app-role stratum_app
     $ stratum db roles --apply --admin-role stratum_admin --app-role stratum_app -d <superuser url>
     $ stratum db lock --admin-database-url postgres://stratum_admin:...@host/db
+    $ stratum doctor --target 2.0 --admin-database-url postgres://stratum_admin:...@host/db
     $ stratum scaffold express --out src/middleware
     $ stratum scaffold nextjs
     $ stratum scaffold react --out src/providers
