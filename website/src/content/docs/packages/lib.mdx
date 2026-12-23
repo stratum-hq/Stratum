@@ -227,6 +227,8 @@ stratum.resolveTenantByHost(host, { baseDomains? }): Promise<TenantNode | null>
 
 A host selects a tenant. It does not authenticate a user. Check the user in the usual way, and check that the user can access the tenant.
 
+The guide [Tenant by host](/guides/tenant-by-host/) shows the full setup with the membership check.
+
 ```typescript
 const tenant = await stratum.resolveTenantByHost(req.headers.host ?? "", {
   baseDomains: ["example.app"],
