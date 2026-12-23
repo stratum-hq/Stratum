@@ -2,8 +2,8 @@
 id: role-model-only
 feature: Role model only
 epic: "Epic 4: Role model only"
-status: planned
-issues: []
+status: issued
+issues: [680, 681, 682, 683, 684]
 mockups: []
 ---
 

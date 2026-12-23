@@ -2,8 +2,8 @@
 id: tenant-by-host
 feature: Tenant lookup by host
 epic: "Epic 1: Tenant lookup by host"
-status: planned
-issues: []
+status: issued
+issues: [662, 663, 664, 665, 666, 667]
 mockups: []
 ---
 

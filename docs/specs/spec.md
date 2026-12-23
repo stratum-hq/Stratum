@@ -279,6 +279,101 @@ Risks:
 - **The 2.0 migration changes policies and triggers on live tables.** It takes exclusive locks. The upgrade tests and the preconditions in Epic 3 limit the risk.
 - **Peer packages publish new major versions before the release.** Epic 5 checks the ranges again at the release candidate.
 
+## Issue map
+
+| Epic | Issue | Sub-issues |
+|---|---|---|
+| Foundation | #649 | #657, #658, #659, #660, #661 |
+| Tenant lookup by host | #650 | #662, #663, #664, #665, #666, #667 |
+| Readiness and guides | #651 | #668, #669, #670, #671, #672, #673 |
+| 2.0 schema | #652 | #674, #675, #676, #677, #678, #679 |
+| Role model only | #653 | #680, #681, #682, #683, #684 |
+| Platforms | #654 | #685, #686, #687, #688, #689 |
+| Prisma and removed names | #655 | #690, #691, #692, #693 |
+| Release | #656 | #694, #695, #696, #697, #698 |
+
+| Requirement | Issues |
+|---|---|
+| FR-foundation-1 | #657 |
+| FR-foundation-2 | #658 |
+| FR-foundation-3 | #658 |
+| FR-foundation-4 | #658 |
+| FR-foundation-5 | #659 |
+| FR-foundation-6 | #660 |
+| FR-foundation-7 | #661 |
+| FR-foundation-8 | #661 |
+| FR-foundation-9 | #661 |
+| FR-tenant-by-host-1 | #662 |
+| FR-tenant-by-host-2 | #662 |
+| FR-tenant-by-host-3 | #662 |
+| FR-tenant-by-host-4 | #662 |
+| FR-tenant-by-host-5 | #662 |
+| FR-tenant-by-host-6 | #663 |
+| FR-tenant-by-host-7 | #663 |
+| FR-tenant-by-host-8 | #663 |
+| FR-tenant-by-host-9 | #665 |
+| FR-tenant-by-host-10 | #665 |
+| FR-tenant-by-host-11 | #666 |
+| FR-tenant-by-host-12 | #664 |
+| FR-tenant-by-host-13 | #664 |
+| FR-tenant-by-host-14 | #664 |
+| FR-tenant-by-host-15 | #667 |
+| FR-tenant-by-host-16 | #665 |
+| FR-tenant-by-host-17 | #666 |
+| FR-readiness-1 | #668 |
+| FR-readiness-2 | #669 |
+| FR-readiness-3 | #669 |
+| FR-readiness-4 | #669 |
+| FR-readiness-5 | #670 |
+| FR-readiness-6 | #672 |
+| FR-readiness-7 | #673 |
+| FR-readiness-8 | #673 |
+| FR-readiness-9 | #671 |
+| FR-schema-1 | #674 |
+| FR-schema-2 | #674 |
+| FR-schema-3 | #675, #676 |
+| FR-schema-4 | #677 |
+| FR-schema-5 | #675 |
+| FR-schema-6 | #677 |
+| FR-schema-7 | #675 |
+| FR-schema-8 | #675 |
+| FR-schema-9 | #676 |
+| FR-schema-10 | #676 |
+| FR-schema-11 | #676 |
+| FR-schema-12 | #676 |
+| FR-schema-13 | #678 |
+| FR-schema-14 | #679 |
+| FR-schema-15 | #678 |
+| FR-role-model-only-1 | #680 |
+| FR-role-model-only-2 | #680 |
+| FR-role-model-only-3 | #681 |
+| FR-role-model-only-4 | #681 |
+| FR-role-model-only-5 | #682 |
+| FR-role-model-only-6 | #683 |
+| FR-role-model-only-7 | #683 |
+| FR-role-model-only-8 | #682 |
+| FR-role-model-only-9 | #681 |
+| FR-role-model-only-10 | #684 |
+| FR-platforms-1 | #685 |
+| FR-platforms-2 | #685 |
+| FR-platforms-3 | #686 |
+| FR-platforms-4 | #687, #688, #689 |
+| FR-platforms-5 | #687, #688, #689 |
+| FR-prisma-and-names-1 | #690 |
+| FR-prisma-and-names-2 | #691 |
+| FR-prisma-and-names-3 | #692 |
+| FR-prisma-and-names-4 | #692, #693 |
+| FR-prisma-and-names-5 | #693 |
+| FR-release-1 | #694 |
+| FR-release-2 | #694 |
+| FR-release-3 | #695 |
+| FR-release-4 | #695 |
+| FR-release-5 | #696 |
+| FR-release-6 | #696 |
+| FR-release-7 | #697 |
+| FR-release-8 | #698 |
+| FR-release-9 | #698 |
+
 ## Changelog
 
 - 2026-12-23: first version, from the 2.0 plan that the maintainer approved on this date.

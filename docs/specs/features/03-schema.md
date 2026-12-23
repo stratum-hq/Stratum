@@ -2,8 +2,8 @@
 id: schema
 feature: 2.0 schema
 epic: "Epic 3: 2.0 schema"
-status: planned
-issues: []
+status: issued
+issues: [674, 675, 676, 677, 678, 679]
 mockups: []
 ---
 
