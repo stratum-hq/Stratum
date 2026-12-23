@@ -311,7 +311,16 @@ describe("Next.js presets", () => {
         const { compilerOptions } = JSON.parse(fs.readFileSync(path.join(dir, "tsconfig.json"), "utf8"));
         expect(compilerOptions.rootDir).toBeUndefined();
         expect(compilerOptions.moduleResolution).toBe("Bundler");
-        expect(fs.readFileSync(path.join(dir, "next.config.mjs"), "utf8")).toContain(NEXTJS_EXTERNALS);
+        // Knex and Sequelize require database drivers that the app does not install.
+        const externals =
+          preset.orm === "knex" || preset.orm === "sequelize"
+            ? NEXTJS_EXTERNALS.replace(/]$/, `, "${preset.orm}"]`)
+            : NEXTJS_EXTERNALS;
+        expect(fs.readFileSync(path.join(dir, "next.config.mjs"), "utf8")).toContain(externals);
+        // The bundler of Next.js does not resolve a `.js` specifier to a `.ts` file.
+        for (const file of fs.readdirSync(path.join(dir, "src")).filter((f) => f.endsWith(".ts"))) {
+          expect(fs.readFileSync(path.join(dir, "src", file), "utf8"), file).not.toMatch(/from "\.{1,2}\/[^"]+\.js"/);
+        }
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }

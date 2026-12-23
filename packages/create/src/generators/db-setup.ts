@@ -7,6 +7,17 @@ export interface DbSetupFile {
 }
 
 export function generateDbSetup(preset: StackPreset): DbSetupFile[] {
+  const files = ormSetup(preset);
+  if (preset.framework !== "nextjs") return files;
+  // The bundler of Next.js does not resolve a `.js` specifier to a `.ts` file.
+  // Node needs the `.js` in the other frameworks, so they keep it.
+  return files.map((file) => ({
+    ...file,
+    content: file.content.replace(/(from "\.{1,2}\/[^"]+)\.js"/g, '$1"'),
+  }));
+}
+
+function ormSetup(preset: StackPreset): DbSetupFile[] {
   switch (preset.orm) {
     case "prisma":
       return generatePrismaSetup(preset);

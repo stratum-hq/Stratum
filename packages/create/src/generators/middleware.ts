@@ -156,14 +156,17 @@ export default function RootLayout({ children }: { children: ReactNode }) {
  * examples/with-nextjs. Without it, `next build` fails as soon as the app
  * imports a module that uses @stratum-hq/lib or @stratum-hq/db-adapters.
  */
-export function nextjsConfig(): string {
+export function nextjsConfig(orm?: StackPreset["orm"]): string {
+  // Knex and Sequelize require the driver of each dialect, and an app installs
+  // only one. The bundler fails on the others, so the ORM stays external too.
+  const ormPackage = orm === "knex" || orm === "sequelize" ? `, "${orm}"` : "";
   return `// Keep these packages outside the Next.js bundle. @stratum-hq/lib reads its
 // migration files from its own directory. @stratum-hq/db-adapters imports
 // drizzle-orm, an optional peer that the bundler cannot find when the
 // application does not install it. One copy of @stratum-hq/sdk holds the
 // tenant context for the application and for the library.
 const nextConfig = {
-  serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"],
+  serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"${ormPackage}],
 };
 
 export default nextConfig;
@@ -177,7 +180,7 @@ export function generateMiddleware(projectName: string, preset: StackPreset): Mi
     case "fastify":
       return generateFastifyMiddleware(projectName);
     case "nextjs":
-      return generateNextjsMiddleware(projectName);
+      return generateNextjsMiddleware(projectName, preset.orm);
     case "hono":
       return generateHonoMiddleware(projectName);
     case "nestjs":
@@ -284,11 +287,11 @@ fastify.listen({ port, host: "0.0.0.0" }, (err) => {
 `;
 }
 
-function generateNextjsMiddleware(projectName: string): MiddlewareFile[] {
+function generateNextjsMiddleware(projectName: string, orm: StackPreset["orm"]): MiddlewareFile[] {
   return [
     {
       filename: "next.config.mjs",
-      content: nextjsConfig(),
+      content: nextjsConfig(orm),
     },
     {
       filename: "src/proxy.ts",
