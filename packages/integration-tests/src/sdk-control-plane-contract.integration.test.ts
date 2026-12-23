@@ -7,6 +7,8 @@ import {
   RegionInUseError,
   RegionNotFoundError,
   TenantArchivedError,
+  TenantDomainConflictError,
+  TenantDomainNotFoundError,
   TenantNotFoundError,
   TenantSuspendedError,
   ValidationError,
@@ -282,6 +284,109 @@ describe("SDK against the real control plane (integration)", () => {
       const err = await client.deleteRegion(region.id).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(RegionInUseError);
       expect((err as RegionInUseError).details).toEqual({ region_id: region.id });
+    });
+  });
+
+  describe("custom domains and the tenant by host", () => {
+    async function scopedClient(tenantId: string): Promise<StratumClient> {
+      const key = await stratum.createApiKey(tenantId);
+      await getPool().query("UPDATE api_keys SET scopes = $2 WHERE id = $1", [key.id, ["read", "write", "admin"]]);
+      return new StratumClient({ controlPlaneUrl: baseUrl, apiKey: key.plaintext_key });
+    }
+
+    it("adds, lists, verifies, resolves and removes a domain through the SDK", async () => {
+      const operator = await operatorClient();
+      const scoped = await scopedClient(parentId);
+      const host = `${uniqueSlug("d").replace(/_/g, "-")}.example.com`;
+
+      const added = await scoped.addTenantDomain(childId, host.toUpperCase());
+      expect(added).toMatchObject({ tenant_id: childId, domain: host, verified_at: null });
+      expect(await scoped.listTenantDomains(childId)).toEqual([added]);
+      await expect(scoped.addTenantDomain(childId, host)).rejects.toBeInstanceOf(TenantDomainConflictError);
+      await expect(scoped.resolveTenantByHost(host)).resolves.toBeNull();
+
+      const verified = await operator.verifyTenantDomain(childId, host);
+      expect(verified.verified_at).toEqual(expect.any(String));
+      expect((await scoped.resolveTenantByHost(`${host.toUpperCase()}:443`))?.id).toBe(childId);
+
+      await scoped.removeTenantDomain(childId, host);
+      await expect(scoped.resolveTenantByHost(host)).resolves.toBeNull();
+      await expect(scoped.removeTenantDomain(childId, host)).rejects.toBeInstanceOf(TenantDomainNotFoundError);
+
+      const audit = await getPool().query<{ action: string }>(
+        "SELECT action FROM audit_logs WHERE tenant_id = $1 AND resource_type = 'tenant_domain' ORDER BY created_at",
+        [childId],
+      );
+      expect(audit.rows.map((row) => row.action)).toEqual([
+        "tenant_domain.added",
+        "tenant_domain.verified",
+        "tenant_domain.removed",
+      ]);
+    });
+
+    it("refuses verify for a tenant-scoped admin key, and the domain stays unverified", async () => {
+      const scoped = await scopedClient(parentId);
+      await scoped.addTenantDomain(childId, "unverified.example.com");
+
+      await expect(scoped.verifyTenantDomain(childId, "unverified.example.com")).rejects.toBeInstanceOf(ForbiddenError);
+      expect((await stratum.listTenantDomains(childId))[0].verified_at).toBeNull();
+    });
+
+    it("gives a sibling key 403 on the :id routes and no tenant by host", async () => {
+      const sibling = await stratum.createTenant({ name: "Sibling", slug: uniqueSlug("s"), parent_id: parentId });
+      const client = await scopedClient(sibling.id);
+      await stratum.addTenantDomain(childId, "child.example.com");
+      await stratum.verifyTenantDomain(childId, "child.example.com");
+
+      await expect(client.listTenantDomains(childId)).rejects.toBeInstanceOf(ForbiddenError);
+      await expect(client.addTenantDomain(childId, "other.example.com")).rejects.toBeInstanceOf(ForbiddenError);
+      await expect(client.verifyTenantDomain(childId, "child.example.com")).rejects.toBeInstanceOf(ForbiddenError);
+      await expect(client.removeTenantDomain(childId, "child.example.com")).rejects.toBeInstanceOf(ForbiddenError);
+      await expect(client.resolveTenantByHost("child.example.com")).resolves.toBeNull();
+
+      const key = await stratum.createApiKey(sibling.id);
+      const get = async (host: string) => {
+        const res = await app.inject({
+          method: "GET",
+          url: `/api/v1/tenants/by-host?host=${host}`,
+          headers: { "x-api-key": key.plaintext_key },
+        });
+        return [res.statusCode, res.body];
+      };
+      expect(await get("child.example.com")).toEqual(await get("unknown.example.com"));
+      expect((await get("child.example.com"))[0]).toBe(404);
+    });
+
+    it("resolves a subdomain of a base domain, also for a suspended tenant", async () => {
+      const client = await scopedClient(parentId);
+      const slug = (await stratum.getTenant(childId)).slug;
+      const host = `${slug.replace(/_/g, "-")}.localhost:3000`;
+      await stratum.suspendTenant(childId);
+
+      const found = await client.resolveTenantByHost(host, { baseDomains: ["localhost"] });
+      expect(found).toMatchObject({ id: childId, status: "suspended" });
+      await expect(client.resolveTenantByHost(host, { baseDomains: ["app"] })).rejects.toBeInstanceOf(ValidationError);
+    });
+
+    it("verifies and removes a domain with 253 characters", async () => {
+      const operator = await operatorClient();
+      const domain = `${`${"a".repeat(63)}.`.repeat(3)}${"b".repeat(61)}`;
+      expect(domain).toHaveLength(253);
+
+      await operator.addTenantDomain(childId, domain);
+      expect((await operator.verifyTenantDomain(childId, domain)).domain).toBe(domain);
+      await operator.removeTenantDomain(childId, domain);
+      expect(await operator.listTenantDomains(childId)).toEqual([]);
+    });
+
+    it("answers 409 when a second tenant verifies the domain", async () => {
+      const operator = await operatorClient();
+      for (const id of [parentId, childId]) await operator.addTenantDomain(id, "taken.example.com");
+      await operator.verifyTenantDomain(parentId, "taken.example.com");
+
+      await expect(operator.verifyTenantDomain(childId, "taken.example.com")).rejects.toBeInstanceOf(
+        TenantDomainConflictError,
+      );
     });
   });
 

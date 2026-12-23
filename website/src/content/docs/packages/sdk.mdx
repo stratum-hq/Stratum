@@ -79,6 +79,11 @@ const client = new StratumClient({
 | `archiveTenant(id)` | `void` | Archive a tenant (soft delete, reversible) |
 | `deleteTenant(id)` | `void` | Deprecated. Same request as `archiveTenant` |
 | `purgeTenant(id)` | `void` | Permanently delete a tenant and its data (admin scope) |
+| `listTenantDomains(id)` | `TenantDomain[]` | List the custom domains of a tenant |
+| `addTenantDomain(id, domain)` | `TenantDomain` | Add an unverified custom domain |
+| `verifyTenantDomain(id, domain)` | `TenantDomain` | Set a domain to verified (global `admin` key) |
+| `removeTenantDomain(id, domain)` | `void` | Remove a custom domain |
+| `resolveTenantByHost(host, { baseDomains? })` | `TenantNode \| null` | Find the tenant of a request host (not cached) |
 | `rotateApiKey(keyId, name?)` | `CreatedApiKey` | Rotate an API key |
 | `listApiKeys(tenantId?)` | `ApiKeyRecord[]` | List API keys |
 | `listDormantKeys(days?)` | `ApiKeyRecord[]` | Find unused keys |
@@ -115,6 +120,18 @@ await client.archiveTenant(tenantId);
 // Hard delete: irreversible.
 await client.purgeTenant(tenantId);
 ```
+
+### Tenant by host
+
+`resolveTenantByHost` calls [`GET /api/v1/tenants/by-host`](/api/tenants/#tenant-by-host). A host selects a tenant. It does not authenticate a user.
+
+```typescript
+const tenant = await client.resolveTenantByHost(req.headers.host ?? "", {
+  baseDomains: ["example.com"],
+});
+```
+
+The result is `null` for an unknown host, and for a tenant that the API key does not reach. An active or a suspended tenant resolves, so read `tenant.status`.
 
 ## Framework integration
 
@@ -306,6 +323,8 @@ import {
   RegionNotActiveError,
   RegionNotFoundError,
   TenantArchivedError,
+  TenantDomainConflictError,
+  TenantDomainNotFoundError,
   TenantNotFoundError,
   TenantSuspendedError,
   UnauthorizedError,
@@ -343,6 +362,8 @@ try {
 | 403 `TENANT_SUSPENDED` | `TenantSuspendedError` |
 | 403, any other code | `ForbiddenError` |
 | 404 `TENANT_NOT_FOUND` | `TenantNotFoundError` |
+| 404 `TENANT_DOMAIN_NOT_FOUND` | `TenantDomainNotFoundError` |
+| 409 `TENANT_DOMAIN_CONFLICT` | `TenantDomainConflictError` |
 | 404 `WEBHOOK_NOT_FOUND` | `WebhookNotFoundError` |
 | 404 `REGION_NOT_FOUND` | `RegionNotFoundError` |
 | 404, any other code | `Error`, with the control plane's message |

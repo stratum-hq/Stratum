@@ -59,7 +59,7 @@ vi.mock("../db/connection.js", () => ({ getPool: () => ({}), getAdminPool: () =>
 const BAD_ID = "not-a-uuid";
 const GOOD_ID = "550e8400-e29b-41d4-a716-446655440000";
 // Path parameters that are not ids. A new parameter name must be added to one list or the other.
-const FREE_TEXT_PARAMS = new Set(["key", "purpose"]);
+const FREE_TEXT_PARAMS = new Set(["key", "purpose", "domain"]);
 
 let app: FastifyInstance;
 
