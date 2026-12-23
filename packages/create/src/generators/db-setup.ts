@@ -1413,14 +1413,21 @@ function mysqlProvisionScript(database: boolean): string {
     } finally {
       await tenant.end();
     }`
-    : `    // Fails if a table exists: it may hold another tenant's data. The tables
-    // the file creates are the ones that were not there before it ran.
+    : `    // Fails if a table exists: it may hold another tenant's data. The tables to
+    // undo are the ones that this file names for the slug and that were not
+    // there before it ran.
+    const tenantSql = readFileSync("sql/tenant.sql", "utf8");
+    const names = new Set(
+      (tenantSql.match(/[^\\s\`"'.,;()]*\\{slug\\}[^\\s\`"'.,;()]*/g) ?? []).map((name) =>
+        name.replaceAll("{slug}", slug).toLowerCase(),
+      ),
+    );
     const before = new Set(await tableNames());
     let tables = [];
     try {
-      await admin.query(readFileSync("sql/tenant.sql", "utf8").replaceAll("{slug}", slug));
+      await admin.query(tenantSql.replaceAll("{slug}", slug));
     } finally {
-      tables = (await tableNames()).filter((table) => !before.has(table));
+      tables = (await tableNames()).filter((table) => !before.has(table) && names.has(table.toLowerCase()));
       for (const table of tables) created.push(\`DROP TABLE \\\`\${table}\\\`\`);
     }
     for (const table of tables) {
@@ -1482,6 +1489,12 @@ const tableNames = async () =>
 // Statements that undo what this run created, run in reverse if it fails.
 const created = [];
 try {
+  // One run at a time. MySQL releases the lock when the connection ends.
+  const [[{ locked }]] = await admin.query(
+    "SELECT GET_LOCK(SHA2(CONCAT('stratum tenant:provision ', DATABASE()), 256), 60) AS locked",
+  );
+  if (locked !== 1) throw new Error("Another tenant:provision run is active. Run this one again when it ends.");
+
   // Each tenant ID and each slug is provisioned once: a tenant that got a
   // slug another tenant had would reach that tenant's ${database ? "database" : "tables"}.
   const [existing] = await admin.query("SELECT id FROM _stratum_tenants WHERE id = ? OR slug = ?", [tenantId, slug]);
