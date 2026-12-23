@@ -85,7 +85,7 @@ export async function verifyTenantDomain(
       return { domain: toTenantDomain(res.rows[0]), changed: true };
     }
     const current = await client.query<TenantDomainRow>(
-      `SELECT ${COLUMNS} FROM tenant_domains WHERE tenant_id = $1 AND domain = $2`,
+      `SELECT ${COLUMNS} FROM tenant_domains WHERE tenant_id = $1 AND domain = $2 AND verified_at IS NOT NULL`,
       [tenantId, name],
     );
     if (current.rows.length === 0) {
