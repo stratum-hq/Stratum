@@ -75,13 +75,14 @@ Data is deleted in foreign-key-safe order:
 1. Config entries
 2. Permission policies
 3. API keys
-4. Webhook deliveries (via webhook FK join)
-5. Webhook events
-6. Webhooks
-7. Custom domains
-8. Audit logs
-9. Consent records (via `ON DELETE CASCADE`)
-10. The tenant record itself
+4. Roles
+5. Webhook deliveries (via webhook FK join)
+6. Webhook events
+7. Webhooks
+8. Consent records
+9. Custom domains
+10. Audit logs
+11. The tenant record itself, and through `ON DELETE CASCADE` the rows that still reference it, for example ABAC policies
 </Steps>
 
 ### Hierarchical constraint
