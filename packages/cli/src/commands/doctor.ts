@@ -10,6 +10,7 @@ import {
 } from "../utils/db.js";
 import { DEFAULT_CONTROL_ROLE, evaluatePolicies, type PolicyRow } from "../utils/policy-check.js";
 import { roleModelChecks } from "../utils/role-model.js";
+import { patchedPostgresCheck } from "../utils/patched-postgres.js";
 import { ansi } from "../utils/log.js";
 
 // ── ANSI Colors (none when NO_COLOR is set) ──────────────────────────
@@ -83,6 +84,11 @@ async function checkConnectivity(
     label: "Database connectivity",
     summary: `OK (PostgreSQL ${version})`,
   };
+}
+
+async function checkPatchLevel(pool: pg.Pool): Promise<CheckResult | null> {
+  const res = await pool.query("SHOW server_version_num;");
+  return patchedPostgresCheck(Number(res.rows[0].server_version_num));
 }
 
 async function checkSchema(pool: pg.Pool): Promise<CheckResult> {
@@ -683,6 +689,8 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
   try {
     // a. Database connectivity
     results.push(await checkConnectivity(pool));
+    const patchLevel = await checkPatchLevel(pool);
+    if (patchLevel) results.push(patchLevel);
 
     // b. Schema exists
     const schemaResult = await checkSchema(pool);
