@@ -38,6 +38,16 @@ it("runs each MongoDB server of the integration jobs on MongoDB 8", () => {
   expect(images(mongoIntegration, "mongo")).toEqual(["8", "8"]);
 });
 
+it("runs the integration suite of @stratum-hq/mysql against the MySQL service, in one job of the matrix", () => {
+  const step = integration.split(/^ {6}- /m).find((text) => text.includes("--filter=@stratum-hq/mysql"));
+  expect(step).toMatch(/^ {8}if: matrix\.postgres == '16'$/m);
+  expect(step).toMatch(/^ {10}MYSQL_URL: mysql:\/\/root@localhost:3306$/m);
+  expect(step).toMatch(/^ {8}run: npx turbo test:integration --filter=@stratum-hq\/mysql$/m);
+  // Turbo gives a task only the variables that turbo.json names.
+  const turbo = JSON.parse(readFileSync(join(ROOT, "turbo.json"), "utf8"));
+  expect(turbo.tasks["test:integration"].passThroughEnv).toContain("MYSQL_URL");
+});
+
 it("prints the version that each server reports", () => {
   expect(integration).toContain("docker exec ${{ job.services.postgres.id }} psql");
   expect(integration).toContain("SHOW server_version");

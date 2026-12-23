@@ -92,3 +92,11 @@ jobs:
           STRATUM_IT_ADMIN_POOL: "1"
           DATABASE_URL: postgresql://stratum_test:stratum_test@localhost:5433/stratum_test_admin
         run: cd packages/integration-tests && npx vitest run --config vitest.config.ts
+      # The suite of @stratum-hq/mysql. The PostgreSQL version does not change its
+      # result, so one job runs it. It comes after the presets of
+      # @stratum-hq/create, so the two never use the MySQL server at the same time.
+      - name: Run MySQL integration tests
+        if: matrix.postgres == '16'
+        env:
+          MYSQL_URL: mysql://root@localhost:3306
+        run: npx turbo test:integration --filter=@stratum-hq/mysql
