@@ -280,7 +280,7 @@ describe("stratum doctor --target 2.0 on a correct database", () => {
     ],
     [
       "names of the application in _migrations",
-      "INSERT INTO _migrations (name) VALUES ('20240101_init.sql'), ('2024_orders.sql'), ('add-users')",
+      "INSERT INTO _migrations (name) VALUES ('100_app_users.sql'), ('20240101_init.sql'), ('2024_orders.sql'), ('add-users')",
     ],
   ])("exits with 0 and passes the 12 checks: %s", async (_name, sql) => {
     await base.query(`DROP DATABASE IF EXISTS "${COPY_DB}" WITH (FORCE)`);
@@ -296,7 +296,10 @@ describe("stratum doctor --target 2.0 on a correct database", () => {
 
   it("names the schemas that the checks skip because they are on the 2.0 schema", async () => {
     await su.query("INSERT INTO tenant_states_b._migrations (name) VALUES ('100_schema_20.sql')");
+    // The 2.0 migration removes this column. A rename lets the test put it back.
+    await su.query("ALTER TABLE tenant_states_b.tenants RENAME COLUMN ancestry_ltree TO removed_by_20");
     const run = doctor();
+    await su.query("ALTER TABLE tenant_states_b.tenants RENAME COLUMN removed_by_20 TO ancestry_ltree");
     await su.query("DELETE FROM tenant_states_b._migrations WHERE name = '100_schema_20.sql'");
     expect(run.out).toContain('Not checked, because it is on the 2.0 schema: schema "tenant_states_b"');
     expect(run.out).not.toContain("The database is migrated");
