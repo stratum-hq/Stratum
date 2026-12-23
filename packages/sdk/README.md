@@ -77,7 +77,9 @@ JWT resolution activates only when `jwtSecret` or `jwtVerify` is provided; other
 
 Set `jwtAudience` and/or `jwtIssuer` to bind tokens to your application: a verified token whose `aud` (or `iss`) claim does not match is rejected with `401 INVALID_TOKEN`. Both checks apply to `jwtSecret` and `jwtVerify`.
 
-`headerName` replaces the default `X-Tenant-ID` header: when it is set, only that header is read.
+`headerName` replaces the default `X-Tenant-ID` header: when it is set, only that header is read. With `tenantHeader: false`, the middleware never reads the tenant from a header.
+
+`hostResolver(client, { baseDomains, getHost })` is a resolver that finds the tenant of the `Host` header. A host selects a tenant and does not authenticate a user.
 
 ## Archive or purge a tenant
 

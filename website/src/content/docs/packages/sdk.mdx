@@ -133,6 +133,38 @@ const tenant = await client.resolveTenantByHost(req.headers.host ?? "", {
 
 The result is `null` for an unknown host, and for a tenant that the API key does not reach. An active or a suspended tenant resolves, so read `tenant.status`.
 
+### Tenant resolver for the host
+
+`hostResolver` is a tenant resolver for the Express and Fastify middleware. It calls `resolveTenantByHost` and returns the ID of the tenant. A host selects a tenant. It does not authenticate a user, so check in your application that the user belongs to the tenant.
+
+```typescript
+import { StratumClient, expressMiddleware, hostResolver } from "@stratum-hq/sdk";
+
+app.use(expressMiddleware(client, {
+  tenantHeader: false, // the client cannot select the tenant with a header
+  resolvers: [hostResolver(client, { baseDomains: ["example.com"] })],
+}));
+```
+
+The resolvers run after the JWT step and the header step. Without `tenantHeader: false`, a tenant header of the request wins over the host.
+
+The resolver reads only the `Host` header. It never reads `X-Forwarded-Host`, because a client can set that header. If a proxy changes `Host`, give `getHost`. Read only a value that your proxy always overwrites.
+
+```typescript
+hostResolver(client, {
+  baseDomains: ["example.com"],
+  getHost: (req) => (req as { headers: Record<string, string | undefined> }).headers["x-original-host"],
+});
+```
+
+An HTTP/2 request can carry the host in `:authority` and have no `Host` header. In that case, give `getHost` too.
+
+- A request without a host does not reach the control plane, and the middleware continues with the next resolver. The same applies to an unknown host.
+- A suspended tenant resolves. The middleware then loads the context of the tenant and answers as in [Middleware responses](#middleware-responses).
+- The client does not cache the host lookup. Each request that reaches the resolver sends one request to the control plane.
+- If the control plane call fails, the middleware does not try the next resolver. Express calls `onError` and `next(err)`. Fastify calls `done(err)` and does not call `onError`.
+- The error of a failed call can have a `statusCode`, for example 401 for a rejected API key. Your error handler decides the response of the request.
+
 ## Framework integration
 
 <Tabs>
@@ -230,6 +262,7 @@ interface MiddlewareOptions {
   jwtVerify?: (token: string) => Record<string, unknown> | null;
   jwtAudience?: string;          // Require this `aud` claim (with jwtSecret or jwtVerify)
   jwtIssuer?: string;            // Require this `iss` claim (with jwtSecret or jwtVerify)
+  tenantHeader?: boolean;        // false: never read the tenant from a header. Default: true
   headerName?: string;           // Default: "X-Tenant-ID"
   trustTenantHeader?: boolean;   // Read the header when JWT is configured. Default: false
   resolvers?: TenantResolver[];  // Custom resolution functions
@@ -244,8 +277,8 @@ A verified token whose `aud` or `iss` claim does not match `jwtAudience` or `jwt
 The middleware resolves the tenant ID in this order:
 
 1. **JWT**: extracts tenant ID from a Bearer token claim at `jwtClaimPath`
-2. **Header**: reads `X-Tenant-ID` header (or custom `headerName`). When JWT verification is configured, this step runs only with `trustTenantHeader: true`.
-3. **Custom resolvers**: your async functions, tried in order
+2. **Header**: reads `X-Tenant-ID` header (or custom `headerName`). When JWT verification is configured, this step runs only with `trustTenantHeader: true`. With `tenantHeader: false`, this step never runs, and `headerName` and `trustTenantHeader` have no effect. The impersonation header does not change.
+3. **Custom resolvers**: your async functions, tried in order. [`hostResolver`](#tenant-resolver-for-the-host) is one of them.
 
 If no tenant ID is found, returns `400 MISSING_TENANT`.
 
