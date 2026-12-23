@@ -1,6 +1,6 @@
 ---
 /**
- * A grouped bar chart that compares two 12-month periods month by month, for
+ * A grouped bar chart that compares two periods month by month, for
  * use inside a blog post. It is plain HTML and CSS (no script), so it scales to
  * any width with readable text. The plot is one labeled image for assistive
  * technology, and the same numbers follow in a table under "Show the numbers".
@@ -10,7 +10,7 @@ interface Props {
   title: string;
   /** One sentence that says what the chart shows, read in place of the bars. */
   summary: string;
-  /** Twelve month labels, in order. */
+  /** Month labels, in order. */
   months: string[];
   prior: number[];
   current: number[];
@@ -74,7 +74,7 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
     </div>
     <div class="yoy-groups">
       {months.map((m, i) => (
-        <div class={`yoy-group${i < 3 ? ' yoy-group-start' : ''}${i > 8 ? ' yoy-group-end' : ''}`}>
+        <div class={`yoy-group${i < 3 ? ' yoy-group-start' : ''}${i > months.length - 4 ? ' yoy-group-end' : ''}`}>
           <div class="yoy-bars">
             <span class="yoy-bar yoy-bar-prior" style={`height: ${pct(prior[i])}`}></span>
             <span class="yoy-bar yoy-bar-current" style={`height: ${pct(current[i])}`}></span>
@@ -206,7 +206,8 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
     position: absolute;
     inset: 0;
     display: grid;
-    grid-template-columns: repeat(12, 1fr);
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
   }
 
   .yoy-group {
