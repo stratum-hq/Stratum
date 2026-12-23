@@ -11,7 +11,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const GUIDE = join(ROOT, "website", "src", "content", "docs", "guides", "tenant-by-host.mdx");
 const TSC = join(ROOT, "node_modules", "typescript", "bin", "tsc");
 
-// The samples import "./app.js", which stands for the code of the application.
+// The samples import "./app.js" or "@/lib/app", which stand for the code of the application.
 const APP_MODULE = `
 import type { Stratum } from "@stratum-hq/lib";
 
@@ -52,6 +52,7 @@ describe("guide for the tenant by host", () => {
       const paths = Object.fromEntries(
         ["core", "lib", "sdk"].map((p) => [`@stratum-hq/${p}`, [join(ROOT, "packages", p, "src", "index.ts")]]),
       );
+      paths["@/lib/app"] = [join(work, "app.ts")];
       const config = {
         compilerOptions: {
           target: "ES2022",

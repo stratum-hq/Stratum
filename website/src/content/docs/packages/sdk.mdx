@@ -137,6 +137,8 @@ The result is `null` for an unknown host, and for a tenant that the API key does
 
 `hostResolver` is a tenant resolver for the Express and Fastify middleware. It calls `resolveTenantByHost` and returns the ID of the tenant. A host selects a tenant. It does not authenticate a user, so check in your application that the user belongs to the tenant.
 
+The guide [Tenant by host](/guides/tenant-by-host/) shows the full setup with the membership check.
+
 ```typescript
 import { StratumClient, expressMiddleware, hostResolver } from "@stratum-hq/sdk";
 
