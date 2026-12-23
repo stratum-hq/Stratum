@@ -10,8 +10,13 @@ permissions:
 
 jobs:
   build-and-test:
-    name: Build & Test
+    name: Build & Test (Node.js ${{ matrix.node-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["20", "22", "24", "26"]
     services:
       postgres:
         image: postgres:16
@@ -33,23 +38,29 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: ${{ matrix.node-version }}
           cache: "npm"
 
       - run: npm ci
 
       # The pre-push hook scans each pushed commit, but `--no-verify` skips it
       # and a fork PR never ran it. This step scans the checked-out tree.
+      #
+      # The Node.js version does not change the result of the secret scan, lint
+      # or typecheck, so one job of the matrix runs them.
       - name: Secret scan
+        if: matrix.node-version == '20'
         run: npm run lint:secrets
 
       # Lint and typecheck run here too, not only in the pre-push hook, so a
       # `--no-verify` push or a fork PR cannot skip them. This mirrors what
       # `npm run verify` does locally, keeping CI and the hook in agreement.
       - name: Lint
+        if: matrix.node-version == '20'
         run: npm run lint
 
       - name: Typecheck
+        if: matrix.node-version == '20'
         run: npm run typecheck
 
       - name: Build packages
