@@ -6,7 +6,7 @@ const label63 = "a".repeat(63);
 const name253 = [label63, label63, label63, "a".repeat(61)].join(".");
 
 describe("TenantDomainNameSchema", () => {
-  it.each(["acme.com", "portal.acme.com", "a.io", "1acme.example", "xn--bcher-kva.example", "a-b.example.com", `${label63}.com`, name253])(
+  it.each(["acme.com", "0x7f.acme.com", "acme.0xg", "portal.acme.com", "a.io", "1acme.example", "xn--bcher-kva.example", "a-b.example.com", `${label63}.com`, name253])(
     "accepts %s",
     (name) => {
       expect(TenantDomainNameSchema.safeParse(name).success).toBe(true);
@@ -25,6 +25,8 @@ describe("TenantDomainNameSchema", () => {
     ["a label of 64 characters", `${"a".repeat(64)}.com`],
     ["a name of 254 characters", `${name253}a`],
     ["an IPv4 address", "192.168.0.1"],
+    ["an IPv4 address in hexadecimal notation", "0x7f.0x0.0x0.0x1"],
+    ["a hexadecimal last label", "acme.0x"],
     ["an IPv6 address", "::1"],
     ["a wildcard", "*.acme.com"],
     ["a port", "acme.com:443"],

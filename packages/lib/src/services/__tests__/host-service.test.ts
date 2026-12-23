@@ -60,6 +60,20 @@ describe("parseHost", () => {
     expect(parseHost("acme.example.app", [])).toEqual(domain("acme.example.app"));
   });
 
+  it.each([
+    ["acme.localhost:3000", slug("acme")],
+    ["Acme-Corp.LOCALHOST.", slug("acme_corp")],
+  ])("reads %j as a lookup with the base domain localhost", (host, lookup) => {
+    expect(parseHost(host, ["LocalHost."])).toEqual(lookup);
+  });
+
+  it.each(["localhost", "localhost:3000", "a.b.localhost"])(
+    "reads %j as no lookup with the base domain localhost",
+    (host) => {
+      expect(parseHost(host, ["localhost"])).toBeNull();
+    },
+  );
+
   it("normalizes a base domain in the same way as the host", () => {
     expect(parseHost("acme.example.app", ["Example.APP."])).toEqual(slug("acme"));
   });
@@ -72,7 +86,7 @@ describe("parseHost", () => {
     expect(parseHost("eu.example.app", baseDomains)).toBeNull();
   });
 
-  it.each(["", "app", "*.example.app", "example.app:443", "https://example.app", "10.0.0.1"])(
+  it.each(["", "app", "local", "localhost:3000", "0x7f.0x1", "*.example.app", "example.app:443", "https://example.app", "10.0.0.1"])(
     "throws ValidationError for the base domain %j",
     (base) => {
       expect(() => parseHost("acme.example.app", [base])).toThrow(ValidationError);

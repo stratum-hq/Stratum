@@ -242,7 +242,7 @@ if (tenant === null || tenant.status !== "active") {
 - Each other host gives the tenant that has it as a verified custom domain.
 - An active or suspended tenant resolves. Read its `status`. A pending, archived or unknown tenant gives `null`.
 - A value that is not a host name, for example an IP address or an empty string, gives `null`.
-- A base domain has at least two labels. A base domain that is not a domain name throws `ValidationError`.
+- A base domain has at least two labels, or is `localhost`. With the base domain `localhost`, `acme.localhost:3000` gives the tenant with the slug `acme` in local development. A base domain that is not valid throws `ValidationError`.
 
 ### Webhooks
 

@@ -8,24 +8,22 @@ import { normalizeDomain } from "./tenant-domain-service.js";
 /** What a host asks for: the tenant with a slug, or the tenant with a verified custom domain. */
 export type HostLookup = { slug: string } | { domain: string };
 
-// A URL parser reads a host with a hexadecimal last label as an IPv4 address
-// (https://url.spec.whatwg.org/#ends-in-a-number-checker). The domain schema
-// refuses only the decimal form.
-const HEX_LAST_LABEL = /\.0x[0-9a-f]*$/;
-
 /**
  * Return the lookup for `host`, or null when no tenant can have this host.
  * The host can have a port. Throws ValidationError when a base domain is not a
  * domain name, because that is an error of the application and not of the request.
  */
 export function parseHost(host: unknown, baseDomains: string[]): HostLookup | null {
-  const bases = baseDomains.map((base) =>
-    parseInput(TenantDomainNameSchema, typeof base === "string" ? normalizeDomain(base) : base),
-  );
+  const bases = baseDomains.map((base) => {
+    const name = typeof base === "string" ? normalizeDomain(base) : base;
+    // RFC 6761 section 6.3 reserves localhost for the local computer. It is the
+    // only base domain with one label.
+    return name === "localhost" ? name : parseInput(TenantDomainNameSchema, name);
+  });
   if (typeof host !== "string") return null;
 
   const parsed = TenantDomainNameSchema.safeParse(normalizeDomain(host.replace(/:\d*$/, "")));
-  if (!parsed.success || HEX_LAST_LABEL.test(parsed.data)) return null;
+  if (!parsed.success) return null;
   const name = parsed.data;
 
   const base = bases
