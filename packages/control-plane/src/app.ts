@@ -16,6 +16,7 @@ import { createRedisRateLimiter } from "./middleware/rate-limit-redis.js";
 import { createRedisClient, checkRedisHealth } from "./redis.js";
 import { healthRoutes } from "./routes/health.js";
 import { createTenantRoutes } from "./routes/tenants.js";
+import { createTenantDomainRoutes } from "./routes/tenant-domains.js";
 import { createConfigRoutes } from "./routes/config.js";
 import { createPermissionRoutes } from "./routes/permissions.js";
 import { createApiKeyRoutes } from "./routes/api-keys.js";
@@ -56,6 +57,9 @@ export async function buildApp(): Promise<FastifyInstance> {
     },
     genReqId: () => crypto.randomUUID(),
     trustProxy: config.trustProxy,
+    // The router refuses a path parameter above 100 characters by default. A domain
+    // name has up to 253 characters, and a caller can add one final dot.
+    routerOptions: { maxParamLength: 254 },
   });
 
   // With DATABASE_ADMIN_URL the library runs on the admin login, as the
@@ -142,6 +146,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   await app.register(healthRoutes(checkRedisHealth));
   await app.register(createTenantRoutes(stratum), { prefix: "/api/v1/tenants" });
+  await app.register(createTenantDomainRoutes(stratum), { prefix: "/api/v1/tenants" });
   await app.register(createConfigRoutes(stratum), { prefix: "/api/v1/tenants/:id/config" });
   await app.register(createPermissionRoutes(stratum), { prefix: "/api/v1/tenants/:id/permissions" });
   await app.register(createApiKeyRoutes(stratum), { prefix: "/api/v1/api-keys" });

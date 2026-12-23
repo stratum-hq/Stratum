@@ -7,6 +7,8 @@ import {
   RegionNotActiveError,
   RegionNotFoundError,
   TenantArchivedError,
+  TenantDomainConflictError,
+  TenantDomainNotFoundError,
   TenantNotFoundError,
   TenantSuspendedError,
   ValidationError,
@@ -864,5 +866,73 @@ describe("StratumClient", () => {
       // No double slash
       expect(url).not.toContain("//api/");
     });
+  });
+});
+
+describe("StratumClient custom domains", () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  function answer(status: number, body?: unknown) {
+    fetchMock.mockResolvedValue(new Response(body === undefined ? null : JSON.stringify(body), { status }));
+  }
+
+  function sent(): [string, string, unknown] {
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    return [init.method ?? "GET", url.slice(CONTROL_PLANE_URL.length), init.body];
+  }
+
+  it.each([
+    ["listTenantDomains", "GET", "/api/v1/tenants/t1/domains", undefined],
+    ["addTenantDomain", "POST", "/api/v1/tenants/t1/domains", '{"domain":"a/b?c#d"}'],
+    ["verifyTenantDomain", "POST", "/api/v1/tenants/t1/domains/a%2Fb%3Fc%23d/verify", undefined],
+    ["removeTenantDomain", "DELETE", "/api/v1/tenants/t1/domains/a%2Fb%3Fc%23d", undefined],
+  ] as const)("%s sends %s %s", async (method, verb, path, body) => {
+    answer(200, []);
+    await makeClient()[method]("t1", "a/b?c#d");
+    expect(sent()).toEqual([verb, path, body]);
+  });
+
+  it.each([".", "..", ""])("refuses the domain '%s' before a request", async (domain) => {
+    await expect(makeClient().removeTenantDomain("t1", domain)).rejects.toThrow("Invalid identifier");
+    await expect(makeClient().verifyTenantDomain("t1", domain)).rejects.toThrow("Invalid identifier");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("encodes the host and each base domain in the query of by-host", async () => {
+    answer(200, makeTenantNode("t1"));
+    const found = await makeClient().resolveTenantByHost("Acme.example.app:443&base_domain=x", {
+      baseDomains: ["example.app", "localhost"],
+    });
+    expect(found).toEqual(makeTenantNode("t1"));
+    expect(sent()[1]).toBe(
+      "/api/v1/tenants/by-host?host=Acme.example.app%3A443%26base_domain%3Dx&base_domain=example.app&base_domain=localhost",
+    );
+  });
+
+  it("returns null from resolveTenantByHost for an unknown host", async () => {
+    answer(404, { error: { code: "TENANT_NOT_FOUND", message: "Tenant not found for this host" } });
+    await expect(makeClient().resolveTenantByHost("acme.com")).resolves.toBeNull();
+  });
+
+  it("rejects resolveTenantByHost for a 404 that is not about the host", async () => {
+    answer(404, { error: { code: "NOT_FOUND", message: "Route GET /x not found" } });
+    await expect(makeClient().resolveTenantByHost("acme.com")).rejects.toThrow("Route GET /x not found");
+  });
+
+  it.each([
+    [409, "TENANT_DOMAIN_CONFLICT", TenantDomainConflictError],
+    [404, "TENANT_DOMAIN_NOT_FOUND", TenantDomainNotFoundError],
+  ])("maps %i %s to its error class", async (status, code, type) => {
+    answer(status, { error: { code, message: "the message" } });
+    const err = await makeClient().addTenantDomain("t1", "acme.com").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(type);
+    expect((err as Error).message).toBe("the message");
   });
 });
