@@ -17,6 +17,14 @@ export function generateDbSetup(preset: StackPreset): DbSetupFile[] {
   }));
 }
 
+/**
+ * Report whether the generated code constructs `Stratum` of @stratum-hq/lib.
+ * Such a project needs the key material of the library in production.
+ */
+export function constructsStratum(preset: StackPreset): boolean {
+  return generateDbSetup(preset).some((file) => file.content.includes("new Stratum("));
+}
+
 function ormSetup(preset: StackPreset): DbSetupFile[] {
   switch (preset.orm) {
     case "prisma":

@@ -31,6 +31,8 @@ The setting has three reasons:
 - `@stratum-hq/db-adapters` imports `drizzle-orm`, an optional peer. A bundle of an application that does not install it stops with `Can't resolve 'drizzle-orm'`.
 - With one copy of `@stratum-hq/sdk`, the application and the library read the same tenant context.
 
+If your application uses Knex or Sequelize, add `knex` or `sequelize` to the list too. Each requires the drivers of other databases, and the bundler fails on a driver that you did not install.
+
 Next.js 15 and later read `serverExternalPackages`.
 
 If you deploy the traced files only, for example with `output: "standalone"`, also include the migration files:

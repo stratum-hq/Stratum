@@ -327,3 +327,56 @@ describe("Next.js presets", () => {
     });
   }
 });
+
+// ─── Key material of the library ─────────────────────────────────────────────
+
+describe("STRATUM_ENCRYPTION_KEY and STRATUM_HKDF_SALT in a preset project", () => {
+  const presets: StackPreset[] = (Object.keys(VALID_COMBINATIONS) as Database[]).flatMap((database) =>
+    VALID_COMBINATIONS[database].strategies.flatMap((strategy) =>
+      ormsFor(database, strategy).flatMap((orm) =>
+        VALID_COMBINATIONS[database].frameworks.map((framework) => ({ database, strategy, orm, framework })),
+      ),
+    ),
+  );
+
+  /** Create the project and return the content of each of its files, by relative path. */
+  function generate(preset: StackPreset): Map<string, string> {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stratum-preset-keys-"));
+    try {
+      createPresetProject("test-project", preset, dir, true);
+      const names = (fs.readdirSync(dir, { recursive: true }) as string[]).filter((name) =>
+        fs.statSync(path.join(dir, name)).isFile(),
+      );
+      return new Map(names.map((name) => [name, fs.readFileSync(path.join(dir, name), "utf8")]));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  const value = (env: string, name: string): string | undefined =>
+    new RegExp(`^${name}=(.*)$`, "m").exec(env)?.[1];
+
+  it.each(presets.map((p) => [`${p.database}-${p.strategy}-${p.orm}-${p.framework}`, p] as const))(
+    "%s names both variables exactly when its code constructs Stratum",
+    (_name, preset) => {
+      const files = generate(preset);
+      const constructs = [...files.values()].some((content) => content.includes("new Stratum("));
+      const env = files.get(".env.example")!;
+      const readme = files.get("README.md")!;
+      for (const name of ["STRATUM_ENCRYPTION_KEY", "STRATUM_HKDF_SALT"]) {
+        // 32 random bytes in hex satisfy both rules of the library.
+        expect(/^[0-9a-f]{64}$/.test(value(env, name) ?? "")).toBe(constructs);
+        expect(env.includes(name)).toBe(constructs);
+        expect(readme.includes(name)).toBe(constructs);
+      }
+    },
+  );
+
+  it("gives two projects different values", () => {
+    const preset: StackPreset = { database: "postgres", strategy: "schema", orm: "pg", framework: "express" };
+    const [first, second] = [generate(preset), generate(preset)].map((files) => files.get(".env.example")!);
+    for (const name of ["STRATUM_ENCRYPTION_KEY", "STRATUM_HKDF_SALT"]) {
+      expect(value(first, name) === value(second, name)).toBe(false);
+    }
+  });
+});

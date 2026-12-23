@@ -1,4 +1,5 @@
 import type { StackPreset } from "../matrix.js";
+import { constructsStratum } from "./db-setup.js";
 
 export function generatePresetReadme(projectName: string, preset: StackPreset): string {
   const dbStartCmd = getDbStartInfo(preset);
@@ -25,7 +26,7 @@ ${dbStartCmd}
 cp .env.example .env
 # Edit .env with your database credentials and Stratum API key
 \`\`\`
-
+${constructsStratum(preset) ? KEY_NOTE : ""}
 ### 3. Install dependencies
 
 \`\`\`bash
@@ -48,6 +49,10 @@ ${getStrategyDescription(preset)}
 See the [Stratum docs](https://github.com/stratum-hq/Stratum) for full reference.
 `;
 }
+
+const KEY_NOTE = `
+\`.env.example\` has random values for \`JWT_SECRET\`, \`STRATUM_ENCRYPTION_KEY\` and \`STRATUM_HKDF_SALT\`. Production requires the two \`STRATUM_\` values. Use other values for each environment. Do not lose the encryption key: the encrypted data needs it.
+`;
 
 function getDbStartInfo(preset: StackPreset): string {
   switch (preset.database) {
