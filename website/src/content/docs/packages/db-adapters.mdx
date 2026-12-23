@@ -246,7 +246,9 @@ const result = await tenantDb.execute(db.select().from(orders));
 
 ## Sequelize adapter
 
-For applications using Sequelize ORM:
+`SequelizeAdapter` and `sequelizeWithTenantScope` are deprecated, and 2.0 removes them. Each emits a [deprecation warning](/guides/deprecations/). In new code, use a Sequelize transaction that first calls `set_config('app.current_tenant_id', ..., true)`, as `@stratum-hq/create` generates it.
+
+For applications that use the adapter in 1.x:
 
 ```typescript
 import { Pool } from "pg";

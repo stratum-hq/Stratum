@@ -51,6 +51,8 @@ const schemas = new SchemaPrismaAdapter(PrismaClient, datasourceUrl, { driverAda
 const databases = new DatabasePrismaAdapter(poolManager, PrismaClient, datasourceUrl, { driverAdapter: PrismaPg });
 ```
 
+`SequelizeAdapter` and `sequelizeWithTenantScope` are deprecated, and 2.0 removes them. In new code, use a Sequelize transaction that first calls `set_config('app.current_tenant_id', ..., true)`.
+
 The Sequelize wrapper scopes its `query()` method only. Model methods such as `Order.findAll()` do not go through it and run without a tenant.
 
 ## RLS & Migration Helpers

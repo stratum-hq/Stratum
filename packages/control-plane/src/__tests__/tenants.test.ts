@@ -208,7 +208,7 @@ describe("Tenant Routes", () => {
 
   describe("DELETE /api/v1/tenants/:id", () => {
     it("soft deletes and returns 204", async () => {
-      (stratum.deleteTenant as Mock).mockResolvedValue(undefined);
+      (stratum.archiveTenantAsDeleted as Mock).mockResolvedValue(undefined);
 
       const response = await app.inject({
         method: "DELETE",
@@ -218,8 +218,8 @@ describe("Tenant Routes", () => {
 
       expect(response.statusCode).toBe(204);
       expect(response.body).toBe("");
-      expect(stratum.deleteTenant).toHaveBeenCalledOnce();
-      expect((stratum.deleteTenant as Mock).mock.calls[0][0]).toBe(SAMPLE_TENANT.id);
+      expect(stratum.archiveTenantAsDeleted).toHaveBeenCalledOnce();
+      expect((stratum.archiveTenantAsDeleted as Mock).mock.calls[0][0]).toBe(SAMPLE_TENANT.id);
     });
   });
 

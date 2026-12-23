@@ -1,4 +1,6 @@
 import {
+  warnDeprecated,
+  DEFAULT_CACHE_TTL_MS,
   ErrorCode,
   ForbiddenError,
   RegionInUseError,
@@ -43,6 +45,20 @@ function validTimeoutMs(value: number): number {
     throw new RangeError(
       `timeoutMs must be an integer from 1 to ${MAX_TIMEOUT_MS}, or Infinity to turn the time limit off. Received ${value}`,
     );
+  }
+  return value;
+}
+
+/**
+ * Return `value`, or throw a `TypeError` when `fetch` cannot send it as a header value.
+ * The runtime decides, so the client accepts each value that `fetch` accepts.
+ */
+function validApiKey(value: string): string {
+  try {
+    new Headers({ "X-API-Key": value });
+  } catch {
+    // The message is constant.
+    throw new TypeError("apiKey must be a string that is valid as an HTTP header value");
   }
   return value;
 }
@@ -167,13 +183,16 @@ export class StratumClient {
   private readonly cache: LRUCache<string, ResolvedTenantContext>;
   private readonly cacheEnabled: boolean;
   private readonly timeoutMs: number;
+  /** The time in milliseconds for which the client keeps a tenant context. 0 with the cache off. */
+  readonly contextCacheTtlMs: number;
 
   constructor(options: StratumClientOptions) {
     this.baseUrl = options.controlPlaneUrl.replace(/\/$/, "");
-    this.apiKey = options.apiKey;
+    this.apiKey = validApiKey(options.apiKey);
     this.regionUrl = options.regionUrl?.replace(/\/$/, "");
     this.cacheEnabled = options.cache?.enabled !== false;
     this.timeoutMs = validTimeoutMs(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    this.contextCacheTtlMs = this.cacheEnabled ? (options.cache?.ttlMs ?? DEFAULT_CACHE_TTL_MS) : 0;
     this.cache = new LRUCache<string, ResolvedTenantContext>({
       ttlMs: options.cache?.ttlMs,
       maxSize: options.cache?.maxSize,
@@ -278,6 +297,11 @@ export class StratumClient {
    * a soft delete, or `purgeTenant` for an irreversible hard delete.
    */
   async deleteTenant(tenantId: string): Promise<void> {
+    warnDeprecated(
+      "STRATUM_DELETE_TENANT",
+      "deleteTenant is deprecated and will be removed in 2.0. Use archiveTenant for a soft delete, " +
+        "or purgeTenant for a permanent removal.",
+    );
     await this.fetch<void>(`/api/v1/tenants/${pathSegment(tenantId)}`, {
       method: "DELETE",
     });
@@ -359,7 +383,7 @@ export class StratumClient {
    * tenant. It does not authenticate a user.
    *
    * The result is null also for a tenant that the API key does not reach. The client does
-   * not cache the result.
+   * not cache the result. `hostResolver` does.
    *
    * @param host - The host of the request. It can have a port.
    * @param options - `baseDomains` lists the domains whose subdomains are tenant slugs.

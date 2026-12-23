@@ -73,11 +73,17 @@ import type {
   UsageAggregate,
   UsageAggregateQuery,
 } from "@stratum-hq/core";
-import { StratumError, TenantEvent } from "@stratum-hq/core";
+import { StratumError, TenantEvent, warnDeprecated } from "@stratum-hq/core";
 import { assertRoleSubjectToRls, migrate } from "./migrate.js";
 import { markAdminPool } from "./pool-helpers.js";
 import { assertRoleName } from "./migration-sql.js";
-import { checkRoleModel, currentLogin, warnLegacyKeyHash, warnNoAdminPool } from "./role-model.js";
+import {
+  checkRoleModel,
+  currentLogin,
+  warnLegacyKeyHash,
+  warnLegacyKeyHashesDefault,
+  warnNoAdminPool,
+} from "./role-model.js";
 import { redactUrlForAudit } from "./url-redaction.js";
 
 export interface StratumOptions {
@@ -146,7 +152,11 @@ export class Stratum {
     this.autoMigrate = options.autoMigrate ?? false;
     this.enforceRls = options.enforceRls ?? false;
     if (options.adminPool) markAdminPool(options.adminPool);
-    else warnNoAdminPool(this.logger);
+    else warnNoAdminPool();
+    // Read the option before its default applies: only an unset option changes in 2.0.
+    if (options.allowLegacyKeyHashes === undefined && process.env.STRATUM_API_KEY_HMAC_SECRET) {
+      warnLegacyKeyHashesDefault();
+    }
   }
 
   /**
@@ -314,7 +324,27 @@ export class Stratum {
       return tenant;
     });
   }
+  /**
+   * Archive a tenant.
+   *
+   * @deprecated Removed in 2.0. Use {@link archiveTenant} for a soft delete, or
+   * {@link purgeTenant} for a permanent removal.
+   */
   async deleteTenant(id: string, audit?: AuditContext): Promise<void> {
+    warnDeprecated(
+      "STRATUM_DELETE_TENANT",
+      "deleteTenant is deprecated and will be removed in 2.0. Use archiveTenant for a soft delete, " +
+        "or purgeTenant for a permanent removal.",
+    );
+    return this.archiveTenantAsDeleted(id, audit);
+  }
+  /**
+   * Archives a tenant with the event and the audit action `tenant.deleted`.
+   * Only the control plane calls it, for `DELETE /api/v1/tenants/:id`.
+   *
+   * @internal
+   */
+  async archiveTenantAsDeleted(id: string, audit?: AuditContext): Promise<void> {
     return traced("tenant.delete", { tenant_id: id }, async (span) => {
       await tenantService.deleteTenant(this.pool, id);
       this.emitEvent(TenantEvent.TENANT_DELETED, id, { tenant_id: id }, span);

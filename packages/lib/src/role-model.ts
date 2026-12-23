@@ -1,3 +1,4 @@
+import { warnDeprecated } from "@stratum-hq/core";
 import type pg from "pg";
 import type { StratumLogger } from "./logger.js";
 import { STRATUM_TABLES } from "./stratum-tables.js";
@@ -837,16 +838,23 @@ export async function inspectRoleModel(options: InspectRoleModelOptions): Promis
   };
 }
 
-let warnedNoAdminPool = false;
-
 /** Warns once per process that Stratum runs without an adminPool. */
-export function warnNoAdminPool(logger: StratumLogger): void {
-  if (warnedNoAdminPool) return;
-  warnedNoAdminPool = true;
-  logger.warn(
+export function warnNoAdminPool(): void {
+  warnDeprecated(
+    "STRATUM_NO_ADMIN_POOL",
     "Stratum was created without adminPool, so the library uses the legacy app.bypass_rls path. " +
       "Pass adminPool, a login that is a member of the control role, and keep pool for the application role. " +
       "adminPool becomes required in 2.0.",
+  );
+}
+
+/** Warns once per process that 2.0 changes the default of allowLegacyKeyHashes. */
+export function warnLegacyKeyHashesDefault(): void {
+  warnDeprecated(
+    "STRATUM_LEGACY_KEY_HASHES_DEFAULT",
+    "allowLegacyKeyHashes is not set while STRATUM_API_KEY_HMAC_SECRET is set, and its default is " +
+      "deprecated: it becomes false in 2.0. Rotate the API keys that have a legacy hash, then set " +
+      "allowLegacyKeyHashes: false (STRATUM_ALLOW_LEGACY_KEY_HASHES=false for the control plane).",
   );
 }
 

@@ -109,7 +109,7 @@ The module is `@Global()`, so you only need to import it once in your root modul
 The guard resolves tenant context from incoming requests using the same resolution chain as the Express/Fastify middleware:
 
 1. **JWT**: extracts tenant ID from a verified Bearer token claim (requires `jwtSecret` or `jwtVerify`)
-2. **Header**: reads `X-Tenant-ID` header (or custom `headerName`). When JWT verification is configured, this step runs only with `trustTenantHeader: true`.
+2. **Header**: reads `X-Tenant-ID` header (or custom `headerName`). When JWT verification is configured, this step runs only with `trustTenantHeader: true`. With `tenantHeader: false`, this step never runs.
 3. **Custom resolvers**: your async functions, tried in order
 
 When JWT verification is configured, a Bearer token that fails verification gets `UnauthorizedException` (HTTP 401), and the guard does not try the header or the resolvers.
@@ -182,6 +182,29 @@ StratumModule.forRoot({
   ],
 })
 ```
+
+## Tenant by host
+
+Use [`hostResolver`](/packages/sdk/#tenant-resolver-for-the-host) of the SDK to select the tenant from the `Host` header. Set `tenantHeader: false`. Without it, a tenant header of the request wins over the host.
+
+A host selects a tenant. It does not authenticate a user. Authenticate the user, and check that the user belongs to the tenant.
+
+```typescript
+import { StratumModule } from "@stratum-hq/nestjs";
+import { StratumClient, hostResolver } from "@stratum-hq/sdk";
+
+const controlPlaneUrl = "http://localhost:3001";
+const apiKey = process.env.STRATUM_API_KEY!;
+
+StratumModule.forRoot({
+  controlPlaneUrl,
+  apiKey,
+  tenantHeader: false,
+  resolvers: [hostResolver(new StratumClient({ controlPlaneUrl, apiKey }), { baseDomains: ["example.com"] })],
+})
+```
+
+The factory of `forRootAsync` can return the same options.
 
 ## AsyncLocalStorage
 

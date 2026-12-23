@@ -3,6 +3,7 @@ import Fastify, { FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
 import helmet from "@fastify/helmet";
+import { warnUnsupportedNode } from "@stratum-hq/core";
 import { Stratum } from "@stratum-hq/lib";
 import { registerOpenApi } from "./openapi.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
@@ -31,6 +32,8 @@ import { createAbacRoutes } from "./routes/abac.js";
 import { registerTelemetryHooks } from "./middleware/telemetry.js";
 import { config } from "./config.js";
 import { getAdminPool, getPool } from "./db/connection.js";
+
+warnUnsupportedNode();
 
 /** How often the server looks for webhook deliveries that are due. */
 const WEBHOOK_DELIVERY_INTERVAL_MS = 30_000;

@@ -212,3 +212,6 @@ export {
   API_KEY_BYTES,
   TENANT_HEADER,
 } from "./constants.js";
+
+// Deprecation warnings
+export { warnDeprecated, warnUnsupportedNode } from "./utils/warnings.js";

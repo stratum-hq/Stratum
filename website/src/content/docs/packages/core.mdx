@@ -274,6 +274,13 @@ import {
 } from "@stratum-hq/core";
 ```
 
+## Deprecation warnings
+
+The other Stratum packages use these two functions for their [deprecation warnings](/guides/deprecations/).
+
+- `warnDeprecated(code, message)` emits one `DeprecationWarning` for each code in the life of a process. It does nothing where `process.emitWarning` does not exist.
+- `warnUnsupportedNode()` warns when the Node.js version is below 22.12.
+
 ## Constants
 
 ```typescript

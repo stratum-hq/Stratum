@@ -82,11 +82,19 @@ export class SchemaRawAdapter {
   }
 }
 
+/** What createSchemaTenantPool returns: a SchemaRawAdapter whose query() takes the slug from contextFn. */
+export interface SchemaTenantPool extends Omit<SchemaRawAdapter, "query"> {
+  query<T extends pg.QueryResultRow = pg.QueryResultRow>(
+    text: string,
+    values?: unknown[],
+  ): Promise<pg.QueryResult<T>>;
+}
+
 export function createSchemaTenantPool(
   pool: pg.Pool,
   contextFn: () => string,
   options: SchemaAdapterOptions = {},
-): SchemaRawAdapter {
+): SchemaTenantPool {
   const adapter = new SchemaRawAdapter(pool, options);
   return new Proxy(adapter, {
     get(target, prop) {
@@ -96,5 +104,5 @@ export function createSchemaTenantPool(
       }
       return (target as unknown as Record<string | symbol, unknown>)[prop];
     },
-  }) as SchemaRawAdapter;
+  }) as unknown as SchemaTenantPool;
 }
