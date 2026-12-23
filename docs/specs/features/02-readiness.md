@@ -105,13 +105,14 @@ Only terminal output. Each check prints one line with a status (`pass`, `warn` o
 
 ### Guard for 2.0 schemas
 
-- `migrate()` in 1.11 stops without an error, and logs one line, when `_migrations` has a name that starts with three digits from 100 to 999 and an underscore. A later 1.11 patch can then not change a 2.0 schema.
+- `migrate()` in 1.11 stops without an error, and logs one line, when both conditions are true: `_migrations` has a name that starts with three digits from 100 to 999 and an underscore, and the table `tenants` of the schema has no column `ancestry_ltree`. The 2.0 migration removes this column. A name alone is not sufficient, because an application can keep its own names in `_migrations`. A later 1.11 patch can then not change a 2.0 schema.
 - This guard is in 1.11.0. It cannot be added to a release that is already in use.
 
 ### Patched PostgreSQL versions
 
 | Major version | Lowest patched version |
 |---|---|
+| 15 | 15.20 |
 | 16 | 16.16 |
 | 17 | 17.12 |
 | 18 | 18.7 |
@@ -161,10 +162,10 @@ Reads only: `api_keys`, `webhooks`, `stratum_security`, and the PostgreSQL catal
 - AC3 (FR-2, FR-3): for each readiness check except the server version and the Node.js version, an integration test creates the failing state, sees the check fail with exit code 1, does the action, and sees exit code 0.
 - AC4 (FR-2): a unit test covers the server version and the Node.js version check. An integration test finds a failed check in a tenant schema and names the schema.
 - AC5 (FR-4): the same failing states give the exit code of 1.10 without `--target`.
-- AC6 (FR-5): the versions 16.15, 17.11 and 18.6 give a warning. 16.16, 17.12, 18.7 and 19.0 do not.
+- AC6 (FR-5): the versions 15.19, 16.15, 17.11 and 18.6 give a warning. 15.20, 16.16, 17.12, 18.7 and 19.0 do not.
 - AC7 (FR-6, FR-7): the docs site builds with both pages. The code of the Better Auth guide passes a type check in CI.
 - AC8 (FR-8): the isolation tests pass through PgBouncer with `pool_mode = transaction` and a pool of one server connection. A session-level `SET` in the same setup makes them fail.
-- AC9 (FR-9): on a schema with the name `100_test.sql` in `_migrations` and one missing 1.x migration, `migrate()` and `migrateAllSchemas` succeed, and the schema dump does not change.
+- AC9 (FR-9): on a schema with the name `100_test.sql` in `_migrations`, no column `tenants.ancestry_ltree` and one missing 1.x migration, `migrate()` and `migrateAllSchemas` succeed, and the schema dump does not change.
 
 ## Out of scope
 
