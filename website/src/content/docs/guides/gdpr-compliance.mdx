@@ -39,6 +39,7 @@ The export has one key per category:
 | `abac_policies` | ABAC policies |
 | `roles` | Roles that belong to the tenant |
 | `principal_roles` | Assignments of those roles to principals. Assignments of global roles belong to no tenant and are not included |
+| `tenant_domains` | Custom domains of the tenant, verified and unverified |
 
 API keys are exported without plaintext secrets for security. A sensitive config value is withheld: the entry has `value: null` and `masked: true`, in `config_entries` and in the `config.updated` events of `webhook_events`. To keep these values, read them with `resolveConfig` before you purge the tenant.
 
@@ -74,12 +75,14 @@ Data is deleted in foreign-key-safe order:
 1. Config entries
 2. Permission policies
 3. API keys
-4. Webhook deliveries (via webhook FK join)
-5. Webhook events
-6. Webhooks
-7. Audit logs
-8. Consent records (via `ON DELETE CASCADE`)
-9. The tenant record itself
+4. Roles
+5. Webhook deliveries (via webhook FK join)
+6. Webhook events
+7. Webhooks
+8. Consent records
+9. Custom domains
+10. Audit logs
+11. The tenant record itself, and through `ON DELETE CASCADE` the rows that still reference it, for example ABAC policies
 </Steps>
 
 ### Hierarchical constraint
