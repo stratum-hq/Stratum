@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
 import { assertRoleName, isSuperuser, migrationSql, setApplyControlRole, setControlRole } from "./migration-sql.js";
+import { defaultLogger } from "./logger.js";
 import { quoteIdentifier } from "./pinned-query.js";
 
 export interface MigrateOptions {
@@ -48,6 +49,27 @@ export async function assertRoleSubjectToRls(pool: pg.Pool): Promise<void> {
   }
 }
 
+/**
+ * Report whether `_migrations` of a schema holds a 2.0 migration, which is a
+ * name that starts with a number of 100 or higher.
+ *
+ * @param db - A pool, or the client of an open transaction.
+ * @param schema - The schema name, without quotes.
+ * @returns `false` when the schema or its `_migrations` table does not exist.
+ */
+export async function is20Schema(db: pg.Pool | pg.ClientBase, schema: string): Promise<boolean> {
+  const table = `${quoteIdentifier(schema)}._migrations`;
+  const exists = await db.query<{ found: boolean }>("SELECT pg_catalog.to_regclass($1) IS NOT NULL AS found", [table]);
+  if (!exists.rows[0]?.found) return false;
+  const { rows } = await db.query<{ name: string }>(`SELECT name FROM ${table}`);
+  return rows.some((row) => Number.parseInt(row.name, 10) >= 100);
+}
+
+/** Logs the one line that says why a schema gets no 1.x migration. */
+export function log20Schema(schema: string): void {
+  defaultLogger.warn("no migration runs on a schema that has a 2.0 migration", { schema });
+}
+
 export async function migrate(options: MigrateOptions): Promise<void> {
   const { pool, enforceRls, controlRole, applyControlRole } = options;
   if (controlRole !== undefined) assertRoleName(controlRole, "control role");
@@ -71,6 +93,13 @@ export async function migrate(options: MigrateOptions): Promise<void> {
   try {
     await setup.query("BEGIN");
     await setup.query(LOCK_SQL);
+    // Before CREATE TABLE, which needs CREATE on the schema even when the table
+    // exists. A login without it must not get an error from a 2.0 schema.
+    if (await is20Schema(setup, schema)) {
+      await setup.query("COMMIT");
+      log20Schema(schema);
+      return;
+    }
     await setup.query(`
       CREATE TABLE IF NOT EXISTS ${migrationsTable} (
         id SERIAL PRIMARY KEY,
@@ -115,6 +144,13 @@ export async function migrate(options: MigrateOptions): Promise<void> {
 
       // Acquire advisory lock to prevent concurrent migrations
       await client.query(LOCK_SQL);
+
+      // The lock is free between two files, so a 2.0 migration can arrive there.
+      if (await is20Schema(client, schema)) {
+        await client.query("COMMIT");
+        log20Schema(schema);
+        return;
+      }
 
       // Re-check if already applied (after lock, to prevent TOCTOU race)
       const { rows } = await client.query(

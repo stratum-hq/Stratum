@@ -1,5 +1,5 @@
 export { Stratum, type StratumOptions } from "./stratum.js";
-export { migrate, type MigrateOptions } from "./migrate.js";
+export { migrate, is20Schema, type MigrateOptions } from "./migrate.js";
 export {
   migrateAllSchemas,
   type MigrateSchemasOptions,
