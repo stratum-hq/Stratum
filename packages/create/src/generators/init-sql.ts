@@ -1,4 +1,23 @@
-import type { StackPreset } from "../matrix.js";
+import type { Database, StackPreset } from "../matrix.js";
+
+/** Names that each server keeps for itself, or that YAML does not read as text. */
+const RESERVED_NAMES: Record<Database, RegExp> = {
+  postgres: /^(pg_.*|public|none|template[01]|stratum_control|true|false|null)$/,
+  mysql: /^(root|mysql|sys|information_schema|performance_schema|true|false|null)$/,
+  mongodb: /^(admin|local|config|true|false|null)$/,
+};
+
+/**
+ * Name of the database, and of the user the server image creates. A name that
+ * starts with a digit or that is reserved gets a prefix. MySQL user names have
+ * at most 32 characters. The other names have at most 63, with room for the
+ * longest suffix: _stratum (PostgreSQL role) and _routing (MongoDB database).
+ */
+export function databaseName(projectName: string, database: Database): string {
+  const name = projectName.replace(/[^a-z0-9]/gi, "_").toLowerCase();
+  const safe = /^[0-9]/.test(name) || RESERVED_NAMES[database].test(name) ? `app_${name}` : name;
+  return safe.slice(0, database === "mysql" ? 32 : 55);
+}
 
 /** Name of the non-superuser role a generated app connects as. */
 export function postgresAppRole(dbName: string): string {
@@ -39,8 +58,8 @@ export function postgresAppRoleSql(dbName: string, strategy?: string): string {
 -- schemas. A schema named like a login comes first on that login's default
 -- search path ("$user", public), so the Stratum login and the bootstrap
 -- superuser search only public.
-ALTER ROLE ${stratum} IN DATABASE ${dbName} SET search_path = public;
-ALTER ROLE CURRENT_USER IN DATABASE ${dbName} SET search_path = public;
+ALTER ROLE "${stratum}" IN DATABASE "${dbName}" SET search_path = public;
+ALTER ROLE CURRENT_USER IN DATABASE "${dbName}" SET search_path = public;
 `;
   } else if (strategy === "database") {
     strategyGrant = `
@@ -65,10 +84,10 @@ GRANT USAGE, CREATE ON SCHEMA public TO stratum_control;
 -- Stratum migrations as the bootstrap superuser: the default privileges
 -- below would give the app role write access to the Stratum tables. If that
 -- happened, "stratum db roles --apply --app-role ${role}" removes it.
-CREATE ROLE ${stratum} WITH LOGIN PASSWORD '${POSTGRES_STRATUM_PASSWORD}' NOSUPERUSER NOBYPASSRLS;
-GRANT stratum_control TO ${stratum} WITH INHERIT TRUE, SET TRUE;
-GRANT CONNECT ON DATABASE ${dbName} TO ${stratum};
-GRANT USAGE, CREATE ON SCHEMA public TO ${stratum};
+CREATE ROLE "${stratum}" WITH LOGIN PASSWORD '${POSTGRES_STRATUM_PASSWORD}' NOSUPERUSER NOBYPASSRLS;
+GRANT stratum_control TO "${stratum}" WITH INHERIT TRUE, SET TRUE;
+GRANT CONNECT ON DATABASE "${dbName}" TO "${stratum}";
+GRANT USAGE, CREATE ON SCHEMA public TO "${stratum}";
 
 -- Application role. The app connects as ${role} (DATABASE_URL), never as the
 -- bootstrap superuser (DATABASE_SUPERUSER_URL): a superuser or BYPASSRLS role
@@ -78,11 +97,11 @@ GRANT USAGE, CREATE ON SCHEMA public TO ${stratum};
 -- creates. It gets nothing on the tables ${stratum} creates; to let it read
 -- Stratum's read list once Stratum has migrated, run:
 --   stratum db roles --apply --admin-role ${stratum} --app-role ${role}
-CREATE ROLE ${role} WITH LOGIN PASSWORD '${POSTGRES_APP_PASSWORD}' NOSUPERUSER NOBYPASSRLS NOCREATEROLE;
-GRANT CONNECT ON DATABASE ${dbName} TO ${role};
-GRANT USAGE ON SCHEMA public TO ${role};
-ALTER DEFAULT PRIVILEGES FOR ROLE ${dbName} IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${role};
-ALTER DEFAULT PRIVILEGES FOR ROLE ${dbName} IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ${role};
+CREATE ROLE "${role}" WITH LOGIN PASSWORD '${POSTGRES_APP_PASSWORD}' NOSUPERUSER NOBYPASSRLS NOCREATEROLE;
+GRANT CONNECT ON DATABASE "${dbName}" TO "${role}";
+GRANT USAGE ON SCHEMA public TO "${role}";
+ALTER DEFAULT PRIVILEGES FOR ROLE "${dbName}" IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "${role}";
+ALTER DEFAULT PRIVILEGES FOR ROLE "${dbName}" IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO "${role}";
 
 -- Only roles granted CREATE by name create objects in public. PostgreSQL 15
 -- and later already start this way; older versions grant it to PUBLIC.
@@ -110,8 +129,8 @@ CREATE TABLE ${PROVISIONED_TENANTS} (
   slug text NOT NULL UNIQUE,
   provisioned_at timestamptz NOT NULL DEFAULT now()
 );
-REVOKE ALL ON ${PROVISIONED_TENANTS} FROM ${role};
-GRANT SELECT ON ${PROVISIONED_TENANTS} TO ${role};
+REVOKE ALL ON ${PROVISIONED_TENANTS} FROM "${role}";
+GRANT SELECT ON ${PROVISIONED_TENANTS} TO "${role}";
 `;
 }
 
@@ -141,7 +160,7 @@ CREATE POLICY tenant_isolation ON ${table}
 export const PRISMA_APP_SCHEMA = "app";
 
 export function generatePresetInitSql(projectName: string, preset: StackPreset): string | null {
-  const dbName = projectName.replace(/[^a-z0-9]/gi, "_").toLowerCase();
+  const dbName = databaseName(projectName, preset.database);
 
   switch (preset.database) {
     case "postgres":
@@ -182,7 +201,7 @@ CREATE EXTENSION IF NOT EXISTS "ltree";
 
 -- The ltree extension enables hierarchical tenant trees
 -- uuid-ossp provides uuid_generate_v4() for tenant IDs
-COMMENT ON DATABASE ${dbName} IS 'Multi-tenant database for ${projectName}';
+COMMENT ON DATABASE "${dbName}" IS 'Multi-tenant database for ${projectName}';
 ${postgresAppRoleSql(dbName, strategy)}${rlsBlock}`;
 }
 
@@ -200,9 +219,9 @@ function rlsTables(orm: string, dbName: string): string {
 -- in their own schema, ${PRISMA_APP_SCHEMA}: prisma db push changes only that schema, so it
 -- never drops or alters Stratum's tables in public.
 CREATE SCHEMA ${PRISMA_APP_SCHEMA};
-GRANT USAGE ON SCHEMA ${PRISMA_APP_SCHEMA} TO ${role};
-ALTER DEFAULT PRIVILEGES FOR ROLE ${dbName} IN SCHEMA ${PRISMA_APP_SCHEMA} GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${role};
-ALTER DEFAULT PRIVILEGES FOR ROLE ${dbName} IN SCHEMA ${PRISMA_APP_SCHEMA} GRANT USAGE, SELECT ON SEQUENCES TO ${role};
+GRANT USAGE ON SCHEMA ${PRISMA_APP_SCHEMA} TO "${role}";
+ALTER DEFAULT PRIVILEGES FOR ROLE "${dbName}" IN SCHEMA ${PRISMA_APP_SCHEMA} GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "${role}";
+ALTER DEFAULT PRIVILEGES FOR ROLE "${dbName}" IN SCHEMA ${PRISMA_APP_SCHEMA} GRANT USAGE, SELECT ON SEQUENCES TO "${role}";
 `;
   }
   if (orm === "drizzle") {
@@ -236,7 +255,7 @@ function generateMysqlSharedInit(projectName: string, dbName: string): string {
 -- MySQL setup for Stratum multi-tenancy: shared tables
 
 -- Ensure utf8mb4 for the database
-ALTER DATABASE ${dbName} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+ALTER DATABASE \`${dbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- An example tenant table. All tenants share it, and tenant_id names the
 -- tenant of each row. Give every tenant table the same tenant_id column and
@@ -267,7 +286,7 @@ function generateMysqlInit(projectName: string, dbName: string): string {
 -- MySQL setup for Stratum multi-tenancy
 
 -- Ensure utf8mb4 for the database
-ALTER DATABASE ${dbName} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+ALTER DATABASE \`${dbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- The tenants: npm run tenant:provision adds each one. slug names the
 -- tenant's own database (stratum_tenant_{slug}) or tables ({table}_{slug}),

@@ -98,7 +98,7 @@ describe("PostgreSQL schema and database presets", () => {
       const files = generatedFiles(preset);
       const sql = files.get("init.sql")!;
       expect(sql).toContain("CREATE TABLE provisioned_tenants (\n  tenant_id uuid PRIMARY KEY,\n  slug text NOT NULL UNIQUE,");
-      expect(sql).toContain("REVOKE ALL ON provisioned_tenants FROM app_app;\nGRANT SELECT ON provisioned_tenants TO app_app;");
+      expect(sql).toContain('REVOKE ALL ON provisioned_tenants FROM "app_app";\nGRANT SELECT ON provisioned_tenants TO "app_app";');
       const script = files.get("scripts/provision-tenant.mjs")!;
       expect(script).toContain("INSERT INTO public.provisioned_tenants (tenant_id, slug) VALUES ($1, $2)");
       expect(script).toContain("WHERE tenant_id = $1 OR slug = $2");
@@ -238,7 +238,7 @@ describe("PostgreSQL rls Prisma presets", () => {
       }
       expect(files.get("prisma/rls.sql")).toContain("CREATE POLICY tenant_isolation ON app.notes");
       expect(files.get("init.sql")).toContain("CREATE SCHEMA app;");
-      expect(files.get("init.sql")).toMatch(/GRANT USAGE ON SCHEMA app TO \w+_app;/);
+      expect(files.get("init.sql")).toMatch(/GRANT USAGE ON SCHEMA app TO "\w+_app";/);
     },
   );
 });

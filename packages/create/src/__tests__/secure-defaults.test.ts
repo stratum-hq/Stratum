@@ -105,7 +105,7 @@ describe("generated postgres projects connect the app as a role that RLS applies
       const appUser = pgUser(envValue(files[".env.example"], "DATABASE_URL"));
       expect(appUser).not.toBe(superuser);
       expect(files["init.sql"]).toMatch(
-        new RegExp(`CREATE ROLE ${appUser} WITH LOGIN PASSWORD '[^']+' NOSUPERUSER NOBYPASSRLS`),
+        new RegExp(`CREATE ROLE "${appUser}" WITH LOGIN PASSWORD '[^']+' NOSUPERUSER NOBYPASSRLS`),
       );
     });
   }
@@ -116,7 +116,7 @@ describe("generated postgres projects connect the app as a role that RLS applies
     const appUser = pgUser(envValue(files[".env.example"], "DATABASE_URL"));
     expect(appUser).not.toBe(superuser);
     expect(files["init.sql"]).toMatch(
-      new RegExp(`CREATE ROLE ${appUser} WITH LOGIN PASSWORD '[^']+' NOSUPERUSER NOBYPASSRLS`),
+      new RegExp(`CREATE ROLE "${appUser}" WITH LOGIN PASSWORD '[^']+' NOSUPERUSER NOBYPASSRLS`),
     );
   });
 
@@ -129,13 +129,13 @@ describe("generated postgres projects connect the app as a role that RLS applies
       const sql = files["init.sql"];
       expect(stratumUser).not.toBe(superuser);
       expect(stratumUser).not.toBe(appUser);
-      expect(sql).toMatch(new RegExp(`CREATE ROLE ${stratumUser} WITH LOGIN PASSWORD '[^']+' NOSUPERUSER NOBYPASSRLS;`));
-      expect(sql).toContain(`GRANT stratum_control TO ${stratumUser} WITH INHERIT TRUE, SET TRUE;`);
-      expect(sql).toContain(`GRANT USAGE ON SCHEMA public TO ${appUser};`);
-      expect(sql).not.toMatch(new RegExp(`GRANT [A-Z, ]*CREATE ON SCHEMA public TO ${appUser}`));
+      expect(sql).toMatch(new RegExp(`CREATE ROLE "${stratumUser}" WITH LOGIN PASSWORD '[^']+' NOSUPERUSER NOBYPASSRLS;`));
+      expect(sql).toContain(`GRANT stratum_control TO "${stratumUser}" WITH INHERIT TRUE, SET TRUE;`);
+      expect(sql).toContain(`GRANT USAGE ON SCHEMA public TO "${appUser}";`);
+      expect(sql).not.toMatch(new RegExp(`GRANT [A-Z, ]*CREATE ON SCHEMA public TO "${appUser}"`));
       // Default privileges only for what the bootstrap superuser creates, never for every creator.
       for (const line of sql.split("\n").filter((l) => l.startsWith("ALTER DEFAULT PRIVILEGES"))) {
-        expect(line).toMatch(new RegExp(`^ALTER DEFAULT PRIVILEGES FOR ROLE ${superuser} IN SCHEMA (public|app) `));
+        expect(line).toMatch(new RegExp(`^ALTER DEFAULT PRIVILEGES FOR ROLE "${superuser}" IN SCHEMA (public|app) `));
       }
       expect(sql).toContain("REVOKE CREATE ON SCHEMA public FROM PUBLIC;");
     });
@@ -148,8 +148,8 @@ describe("generated postgres projects connect the app as a role that RLS applies
     const db = new URL(stratumUrl).pathname.slice(1);
     const sql = files["init.sql"];
     // Set in this database only, not for the whole cluster.
-    for (const role of [stratumUser, "CURRENT_USER"]) {
-      expect(sql).toContain(`ALTER ROLE ${role} IN DATABASE ${db} SET search_path = public;`);
+    for (const role of [`"${stratumUser}"`, "CURRENT_USER"]) {
+      expect(sql).toContain(`ALTER ROLE ${role} IN DATABASE "${db}" SET search_path = public;`);
     }
     expect(sql).not.toMatch(/ALTER ROLE \S+ SET search_path/);
   });

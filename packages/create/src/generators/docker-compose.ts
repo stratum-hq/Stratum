@@ -1,7 +1,8 @@
 import type { StackPreset } from "../matrix.js";
+import { databaseName } from "./init-sql.js";
 
 export function generatePresetDockerCompose(projectName: string, preset: StackPreset): string {
-  const dbName = projectName.replace(/[^a-z0-9]/gi, "_").toLowerCase();
+  const dbName = databaseName(projectName, preset.database);
 
   switch (preset.database) {
     case "postgres":

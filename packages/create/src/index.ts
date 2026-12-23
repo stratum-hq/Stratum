@@ -6,6 +6,7 @@ import { parsePresetString, isValidPreset, type StackPreset } from "./matrix.js"
 import { createPresetProject } from "./preset-project.js";
 import { STRATUM_RANGES } from "./stratum-versions.js";
 import {
+  databaseName,
   postgresAppRole,
   postgresAppRoleSql,
   postgresStratumRole,
@@ -175,7 +176,7 @@ function generatePackageJson(projectName: string, template: Template): string {
 }
 
 function generateDockerCompose(projectName: string): string {
-  const dbName = projectName.replace(/[^a-z0-9]/gi, "_").toLowerCase();
+  const dbName = databaseName(projectName, "postgres");
   return `# Docker Compose for ${projectName}
 # Start with: docker compose up -d
 version: "3.8"
@@ -204,7 +205,7 @@ volumes:
 }
 
 function generateInitSql(projectName: string): string {
-  const dbName = projectName.replace(/[^a-z0-9]/gi, "_").toLowerCase();
+  const dbName = databaseName(projectName, "postgres");
   return `-- Initialize ${projectName} database
 -- Enable required extensions for Stratum multi-tenancy
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
@@ -212,12 +213,12 @@ CREATE EXTENSION IF NOT EXISTS "ltree";
 
 -- The ltree extension enables hierarchical tenant trees
 -- uuid-ossp provides uuid_generate_v4() for tenant IDs
-COMMENT ON DATABASE ${dbName} IS 'Multi-tenant database for ${projectName}';
+COMMENT ON DATABASE "${dbName}" IS 'Multi-tenant database for ${projectName}';
 ${postgresAppRoleSql(dbName)}`;
 }
 
 function generateEnv(projectName: string): string {
-  const dbName = projectName.replace(/[^a-z0-9]/gi, "_").toLowerCase();
+  const dbName = databaseName(projectName, "postgres");
   const jwtSecret = crypto.randomBytes(32).toString("base64url");
   return `# Environment variables for ${projectName}
 # Copy to .env and fill in values
