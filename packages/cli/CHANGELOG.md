@@ -1,5 +1,38 @@
 # @stratum-hq/cli
 
+## 0.12.0
+
+### Minor Changes
+
+- 9800081: Each API that 2.0 removes or changes now emits one `DeprecationWarning` per process, with a code that starts with `STRATUM_`. A constant or a type cannot emit a warning, and `withSchemaTenant` and `createTenantView`, which always throw, emit none. The docs page "Deprecation warnings before 2.0" lists the codes and the replacements. The warning for `new Stratum()` without `adminPool` now goes to `process.emitWarning` and no longer to the logger. `@stratum-hq/lib`, the control plane and the CLI also warn on Node.js below 22.12. `@stratum-hq/core` has the new exports `warnDeprecated` and `warnUnsupportedNode`. `stratum init`, `stratum scaffold docker` and `stratum scaffold env` set `STRATUM_ALLOW_LEGACY_KEY_HASHES` to `false` in the files that they generate. If you generate these files again for a database that has API keys with a legacy hash, rotate the keys first, or set the variable to `true`: the control plane refuses such keys.
+- 9800081: `stratum doctor` reports if a database is ready for 2.0. `stratum doctor --target 2.0` exits with 1 when a readiness check fails, and each failed check names its action. Without `--target`, a failed readiness check is a warning and the exit code does not change. The checks compare the row-level security of every Stratum table, in each schema with Stratum tables, with the policies that Stratum creates. A check that counts rows passes only when the login can read every row. `lib` exports the queries of these checks.
+- 9800081: `stratum doctor` warns when the PostgreSQL server is older than the release that has the row-level security fixes for its major version: 15.20, 16.16, 17.12, 18.7 or 19.0. The warning does not change the exit code.
+
+### Patch Changes
+
+- 9800081: The code that `stratum init` generates for `@stratum-hq/lib` makes `new Stratum()` with an `adminPool` from `DATABASE_ADMIN_URL` and with `allowLegacyKeyHashes: false`, so it emits no deprecation warning. It stops at start when `DATABASE_ADMIN_URL` is not set. The control role must be applied, and the login in that variable must be a member of it.
+- 9800081: A generated Next.js application builds when it imports its generated database modules. It has a `next.config.mjs` that keeps the Stratum server packages, and Knex or Sequelize, outside the bundle. Its relative imports have no `.js` suffix. The README of `@stratum-hq/lib` documents the setting. For a Next.js project with the direct library, `stratum init` prints the setting to add. A generated project that constructs `Stratum` has random values for `STRATUM_ENCRYPTION_KEY` and `STRATUM_HKDF_SALT` in `.env.example`.
+- 02912fb: Add custom domains for tenants.
+
+  - `@stratum-hq/lib` has `addTenantDomain`, `verifyTenantDomain`, `removeTenantDomain` and `listTenantDomains`. `exportTenantData` includes the domains of the tenant.
+  - `@stratum-hq/core` has the type `TenantDomain`, the schema `TenantDomainNameSchema`, and the errors `TenantDomainConflictError` and `TenantDomainNotFoundError`.
+  - Migration 035 creates the table `tenant_domains`. It has the row-level security of `api_keys`. If your Stratum schema has a table of your own with this name, rename it first.
+  - Run the migrations before you deploy this version: `exportTenantData` reads the new table. If the login of your `Stratum` instance does not own the tables and you use no `adminPool`, grant it `SELECT, INSERT, UPDATE, DELETE` on `tenant_domains`.
+  - Migration 035 applies the control role again, as `stratum db roles --apply` does. On every Stratum table it drops the policies that Stratum did not create, and creates the Stratum policies again. If you added a policy of your own, for example for a reporting login, create it again after the migration.
+  - `stratum doctor` checks the policies of the new table.
+
+- Updated dependencies [9800081]
+- Updated dependencies [9800081]
+- Updated dependencies [9800081]
+- Updated dependencies [9800081]
+- Updated dependencies [9800081]
+- Updated dependencies [02912fb]
+- Updated dependencies [02912fb]
+- Updated dependencies [02912fb]
+  - @stratum-hq/core@1.9.0
+  - @stratum-hq/lib@1.11.0
+  - @stratum-hq/db-adapters@1.7.0
+
 ## 0.11.3
 
 ### Patch Changes

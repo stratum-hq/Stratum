@@ -1,5 +1,26 @@
 # @stratum-hq/control-plane
 
+## 1.7.0
+
+### Minor Changes
+
+- 9800081: Each API that 2.0 removes or changes now emits one `DeprecationWarning` per process, with a code that starts with `STRATUM_`. A constant or a type cannot emit a warning, and `withSchemaTenant` and `createTenantView`, which always throw, emit none. The docs page "Deprecation warnings before 2.0" lists the codes and the replacements. The warning for `new Stratum()` without `adminPool` now goes to `process.emitWarning` and no longer to the logger. `@stratum-hq/lib`, the control plane and the CLI also warn on Node.js below 22.12. `@stratum-hq/core` has the new exports `warnDeprecated` and `warnUnsupportedNode`. `stratum init`, `stratum scaffold docker` and `stratum scaffold env` set `STRATUM_ALLOW_LEGACY_KEY_HASHES` to `false` in the files that they generate. If you generate these files again for a database that has API keys with a legacy hash, rotate the keys first, or set the variable to `true`: the control plane refuses such keys.
+- 02912fb: Add the HTTP routes for custom domains (`/api/v1/tenants/:id/domains`) and for the tenant of a request host (`GET /api/v1/tenants/by-host`), and the `StratumClient` methods `listTenantDomains`, `addTenantDomain`, `verifyTenantDomain`, `removeTenantDomain` and `resolveTenantByHost`. Only a global API key with the `admin` scope can verify a domain. A host selects a tenant and does not authenticate a user.
+
+  The control plane now accepts a path parameter of up to 254 characters, because a domain name can have 253. The limit was 100.
+
+### Patch Changes
+
+- Updated dependencies [9800081]
+- Updated dependencies [9800081]
+- Updated dependencies [9800081]
+- Updated dependencies [9800081]
+- Updated dependencies [02912fb]
+- Updated dependencies [02912fb]
+- Updated dependencies [02912fb]
+  - @stratum-hq/core@1.9.0
+  - @stratum-hq/lib@1.11.0
+
 ## 1.6.3
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@stratum-hq/mysql",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "description": "MySQL tenant isolation for Stratum: shared table, table-per-tenant, and database-per-tenant strategies",
   "keywords": [
     "multi-tenancy",
@@ -39,8 +39,8 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@stratum-hq/core": "^1.8.1",
-    "@stratum-hq/sdk": "^1.4.0"
+    "@stratum-hq/core": "^1.9.0",
+    "@stratum-hq/sdk": "^1.5.0"
   },
   "peerDependencies": {
     "mysql2": "^3.0.0",
