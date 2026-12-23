@@ -32,7 +32,7 @@ What it does:
 2. Asks: direct library (`@stratum-hq/lib`) or HTTP API + SDK (`@stratum-hq/sdk`)?
 3. Generates config file, middleware/plugin, database setup, `.env` template
 4. If React is detected, generates provider, tenant guard components, and custom hooks
-5. Prints install instructions for required packages
+5. Prints the next steps, with the packages to install. For Next.js with the direct library, one step gives the [`serverExternalPackages` setting](/packages/lib/#nextjs) to add to your `next.config` file. `init` does not change that file.
 
 Every question has a default, shown in brackets: press Enter to accept it. When nothing is detected, the defaults are "Other / None" for the framework, the direct library, and `pg`. You can also pipe the answers in, one per line. If stdin closes before every question is answered, the command exits with code 1 and writes nothing.
 

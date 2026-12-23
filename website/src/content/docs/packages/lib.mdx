@@ -13,6 +13,44 @@ import { Aside } from "@astrojs/starlight/components";
 npm install @stratum-hq/lib pg
 ```
 
+## Next.js
+
+In a Next.js application, keep the Stratum server packages outside the bundle. Put this in `next.config.mjs`:
+
+```js
+const nextConfig = {
+  serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"],
+};
+
+export default nextConfig;
+```
+
+The setting has three reasons:
+
+- `@stratum-hq/lib` reads its migration files from its own directory. In a bundle, `migrate()` stops with `Migration files not found`.
+- `@stratum-hq/db-adapters` imports `drizzle-orm`, an optional peer. A bundle of an application that does not install it stops with `Can't resolve 'drizzle-orm'`.
+- With one copy of `@stratum-hq/sdk`, the application and the library read the same tenant context.
+
+If your application uses Knex or Sequelize, add `knex` or `sequelize` to the list too. Each requires the drivers of other databases, and the bundler fails on a driver that you did not install.
+
+Next.js 15 and later read `serverExternalPackages`.
+
+If you deploy the traced files only, for example with `output: "standalone"`, also include the migration files:
+
+```js
+const nextConfig = {
+  output: "standalone",
+  serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"],
+  outputFileTracingIncludes: {
+    "/*": ["./node_modules/@stratum-hq/lib/dist/migrations/*.sql"],
+  },
+};
+```
+
+In a monorepo, change the path to the directory where your package manager installs `@stratum-hq/lib`.
+
+`next build` loads your server modules in production mode. Set [the two encryption variables](#encryption) for the build.
+
 ## When to use
 
 | Use Case | Package |

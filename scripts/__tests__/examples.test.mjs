@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -171,6 +171,26 @@ describe("framework examples", () => {
       },
       180_000,
     );
+  });
+});
+
+// The library reads its migration files from its own directory, and
+// db-adapters imports the optional peer drizzle-orm. A Next.js bundle breaks
+// both, so the three packages stay outside the bundle.
+describe("the Next.js example", () => {
+  const exampleDir = join(EXAMPLES_DIR, "with-nextjs");
+
+  it("keeps the Stratum server packages outside the Next.js bundle", async () => {
+    const { default: config } = await import(pathToFileURL(join(exampleDir, "next.config.mjs")).href);
+    expect(config.serverExternalPackages).toEqual([
+      "@stratum-hq/lib",
+      "@stratum-hq/db-adapters",
+      "@stratum-hq/sdk",
+    ]);
+  });
+
+  it("has a root layout, which next build needs", () => {
+    expect(existsSync(join(exampleDir, "src", "app", "layout.tsx"))).toBe(true);
   });
 });
 
