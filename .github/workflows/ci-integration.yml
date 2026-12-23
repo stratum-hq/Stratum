@@ -73,13 +73,28 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # PgBouncer in transaction mode with one server connection for each login.
+      # It is a step and not a service, because a service starts before the
+      # checkout and could not get its configuration.
+      - name: Start PgBouncer
+        run: |
+          docker build -t stratum-pgbouncer packages/integration-tests/pgbouncer
+          docker run -d --name pgbouncer --network host stratum-pgbouncer
+          timeout 30 sh -c 'until docker exec pgbouncer pg_isready -q -h 127.0.0.1 -p 6432; do sleep 1; done'
+          docker exec pgbouncer pgbouncer --version
       - name: Run integration tests
-        # Only this run gets the MySQL and MongoDB URLs. Those suites do not use
-        # adminPool, so the second run skips them and the job stays shorter.
+        # Only this run gets the MySQL, MongoDB and PgBouncer URLs. The second
+        # run skips those suites, so the job stays shorter.
         env:
           MYSQL_URL: mysql://root@localhost:3306
           MONGODB_URL: mongodb://localhost:27017
+          PGBOUNCER_URL: postgresql://stratum_test:stratum_test@localhost:6432/stratum_test
         run: cd packages/integration-tests && npx vitest run --config vitest.config.ts
+      # The first run migrated this database on the direct connection.
+      - name: Run the isolation tests through PgBouncer
+        env:
+          DATABASE_URL: postgresql://stratum_test:stratum_test@localhost:6432/stratum_test
+        run: cd packages/integration-tests && npx vitest run --config vitest.config.ts rls-enforcement cross-tenant-isolation
       # The same suites with adminPool on a login that is not a superuser and
       # reaches the Stratum tables only through the control role (migration
       # 032). A separate database, so the first run's state does not carry over.

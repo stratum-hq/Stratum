@@ -10,6 +10,20 @@ Read the documentation at [docs.stratum-hq.org/packages/lib](https://docs.stratu
 npm install @stratum-hq/lib pg
 ```
 
+## Next.js
+
+Keep the Stratum server packages outside the bundle, in `next.config.mjs`:
+
+```js
+const nextConfig = {
+  serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"],
+};
+
+export default nextConfig;
+```
+
+Without it, `next build` can stop with `Can't resolve 'drizzle-orm'`, and `migrate()` cannot find its migration files. For standalone output, see the [library documentation](https://docs.stratum-hq.org/packages/lib/#nextjs).
+
 ## Quick Start
 
 ```typescript
@@ -59,7 +73,7 @@ const stratum = new Stratum({ adminPool, pool, autoMigrate: true, enforceRls: tr
 - The legacy `app.bypass_rls` path stays open while `stratum_security.legacy_guc_bypass` is true, the 1.8 default. Once every client of the database uses `adminPool`, close it as a member of the control role with `stratum db lock` (or `UPDATE stratum_security SET legacy_guc_bypass = false`).
 - Known limit: the tenant context is still the session setting `app.current_tenant_id`, so SQL that runs as the application login can choose a tenant id it knows and read that tenant's rows in the read-list tables. The role model keeps credentials and the bypass out of its reach, not a chosen tenant context.
 - Step by step, including managed PostgreSQL: the [hardening guide](https://docs.stratum-hq.org/guides/hardening-roles/).
-- Without `adminPool`, Stratum behaves as before and logs a deprecation warning once. `adminPool` becomes required in 2.0, which also removes the legacy path.
+- Without `adminPool`, Stratum behaves as before and emits one `STRATUM_NO_ADMIN_POOL` deprecation warning per process. `adminPool` becomes required in 2.0, which also removes the legacy path.
 
 ### API key hashes
 

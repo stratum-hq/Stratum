@@ -34,9 +34,12 @@ const STRATUM_TABLES = [
  * which Stratum tables the schema check finds, and `maxDepth` is the deepest
  * active tenant. Everything else reports a clean, healthy database.
  */
-function makeFakePool(schemaTables: string[], maxDepth = 3) {
+function makeFakePool(schemaTables: string[], maxDepth = 3, versionNum = 170012) {
   const pool = {
     query: vi.fn((sql: string) => {
+      if (sql.includes("SHOW server_version_num")) {
+        return Promise.resolve({ rows: [{ server_version_num: String(versionNum) }] });
+      }
       if (sql.includes("SHOW server_version")) {
         return Promise.resolve({ rows: [{ server_version: "16.9" }] });
       }
@@ -124,6 +127,26 @@ describe("doctor", () => {
     expect(out).toContain("Connection failed");
     expect(out).toContain("0 passed, 1 failed");
     expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  it("warns about an unpatched server and does not exit non-zero", async () => {
+    (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES, 3, 160015));
+
+    await doctor({});
+
+    const line = logSpy.mock.calls.flat().find((l) => String(l).includes("PostgreSQL patch level"));
+    expect(line).toContain("⚠");
+    expect(line).toContain("PostgreSQL 16.15");
+    expect(output()).toContain("0 failed");
+    expect(exitSpy).not.toHaveBeenCalled();
+  });
+
+  it("prints no patch level line for a patched server", async () => {
+    (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES));
+
+    await doctor({});
+
+    expect(output()).not.toContain("PostgreSQL patch level");
   });
 
   describe("tree depth advisory", () => {

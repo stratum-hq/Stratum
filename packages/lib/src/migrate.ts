@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
 import { assertRoleName, isSuperuser, migrationSql, setApplyControlRole, setControlRole } from "./migration-sql.js";
+import { defaultLogger } from "./logger.js";
 import { quoteIdentifier } from "./pinned-query.js";
 
 export interface MigrateOptions {
@@ -48,6 +49,54 @@ export async function assertRoleSubjectToRls(pool: pg.Pool): Promise<void> {
   }
 }
 
+/** The names of the 2.x migrations. Another form is a name of the application. */
+const MIGRATION_20_NAME = /^[1-9]\d{2}_/;
+
+/**
+ * Return the 2.0 migration name that shows that a schema is on 2.0. Such a
+ * schema has a name in `_migrations` that starts with three digits from 100 to
+ * 999 and an underscore, and a table `tenants` without the column
+ * `ancestry_ltree`, which the 2.0 migration removes. A name alone is not
+ * sufficient, because an application can keep its own names in the table.
+ *
+ * @param db - A pool, or the client of an open transaction.
+ * @param schema - The schema name, without quotes.
+ * @returns The first such name, or `undefined` for a schema that is not on 2.0.
+ */
+export async function find20Migration(db: pg.Pool | pg.ClientBase, schema: string): Promise<string | undefined> {
+  const table = `${quoteIdentifier(schema)}._migrations`;
+  const exists = await db.query<{ found: boolean }>("SELECT pg_catalog.to_regclass($1) IS NOT NULL AS found", [table]);
+  if (!exists.rows[0]?.found) return undefined;
+  const { rows } = await db.query<{ name: string }>(`SELECT name FROM ${table} ORDER BY name`);
+  const name = rows.find((row) => MIGRATION_20_NAME.test(row.name))?.name;
+  if (name === undefined) return undefined;
+  const tenants = await db.query<{ removed: boolean }>(
+    `SELECT NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
+                         WHERE a.attrelid = c.oid AND a.attname = 'ancestry_ltree' AND NOT a.attisdropped) AS removed
+       FROM pg_catalog.pg_class c
+      WHERE c.oid = pg_catalog.to_regclass($1) AND c.relkind IN ('r', 'p')`,
+    [`${quoteIdentifier(schema)}.tenants`],
+  );
+  return tenants.rows[0]?.removed ? name : undefined;
+}
+
+/**
+ * Report whether a schema is on 2.0: `_migrations` has a 2.0 migration name,
+ * and the table `tenants` has no column `ancestry_ltree`.
+ *
+ * @param db - A pool, or the client of an open transaction.
+ * @param schema - The schema name, without quotes.
+ * @returns `false` when the schema, its `_migrations` table or its `tenants` table does not exist.
+ */
+export async function is20Schema(db: pg.Pool | pg.ClientBase, schema: string): Promise<boolean> {
+  return (await find20Migration(db, schema)) !== undefined;
+}
+
+/** Logs the one line that says why a schema gets no 1.x migration. */
+export function log20Schema(schema: string, migration: string): void {
+  defaultLogger.warn("no migration runs on a schema that has a 2.0 migration", { schema, migration });
+}
+
 export async function migrate(options: MigrateOptions): Promise<void> {
   const { pool, enforceRls, controlRole, applyControlRole } = options;
   if (controlRole !== undefined) assertRoleName(controlRole, "control role");
@@ -71,6 +120,14 @@ export async function migrate(options: MigrateOptions): Promise<void> {
   try {
     await setup.query("BEGIN");
     await setup.query(LOCK_SQL);
+    // Before CREATE TABLE, which needs CREATE on the schema even when the table
+    // exists. A login without it must not get an error from a 2.0 schema.
+    const found = await find20Migration(setup, schema);
+    if (found) {
+      await setup.query("COMMIT");
+      log20Schema(schema, found);
+      return;
+    }
     await setup.query(`
       CREATE TABLE IF NOT EXISTS ${migrationsTable} (
         id SERIAL PRIMARY KEY,
@@ -115,6 +172,14 @@ export async function migrate(options: MigrateOptions): Promise<void> {
 
       // Acquire advisory lock to prevent concurrent migrations
       await client.query(LOCK_SQL);
+
+      // The lock is free between two files, so a 2.0 migration can arrive there.
+      const found = await find20Migration(client, schema);
+      if (found) {
+        await client.query("COMMIT");
+        log20Schema(schema, found);
+        return;
+      }
 
       // Re-check if already applied (after lock, to prevent TOCTOU race)
       const { rows } = await client.query(

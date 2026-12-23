@@ -83,14 +83,14 @@ None.
 |---|---|
 | The server is PostgreSQL 16 or later | Upgrade the server |
 | `_migrations` contains each 1.x migration that the 2.0 package knows | Upgrade to the last 1.11 release and migrate |
-| `_migrations` contains no name that the 2.0 package does not know. The known names include the old name `002_sort_order.sql`. | Use a newer 2.x release |
+| `_migrations` contains no name with the form of a Stratum name (three digits and an underscore) that the 2.0 package does not know. The known names include the old name `002_sort_order.sql`. | Use a newer 2.x release |
 | The login is a superuser or a member of the control role | The `GRANT` statement |
-| The login is a superuser, or a member of the owner of each Stratum table | The statement that changes the owner |
-| The control role is applied | `db roles --apply` |
+| The login is a superuser, or a member of the owner of each Stratum table and function. The functions of the control role are excluded. | The statement that changes the owner |
+| The control role is applied, as [Readiness](02-readiness.md) defines it | `db roles --apply` |
 | The integrity check of 1.11 finds nothing | The list of the findings |
 | The legacy switch is off | `db lock` |
 | No object outside the Stratum tables depends on `ancestry_ltree` | The names of the objects |
-| No policy or function that the Stratum migrations did not create calls `stratum_legacy_bypass()`, in any schema | The names of the policies or functions |
+| No policy or function that the Stratum migrations did not create reads `app.bypass_rls` or calls `stratum_legacy_bypass()`, in any schema. No other object depends on that function. | The names of the objects |
 
 - `migrate()` checks the server version, then the migration names, then the login. If one of these fails, it reports this one and does no later check, because the later checks need a 1.11 schema. Then it does all other checks and lists each failure.
 - The error links the guide section for PGlite. PGlite has no database URL for the CLI, so this section gives the SQL for `db roles` and `db lock`.

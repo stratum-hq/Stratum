@@ -61,6 +61,9 @@ const ADAPTER: Record<string, Record<string, string>> = {
   database: { prisma: "DatabasePrismaAdapter", pg: "DatabaseRawAdapter" },
 };
 
+/** The suffix of a relative import. The bundler of Next.js does not resolve `.js` to a `.ts` file. */
+const jsSuffix = (preset: StackPreset): string => (preset.framework === "nextjs" ? "" : ".js");
+
 describe("PostgreSQL schema and database presets", () => {
   it("are offered only for ORMs with a strategy adapter", () => {
     expect(new Set(isolated.map((p) => p.orm))).toEqual(new Set(["prisma", "pg"]));
@@ -268,7 +271,7 @@ describe("MySQL database and table-prefix presets", () => {
       // The tenant ID is checked before the lookup, because ascii_bin ignores trailing spaces.
       const lookup = files.get("src/stratum-tenant.ts")!;
       expect(lookup).toMatch(/WHERE id = \?", \[\s*checkedTenantId\(tenantId\),?\s*\]\)/);
-      expect(lookup).toContain('import { checkedTenantId } from "./stratum-tenant-id.js";');
+      expect(lookup).toContain(`import { checkedTenantId } from "./stratum-tenant-id${jsSuffix(preset)}";`);
       expect(files.get("init.sql")).toMatch(/slug VARCHAR\(63\) NOT NULL UNIQUE/);
     },
   );
@@ -356,7 +359,7 @@ describe("MySQL shared-table presets", () => {
     const helper = generatedFiles(preset).get(file)!;
     expect(helper).toContain('from "@stratum-hq/mysql"');
     for (const call of scopes) expect(helper).toContain(call);
-    expect(helper).toContain('from "./stratum-tenant-id.js"');
+    expect(helper).toContain(`from "./stratum-tenant-id${jsSuffix(preset)}"`);
   });
 
   it.each(mysqlShared.map(formatPresetString))("%s exports no query path that leaves the tenant out", (name) => {

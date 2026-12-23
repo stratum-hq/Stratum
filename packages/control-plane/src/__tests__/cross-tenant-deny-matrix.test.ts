@@ -124,7 +124,7 @@ const METHODS = [
   "listTenants",
   "createTenant",
   "updateTenant",
-  "deleteTenant",
+  "archiveTenantAsDeleted",
   "batchCreateTenants",
   "moveTenant",
   "reorderTenant",
@@ -430,7 +430,7 @@ const MATRIX: Cell[] = [
     method: "DELETE",
     url: `/api/v1/tenants/${B}`,
     expect: "deny",
-    guarded: "deleteTenant",
+    guarded: "archiveTenantAsDeleted",
   },
   {
     id: "b1-read-foreign-role",

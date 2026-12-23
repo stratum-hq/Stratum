@@ -3,7 +3,7 @@ import path from "node:path";
 import pg from "pg";
 import { withClient } from "./pool-helpers.js";
 import { assertRoleName, isSuperuser, migrationSql, setApplyControlRole, setControlRole } from "./migration-sql.js";
-import { assertRoleSubjectToRls } from "./migrate.js";
+import { assertRoleSubjectToRls, find20Migration, log20Schema } from "./migrate.js";
 
 export interface MigrateSchemasOptions {
   pool: pg.Pool;
@@ -123,6 +123,14 @@ async function migrateSchema(
       // the migration SQL uses extension types and functions installed there
       // (ltree, uuid_generate_v4).
       await client.query(`SET LOCAL search_path = ${quoted}, public`);
+
+      // In the transaction of each file, because the lock is free between two files.
+      const found = await find20Migration(client, schema);
+      if (found) {
+        await client.query("COMMIT");
+        log20Schema(schema, found);
+        return;
+      }
 
       // Ensure _migrations exists in this schema. It is schema-qualified so the
       // bookkeeping can never resolve to public._migrations; if the tenant

@@ -10,6 +10,8 @@ import {
 } from "../utils/db.js";
 import { DEFAULT_CONTROL_ROLE, evaluatePolicies, type PolicyRow } from "../utils/policy-check.js";
 import { roleModelChecks } from "../utils/role-model.js";
+import { patchedPostgresCheck } from "../utils/patched-postgres.js";
+import { readinessChecks, replacementForAdminGrant, schemasOn20, schemasOutsidePublic } from "./readiness.js";
 import { ansi } from "../utils/log.js";
 
 // ── ANSI Colors (none when NO_COLOR is set) ──────────────────────────
@@ -83,6 +85,11 @@ async function checkConnectivity(
     label: "Database connectivity",
     summary: `OK (PostgreSQL ${version})`,
   };
+}
+
+async function checkPatchLevel(pool: pg.Pool): Promise<CheckResult | null> {
+  const res = await pool.query("SHOW server_version_num;");
+  return patchedPostgresCheck(Number(res.rows[0].server_version_num));
 }
 
 async function checkSchema(pool: pg.Pool): Promise<CheckResult> {
@@ -643,9 +650,26 @@ async function checkTreeDepth(
   return { status: "pass", label: "Tree depth", summary };
 }
 
+/** The values that --target accepts. */
+const TARGETS = ["2.0"];
+
+/**
+ * Return the value of --target, or undefined without the flag. An unknown
+ * value ends the process with exit code 2.
+ */
+function targetFlag(flags: Record<string, string | boolean>): string | undefined {
+  const value = flags["target"];
+  if (value === undefined) return undefined;
+  if (typeof value === "string" && TARGETS.includes(value)) return value;
+  const given = typeof value === "string" ? `Unknown target "${value}"` : "--target needs a value";
+  console.error(`${given}. Valid values: ${TARGETS.join(", ")}`);
+  process.exit(2);
+}
+
 // ── Main doctor command ──────────────────────────────────────────────
 
 export async function doctor(flags: Record<string, string | boolean>): Promise<void> {
+  const target = targetFlag(flags);
   const separator = `${DIM}${"═".repeat(42)}${RESET}`;
 
   console.log();
@@ -679,19 +703,47 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
   }
 
   const results: CheckResult[] = [];
+  const readiness: CheckResult[] = [];
+  let migrated = false;
+  let skipped: string[] = [];
 
   try {
+    const on20 = await schemasOn20({ pool, adminPool }).catch(() => ({ schemas: [], all: false }));
+    migrated = on20.all;
+    if (target !== undefined) skipped = on20.schemas;
+    if (migrated && target !== undefined) {
+      console.log(`  The database is migrated to ${target}.`);
+      console.log();
+      return;
+    }
+
     // a. Database connectivity
     results.push(await checkConnectivity(pool));
+    const patchLevel = await checkPatchLevel(pool);
+    if (patchLevel) results.push(patchLevel);
 
-    // b. Schema exists
-    const schemaResult = await checkSchema(pool);
-    results.push(schemaResult);
+    // b. Schema exists. The checks below read public, so with --target they
+    // do not fail a database whose Stratum tables are all in other schemas.
+    const elsewhere =
+      target === undefined ? [] : await schemasOutsidePublic({ pool, adminPool }).catch(() => []);
+    let hasCoreSchema = false;
+    if (elsewhere.length > 0) {
+      results.push({
+        status: "warn",
+        label: "Checks of public",
+        summary:
+          "Not done: schema tables, RLS, role model, index, tenant data and tree depth checks. They read only " +
+          `the public schema, and the Stratum tables are in schema ${elsewhere.map((s) => `"${s}"`).join(", ")}`,
+      });
+    } else {
+      const schemaResult = await checkSchema(pool);
+      results.push(schemaResult);
 
-    // Only run table-dependent checks if we have at least the core tables
-    const hasCoreSchema =
-      schemaResult.status === "pass" ||
-      (schemaResult.status === "fail" && !schemaResult.summary.includes("No Stratum tables"));
+      // Only run table-dependent checks if we have at least the core tables
+      hasCoreSchema =
+        schemaResult.status === "pass" ||
+        (schemaResult.status === "fail" && !schemaResult.summary.includes("No Stratum tables"));
+    }
 
     // The data checks read Stratum tables that have FORCE RLS. They run as
     // the control role on the admin login, or under the legacy bypass;
@@ -709,7 +761,12 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
       results.push(await checkStratumPolicies(pool, controlRole));
 
       // d2. Control-role hardening and the role model (migration 032)
-      results.push(...(await checkRoleModel(pool, adminPool, controlRole)));
+      const roleModel = await checkRoleModel(pool, adminPool, controlRole);
+      // With --target, print no GRANT that would give a right to the application login.
+      const instead = target === undefined ? undefined : await replacementForAdminGrant({ pool, adminPool });
+      results.push(
+        ...roleModel.map((c) => (instead && c.label === "Admin role" && c.details ? { ...c, details: instead } : c)),
+      );
 
       // e. Missing indexes
       results.push(await checkMissingIndexes(pool));
@@ -743,6 +800,14 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
         await dataCheck(run, "Tree depth", "tenant tree depth", (client, schema) => checkTreeDepth(client, schema, depthWarning)),
       );
     }
+
+    // k. Readiness for 2.0. Without --target, a failure is a warning.
+    if (!migrated) {
+      const checks = await readinessChecks({ pool, adminPool, controlRole });
+      readiness.push(
+        ...checks.map((c) => (c.status === "fail" && target === undefined ? { ...c, status: "warn" as const } : c)),
+      );
+    }
   } finally {
     await pool.end();
     await adminPool?.end();
@@ -752,6 +817,16 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
   for (const result of results) {
     printResult(result);
   }
+  console.log();
+  console.log(`  ${BOLD}Readiness for 2.0${RESET}`);
+  if (migrated) console.log("  The database is migrated to 2.0.");
+  for (const schema of skipped) {
+    console.log(`  Not checked, because it is on the 2.0 schema: schema "${schema}"`);
+  }
+  for (const result of readiness) {
+    printResult(result);
+  }
+  results.push(...readiness);
 
   // Summary
   const passed = results.filter((r) => r.status === "pass").length;

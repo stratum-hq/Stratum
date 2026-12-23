@@ -12,7 +12,8 @@ Each example is self-contained. Install dependencies and run from inside its dir
 | [`flat-tenancy.ts`](./flat-tenancy.ts) | SaaS flat-tenancy with `createOrganization` / `listOrganizations`, with no parent/child hierarchy |
 | [`with-express/`](./with-express/) | Express API with `@stratum-hq/sdk` middleware; tenant context resolved per request from a verified JWT claim |
 | [`with-hono/`](./with-hono/) | Hono API with Hono's JWT middleware and `@stratum-hq/hono`; tenant resolved from a verified JWT claim |
-| [`with-nextjs/`](./with-nextjs/) | Next.js 15 App Router; Middleware resolves tenants from a verified JWT or the subdomain, Server Components call Stratum directly |
+| [`with-nextjs/`](./with-nextjs/) | Next.js 16 App Router; `proxy.ts` resolves tenants from a verified JWT or the subdomain, Server Components call Stratum directly |
+| [`with-better-auth/`](./with-better-auth/) | Better Auth organization plugin; one organization is one tenant, taken from the active organization of the session |
 
 ## Prerequisites
 
@@ -38,6 +39,7 @@ Each framework example is a standalone project:
 cd examples/with-express && npm install && npm run dev
 cd examples/with-hono    && npm install && npm run dev
 cd examples/with-nextjs  && npm install && npm run dev
+cd examples/with-better-auth && npm install && npm run dev  # after setup.sql, see its README
 ```
 
 ## Environment variables
@@ -49,7 +51,7 @@ All examples read the following variables:
 | `DATABASE_URL` | PostgreSQL connection string | `postgres://localhost:5432/stratum_dev` |
 | `PORT` | HTTP listen port (framework examples) | `3000` |
 
-The three framework examples also read:
+The `with-express`, `with-hono` and `with-nextjs` examples also read:
 
 | Variable | Description | Default |
 |----------|-------------|---------|
@@ -67,6 +69,15 @@ The `with-nextjs` example also reads:
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `ROOT_DOMAIN` | Base domain for subdomain tenant routing | `app.example.com` |
+
+The `with-better-auth` example needs these, with no default for `DATABASE_URL`:
+
+| Variable | Description |
+|----------|-------------|
+| `DATABASE_URL` | The application login |
+| `DATABASE_ADMIN_URL` | The admin login of Stratum |
+| `BETTER_AUTH_SECRET` | Signs the session cookie. Generate one with `openssl rand -hex 32`. |
+| `BETTER_AUTH_URL` | The public URL of the server |
 
 ## Key concepts
 
@@ -89,7 +100,7 @@ a key as `locked: true`.
 
 ### Tenant resolution in HTTP servers
 
-The framework examples read the tenant from a verified JWT claim. A client can
+The Express, Hono and Next.js examples read the tenant from a verified JWT claim. A client can
 set any request header, so a tenant ID read from a client header lets the
 caller choose any tenant.
 

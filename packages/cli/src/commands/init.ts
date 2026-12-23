@@ -55,6 +55,21 @@ function detectReact(cwd: string): boolean {
   }
 }
 
+/**
+ * The lines of a generated module that make the `Stratum` instance, after the
+ * application pool `pool`. The admin login runs Stratum's own queries. The
+ * module does not fall back to one pool, because 2.0 requires the two.
+ */
+const LIB_STRATUM = `const adminUrl = process.env.DATABASE_ADMIN_URL;
+if (!adminUrl) {
+  throw new Error("DATABASE_ADMIN_URL must be set: Stratum connects with its own admin login.");
+}
+const adminPool = new Pool({ connectionString: adminUrl });
+export const stratum = new Stratum({ pool, adminPool, allowLegacyKeyHashes: false });`;
+
+/** The handler of a generated module that closes the two pools. */
+const LIB_SHUTDOWN = `process.on("SIGTERM", () => Promise.all([pool.end(), adminPool.end()]));`;
+
 // The default framework answer when none is detected: the generic setup.
 const OTHER_FRAMEWORK = 5;
 
@@ -183,7 +198,17 @@ export async function init(flags: Record<string, string | boolean>): Promise<voi
   log.dim(`   stratum health`);
   log.dim(`   stratum migrate --scan`);
   console.log();
-  log.info(`3. Check the generated files and integrate into your app.`);
+  let step = 3;
+  // The generated lib/stratum.ts imports the library, which a Next.js bundle
+  // breaks. The next.config file belongs to the user, so init does not edit it.
+  if (info.framework === "nextjs" && info.integrationPath === "lib") {
+    log.info(`${step++}. Add this to the next.config file of your project, or \`next build\` fails:`);
+    log.dim(`   serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"],`);
+    log.dim(`   https://docs.stratum-hq.org/packages/lib/#nextjs`);
+    log.dim(`   Next.js does not read .env.stratum: copy its values to .env.local, and set them for the build.`);
+    console.log();
+  }
+  log.info(`${step}. Check the generated files and integrate into your app.`);
   console.log();
 }
 
@@ -304,7 +329,7 @@ import type { Request, Response, NextFunction } from "express";
 import { stratumConfig } from "./stratum.config";
 
 const pool = new Pool({ connectionString: stratumConfig.databaseUrl });
-export const stratum = new Stratum({ pool });
+${LIB_STRATUM}
 
 const jwtSecret = process.env.JWT_SECRET;
 if (!jwtSecret) {
@@ -356,7 +381,7 @@ export async function getTenantContext(tenantId: string) {
 // });
 
 // Cleanup on shutdown
-process.on("SIGTERM", () => pool.end());
+${LIB_SHUTDOWN}
 `;
       writeFile(path.join(outDir, "stratum-middleware.ts"), content, force);
     }
@@ -412,7 +437,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { stratumConfig } from "./stratum.config";
 
 const pool = new Pool({ connectionString: stratumConfig.databaseUrl });
-export const stratum = new Stratum({ pool });
+${LIB_STRATUM}
 
 const jwtSecret = process.env.JWT_SECRET;
 if (!jwtSecret) {
@@ -469,7 +494,7 @@ export async function getTenantContext(tenantId: string) {
 //   reply.send(ctx);
 // });
 
-process.on("SIGTERM", () => pool.end());
+${LIB_SHUTDOWN}
 `;
       writeFile(path.join(outDir, "stratum-plugin.ts"), content, force);
     }
@@ -491,7 +516,7 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
 });
 
-export const stratum = new Stratum({ pool });
+${LIB_STRATUM}
 
 export async function getTenantFromHeaders(headers: Headers) {
   const tenantId = headers.get("x-tenant-id");
@@ -551,7 +576,7 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL || "postgres://stratum_app:stratum_dev@localhost:5432/stratum",
 });
 
-export const stratum = new Stratum({ pool });
+${LIB_STRATUM}
 
 // Resolve tenant context
 export async function getTenantContext(tenantId: string) {
@@ -563,7 +588,7 @@ export async function getTenantContext(tenantId: string) {
 }
 
 // Cleanup on shutdown
-process.on("SIGTERM", () => pool.end());`
+${LIB_SHUTDOWN}`
   : `import { StratumClient } from "@stratum-hq/sdk";
 
 export const stratumClient = new StratumClient({

@@ -29,10 +29,13 @@ Create a `.env.local` file:
 DATABASE_URL=postgres://user:pass@localhost:5432/mydb
 ROOT_DOMAIN=app.example.com
 JWT_SECRET=<output of: openssl rand -hex 32>
+STRATUM_ENCRYPTION_KEY=<output of: openssl rand -hex 32>
+STRATUM_HKDF_SALT=<output of: openssl rand -hex 32>
 ```
 
 Keep `JWT_SECRET` out of source control. Without it, any request that sends a
-bearer token fails.
+bearer token fails. The [library documentation](https://docs.stratum-hq.org/packages/lib/#encryption)
+describes the two `STRATUM_` values, which a production build requires.
 
 ## Run
 
@@ -47,6 +50,18 @@ Open [http://localhost:3000](http://localhost:3000).
 npm run build
 npm start
 ```
+
+`npm run build` loads `src/lib/stratum.ts`, which connects to the database and
+runs the migrations. Make the database reachable before you build. In
+production the example sets `enforceRls`, so the database role must not have
+`BYPASSRLS`. A superuser has it.
+
+## next.config.mjs
+
+`next.config.mjs` lists the Stratum server packages in `serverExternalPackages`.
+Keep the entry when you copy the example. The
+[library documentation](https://docs.stratum-hq.org/packages/lib/#nextjs) gives
+the reasons.
 
 ## Tenant routing
 

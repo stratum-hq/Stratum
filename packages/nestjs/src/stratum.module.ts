@@ -27,6 +27,12 @@ export interface StratumModuleOptions {
    * rejected. Default: false.
    */
   trustTenantHeader?: boolean;
+  /**
+   * With `false`, the guard never reads the tenant from a request header, and
+   * `headerName` and `trustTenantHeader` have no effect. It does not change the
+   * impersonation header. Default: true.
+   */
+  tenantHeader?: boolean;
   /** Custom tenant resolvers evaluated after header and JWT resolution. */
   resolvers?: import("@stratum-hq/sdk").TenantResolver[];
   /** Enable tenant impersonation via X-Impersonate-Tenant header. */

@@ -1,0 +1,51 @@
+---
+title: Deprecation warnings before 2.0
+description: The warnings that Stratum 1.11 emits for each API that 2.0 removes, their codes, and the replacement for each API.
+---
+
+Stratum 1.11 emits one Node.js warning for each API that 2.0 removes or changes. Upgrade to 1.11, run your application and its tests, and change the code for each warning.
+
+Each warning has the type `DeprecationWarning` and a code that starts with `STRATUM_`. A process emits each code one time, at the first use. Node.js writes the warning to stderr.
+
+## Codes
+
+| Code | Cause | Replacement |
+|---|---|---|
+| `STRATUM_NO_ADMIN_POOL` | `new Stratum()` without `adminPool` | Pass `adminPool`. See [Hardening: separate admin and app roles](/guides/hardening-roles/). |
+| `STRATUM_WITH_RLS_BYPASS` | `withRlsBypass` | Run the work on a pool of the admin login, a member of the control role. |
+| `STRATUM_LEGACY_KEY_HASHES_DEFAULT` | `allowLegacyKeyHashes` is not set while `STRATUM_API_KEY_HMAC_SECRET` is set | Rotate the keys that have a legacy hash. Then set `allowLegacyKeyHashes: false`, or `STRATUM_ALLOW_LEGACY_KEY_HASHES=false` for the control plane. |
+| `STRATUM_DELETE_TENANT` | `deleteTenant` of `@stratum-hq/lib` or `@stratum-hq/sdk` | `archiveTenant` for a soft delete, or `purgeTenant` for a permanent removal. |
+| `STRATUM_DRIZZLE_WITH_TENANT_SCOPE` | `drizzleWithTenantScope` | `drizzleWithTenant` or `DrizzleAdapter`. |
+| `STRATUM_SEQUELIZE_ADAPTER` | `SequelizeAdapter` or `sequelizeWithTenantScope` | A Sequelize transaction that first calls `set_config('app.current_tenant_id', ..., true)`, as `@stratum-hq/create` generates it. |
+| `STRATUM_MYSQL_DROP_TENANT_VIEW` | `dropTenantView` | The scoped methods of `MysqlSharedAdapter`. Remove an old view with `DROP VIEW`. |
+| `STRATUM_MYSQL_SET_TENANT_SESSION` | `setTenantSession` | The scoped methods of `MysqlSharedAdapter`. |
+| `STRATUM_NODE_VERSION` | Node.js is older than 22.12, in `@stratum-hq/lib`, the control plane or the CLI | Node.js 22.12 or later. |
+
+The files that `stratum init`, `stratum scaffold docker` and `stratum scaffold env` generate set `STRATUM_ALLOW_LEGACY_KEY_HASHES=false`. If you generate them again for a database that has API keys with a legacy hash, [rotate the keys](/guides/hardening-roles/#api-key-hashes) first, or set the variable to `true`. The control plane refuses such keys with `401`.
+
+`@stratum-hq/sdk` emits no warning where `process.emitWarning` does not exist, as in a browser.
+
+## APIs that emit no warning
+
+A constant or a type cannot emit a warning. 2.0 removes these names:
+
+- `SUPPORTED_ISOLATION_STRATEGIES_V1`
+- `TENANT_PURGED`, the webhook event `tenant.purged`, which is deprecated and never emitted
+
+`withSchemaTenant` and `createTenantView` always throw, so they also emit no warning. 2.0 removes them.
+
+## Find the source of a warning
+
+To print the stack trace of each deprecation warning, start Node.js with `--trace-deprecation`. To stop at the first one in a test run, use `--throw-deprecation`.
+
+To read only the Stratum warnings in your code, filter on the code:
+
+```typescript
+process.on("warning", (warning: Error & { code?: string }) => {
+  if (warning.code?.startsWith("STRATUM_")) {
+    // Record the warning in your own logger.
+  }
+});
+```
+
+See the Node.js documentation for [`process.emitWarning`](https://nodejs.org/api/process.html#processemitwarningwarning-options).

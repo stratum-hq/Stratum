@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
@@ -171,6 +171,24 @@ describe("SDK against the real control plane (integration)", () => {
 
     const status = await middlewareStatus(client, childId);
     expect(status).toBe(403);
+  });
+
+  it("answers DELETE /api/v1/tenants/:id with no deprecation warning", async () => {
+    delete (globalThis as Record<symbol, unknown>)[Symbol.for("stratum.emitted-warnings")];
+    const emitWarning = vi.spyOn(process, "emitWarning");
+    try {
+      const res = await app.inject({
+        method: "DELETE",
+        url: `/api/v1/tenants/${childId}`,
+        headers: { "x-api-key": adminKey },
+      });
+      expect(res.statusCode).toBe(204);
+      expect(emitWarning).not.toHaveBeenCalled();
+    } finally {
+      emitWarning.mockRestore();
+    }
+    const audit = await getPool().query("SELECT action FROM audit_logs WHERE resource_id = $1", [childId]);
+    expect(audit.rows).toContainEqual({ action: "tenant.deleted" });
   });
 
   // The control plane rejects a JSON content type with an empty body, so these
@@ -484,6 +502,36 @@ describe("SDK against the real control plane (integration)", () => {
         await server.close();
       }
     });
+  });
+
+  it("gives each form of a host the same answer with and without the cache of hostResolver", async () => {
+    await stratum.addTenantDomain(childId, "cached.example.com");
+    await stratum.verifyTenantDomain(childId, "cached.example.com");
+    const client = await operatorClient();
+    const cached = hostResolver(client, { cache: { ttlMs: 60_000 } });
+    const uncached = hostResolver(client, { cache: { enabled: false } });
+    const resolve = (resolver: typeof cached, host: string) => resolver.resolve({ headers: { host } });
+
+    for (const host of [
+      "cached.example.com",
+      "CACHED.Example.com:443",
+      "cached.example.com.",
+      "cached.example.com.:80",
+      "cached.example.com:",
+      "cached.example.com..",
+      "cached.example.com:80.",
+      "cached.example.com:80:90",
+      "cached.example.com\0",
+      " cached.example.com",
+      "cached.example.com.evil.com",
+      "cached.exampl\u00e9.com",
+    ]) {
+      expect([host, await resolve(cached, host)]).toEqual([host, await resolve(uncached, host)]);
+    }
+
+    await stratum.removeTenantDomain(childId, "cached.example.com");
+    expect(await resolve(cached, "cached.example.com")).toBe(childId);
+    expect(await resolve(uncached, "cached.example.com")).toBeNull();
   });
 });
 

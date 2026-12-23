@@ -1,3 +1,4 @@
+import { warnDeprecated } from "@stratum-hq/core";
 import type pg from "pg";
 import type { StratumLogger } from "./logger.js";
 import { STRATUM_TABLES } from "./stratum-tables.js";
@@ -36,7 +37,7 @@ export const APP_READ_TABLES: readonly string[] = Object.freeze([
 const CREDENTIAL_TABLES = ["api_keys", "webhooks", "regions", "stratum_security", "tenant_domains"];
 
 /** Functions of the Stratum migrations, which the application role must not own. */
-const STRATUM_FUNCTIONS = [
+export const STRATUM_FUNCTIONS = [
   "update_updated_at_column",
   "maintain_ancestry_ltree",
   "propagate_ancestry_ltree",
@@ -435,6 +436,14 @@ async function adminRoleIssues(subject: RoleSubject, control: string): Promise<s
   ];
 }
 
+/**
+ * Return why the login of `pool` cannot act as the control plane, with the
+ * statement that repairs it. Empty when it can.
+ */
+export async function adminLoginIssues(pool: pg.Pool, controlRole: string): Promise<string[]> {
+  return adminRoleIssues({ pool }, controlRole);
+}
+
 /** Why the application login is not limited to the application's share. Empty when it is. */
 async function appRoleIssues(subject: RoleSubject, control: string): Promise<string[]> {
   const schema = await schemaOfTable(subject.pool);
@@ -829,16 +838,23 @@ export async function inspectRoleModel(options: InspectRoleModelOptions): Promis
   };
 }
 
-let warnedNoAdminPool = false;
-
 /** Warns once per process that Stratum runs without an adminPool. */
-export function warnNoAdminPool(logger: StratumLogger): void {
-  if (warnedNoAdminPool) return;
-  warnedNoAdminPool = true;
-  logger.warn(
+export function warnNoAdminPool(): void {
+  warnDeprecated(
+    "STRATUM_NO_ADMIN_POOL",
     "Stratum was created without adminPool, so the library uses the legacy app.bypass_rls path. " +
       "Pass adminPool, a login that is a member of the control role, and keep pool for the application role. " +
       "adminPool becomes required in 2.0.",
+  );
+}
+
+/** Warns once per process that 2.0 changes the default of allowLegacyKeyHashes. */
+export function warnLegacyKeyHashesDefault(): void {
+  warnDeprecated(
+    "STRATUM_LEGACY_KEY_HASHES_DEFAULT",
+    "allowLegacyKeyHashes is not set while STRATUM_API_KEY_HMAC_SECRET is set, and its default is " +
+      "deprecated: it becomes false in 2.0. Rotate the API keys that have a legacy hash, then set " +
+      "allowLegacyKeyHashes: false (STRATUM_ALLOW_LEGACY_KEY_HASHES=false for the control plane).",
   );
 }
 
