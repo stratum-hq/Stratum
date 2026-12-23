@@ -2,8 +2,8 @@
 id: readiness
 feature: 2.0 readiness and guides
 epic: "Epic 2: Readiness and guides"
-status: planned
-issues: []
+status: issued
+issues: [668, 669, 670, 671, 672, 673]
 mockups: []
 ---
 

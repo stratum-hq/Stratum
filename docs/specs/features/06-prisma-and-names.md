@@ -2,8 +2,8 @@
 id: prisma-and-names
 feature: Prisma and removed names
 epic: "Epic 6: Prisma and removed names"
-status: planned
-issues: []
+status: issued
+issues: [690, 691, 692, 693]
 mockups: []
 ---
 

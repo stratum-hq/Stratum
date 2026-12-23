@@ -2,8 +2,8 @@
 id: platforms
 feature: Platforms
 epic: "Epic 5: Platforms"
-status: planned
-issues: []
+status: issued
+issues: [685, 686, 687, 688, 689]
 mockups: []
 ---
 

@@ -2,8 +2,8 @@
 id: release
 feature: Release
 epic: "Epic 7: Release"
-status: planned
-issues: []
+status: issued
+issues: [694, 695, 696, 697, 698]
 mockups: []
 ---
 
