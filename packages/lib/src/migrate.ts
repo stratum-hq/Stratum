@@ -28,6 +28,9 @@ export interface MigrateOptions {
   applyControlRole?: boolean;
 }
 
+/** Serializes concurrent migrate() calls; held until the transaction ends. */
+const LOCK_SQL = "SELECT pg_catalog.pg_advisory_xact_lock(8675309::pg_catalog.int8)";
+
 /**
  * Throws when the connecting role has BYPASSRLS, so row-level security would
  * not apply to it. Used by every enforceRls entry point, so the check does not
@@ -62,14 +65,26 @@ export async function migrate(options: MigrateOptions): Promise<void> {
   }
   const migrationsTable = `${quoteIdentifier(schema)}._migrations`;
 
-  // Create migrations tracking table
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS ${migrationsTable} (
-      id SERIAL PRIMARY KEY,
-      name TEXT NOT NULL UNIQUE,
-      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    )
-  `);
+  // Create migrations tracking table, under the migration lock: concurrent
+  // CREATE TABLE IF NOT EXISTS statements can fail with a unique violation.
+  const setup = await pool.connect();
+  try {
+    await setup.query("BEGIN");
+    await setup.query(LOCK_SQL);
+    await setup.query(`
+      CREATE TABLE IF NOT EXISTS ${migrationsTable} (
+        id SERIAL PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )
+    `);
+    await setup.query("COMMIT");
+  } catch (err) {
+    try { await setup.query("ROLLBACK"); } catch { /* ignore rollback failure */ }
+    throw err;
+  } finally {
+    setup.release();
+  }
 
   // Get migration files
   const migrationsDir = path.resolve(__dirname, "migrations");
@@ -99,7 +114,7 @@ export async function migrate(options: MigrateOptions): Promise<void> {
       await client.query("BEGIN");
 
       // Acquire advisory lock to prevent concurrent migrations
-      await client.query("SELECT pg_catalog.pg_advisory_xact_lock(8675309::pg_catalog.int8)");
+      await client.query(LOCK_SQL);
 
       // Re-check if already applied (after lock, to prevent TOCTOU race)
       const { rows } = await client.query(

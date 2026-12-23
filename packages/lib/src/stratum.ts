@@ -149,11 +149,15 @@ export class Stratum {
   /**
    * Initialize Stratum: runs migrations if autoMigrate is enabled.
    * Call this once before using any other methods. Safe to call multiple
-   * times concurrently; subsequent calls return the same promise.
+   * times concurrently; subsequent calls return the same promise. After a
+   * failure, the next call tries again.
    */
   async initialize(): Promise<void> {
     if (!this.initPromise) {
-      this.initPromise = this._doInitialize();
+      this.initPromise = this._doInitialize().catch((err: unknown) => {
+        this.initPromise = null;
+        throw err;
+      });
     }
     return this.initPromise;
   }
