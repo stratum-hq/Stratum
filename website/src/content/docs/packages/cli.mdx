@@ -81,7 +81,7 @@ Checks:
 - App role: the login of `--database-url` is not a member of the control role, owns no Stratum object or the schema, writes no Stratum table, and reads no credential table
 - Admin role: the login of `--admin-database-url` can act as the control plane
 - Legacy switch: whether `app.bypass_rls` still passes the tenant policies (needs `--admin-database-url`)
-- Stratum policies: how RLS and the policies of the Stratum tables differ from the canonical set of migration 032 (`stratum db roles --apply` restores it)
+- Stratum policies: how RLS and the policies of the Stratum tables differ from the canonical set of `@stratum-hq/lib` (`stratum db roles --apply` restores it)
 - Indexes on `tenant_id`
 - Orphaned tenants: a parent that is missing or archived
 - Tenant parent cycles: tenants whose parent chain comes back to the same tenant
