@@ -19,7 +19,7 @@ export type TenantIdResolution =
  * When `jwtSecret` or `jwtVerify` is configured, the JWT is the tenant binding:
  * a token that fails verification is reported as `invalid_token`, and the
  * client-supplied tenant header is not consulted unless `trustTenantHeader`
- * is true.
+ * is true. When `tenantHeader` is false, the header is never consulted.
  */
 export async function resolveTenantId(req: unknown, options?: MiddlewareOptions): Promise<TenantIdResolution> {
   const jwtConfigured = Boolean(options?.jwtSecret || options?.jwtVerify);
@@ -33,7 +33,7 @@ export async function resolveTenantId(req: unknown, options?: MiddlewareOptions)
   if (jwt.status === "resolved") return { status: "resolved", tenantId: jwt.tenantId };
   if (jwt.status === "invalid") return { status: "invalid_token" };
 
-  if (!jwtConfigured || options?.trustTenantHeader) {
+  if (options?.tenantHeader !== false && (!jwtConfigured || options?.trustTenantHeader)) {
     const fromHeader = resolveFromHeader(req, options?.headerName);
     if (fromHeader) return { status: "resolved", tenantId: fromHeader };
   }

@@ -1,6 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import express from "express";
+import Fastify from "fastify";
 import { Stratum } from "@stratum-hq/lib";
-import { StratumClient, expressMiddleware, getTenantContext } from "@stratum-hq/sdk";
+import { StratumClient, expressMiddleware, fastifyPlugin, getTenantContext, hostResolver } from "@stratum-hq/sdk";
+import type { MiddlewareOptions } from "@stratum-hq/sdk";
 import type { ResolvedTenantContext } from "@stratum-hq/core";
 import {
   ForbiddenError,
@@ -397,6 +402,88 @@ describe("SDK against the real control plane (integration)", () => {
 
     await expect(client.purgeTenant(childId)).rejects.toBeInstanceOf(ForbiddenError);
     expect((await stratum.getTenant(childId)).id).toBe(childId);
+  });
+
+  describe("hostResolver on real servers", () => {
+    type Start = (
+      client: StratumClient,
+      options: MiddlewareOptions,
+    ) => Promise<{ port: number; close: () => Promise<unknown> }>;
+
+    const startExpress: Start = async (client, options) => {
+      const app = express();
+      app.set("env", "test");
+      app.use(expressMiddleware(client, options));
+      app.get("/", (req, res) => {
+        res.json({ tenant_id: (req as unknown as { tenant: ResolvedTenantContext }).tenant.tenant_id });
+      });
+      const server = app.listen(0, "127.0.0.1");
+      await new Promise((resolve) => server.once("listening", resolve));
+      return {
+        port: (server.address() as AddressInfo).port,
+        close: () => new Promise((resolve) => server.close(resolve)),
+      };
+    };
+
+    const startFastify: Start = async (client, options) => {
+      const server = Fastify();
+      // The typecheck of this file also checks that register() accepts fastifyPlugin.
+      await server.register(fastifyPlugin, { client, ...options });
+      server.get("/", async (request) => ({
+        tenant_id: (request as unknown as { tenant: ResolvedTenantContext }).tenant.tenant_id,
+      }));
+      await server.listen({ port: 0, host: "127.0.0.1" });
+      return { port: (server.server.address() as AddressInfo).port, close: () => server.close() };
+    };
+
+    it.each([
+      ["Express", startExpress],
+      ["Fastify", startFastify],
+    ])("sets the tenant from the Host header in %s", async (_name, start) => {
+      for (const [tenantId, domain] of [[childId, "child.example.com"], [parentId, "parent.example.com"]]) {
+        await stratum.addTenantDomain(tenantId, domain);
+        await stratum.verifyTenantDomain(tenantId, domain);
+      }
+      const client = await operatorClient();
+      const server = await start(client, { tenantHeader: false, resolvers: [hostResolver(client)] });
+
+      // node:http, because fetch does not let a caller set the Host header.
+      const get = (headers: Record<string, string> | string[]) =>
+        new Promise<{ status: number; body: unknown }>((resolve, reject) => {
+          http
+            .get({ host: "127.0.0.1", port: server.port, path: "/", headers, agent: false }, (res) => {
+              let text = "";
+              res.on("data", (chunk) => (text += chunk));
+              res.on("end", () => resolve({ status: res.statusCode ?? 0, body: JSON.parse(text) }));
+            })
+            .on("error", reject);
+        });
+
+      try {
+        const spoofed = { "x-tenant-id": parentId, "x-forwarded-host": "parent.example.com" };
+        expect(await get({ host: "child.example.com:8443", ...spoofed })).toEqual({
+          status: 200,
+          body: { tenant_id: childId },
+        });
+        // Node keeps the first of two Host headers.
+        expect(await get(["Host", "child.example.com", "Host", "parent.example.com"])).toEqual({
+          status: 200,
+          body: { tenant_id: childId },
+        });
+        expect(await get({ host: "unknown.example.com", ...spoofed })).toMatchObject({
+          status: 400,
+          body: { error: { code: "MISSING_TENANT" } },
+        });
+
+        await stratum.suspendTenant(childId);
+        expect(await get({ host: "child.example.com" })).toMatchObject({
+          status: 403,
+          body: { error: { code: "TENANT_SUSPENDED" } },
+        });
+      } finally {
+        await server.close();
+      }
+    });
   });
 });
 
