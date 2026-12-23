@@ -57,6 +57,18 @@ async function expectNoRowsWithoutContext(client: pg.Client): Promise<void> {
   expect(res.rows).toEqual([]);
 }
 
+/** Polls until `condition` is true, for at most 5 seconds. */
+async function waitUntil(what: string, condition: () => Promise<boolean>): Promise<void> {
+  const end = Date.now() + 5000;
+  while (!(await condition())) {
+    if (Date.now() > end) throw new Error(`timed out waiting until ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/** A statement that returns a row only when a session reads rows without a tenant context. */
+const LEAK_IN_ITEMS = "SELECT name FROM pooler_item";
+
 /** Alternates the two tenants on many concurrent reads: each read sees its own rows only. */
 async function expectEachTenantSeesOwnRows(read: (tenantId: string) => Promise<string[]>): Promise<void> {
   const tenants = Array.from({ length: 12 }, (_, i) => (i % 2 === 0 ? TENANT_A : TENANT_B));
@@ -69,6 +81,56 @@ const names = (rows: unknown[]) => (rows as { name: string }[]).map((r) => r.nam
 describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction mode", () => {
   let admin: pg.Pool;
   let appPool: pg.Pool;
+  let pgbouncer: pg.Client;
+
+  /** The clients of the application login that wait for its server connection. */
+  async function waitingAppClients(): Promise<number> {
+    const pools = await pgbouncer.query<{ user: string; cl_waiting: string }>("SHOW POOLS");
+    return pools.rows.filter((r) => r.user === APP_ROLE).reduce((sum, r) => sum + Number(r.cl_waiting), 0);
+  }
+
+  /**
+   * Checks that a second client, without a tenant context, reads no row during
+   * and after `call`. A row that `leak` returns is a leak.
+   *
+   * A lock on `table` holds `call` inside its transaction. The second client
+   * then sends `leak`, and PgBouncer puts it in the queue for the only server
+   * connection. After the release of the lock, `call` commits, and the queued
+   * statement runs next. It runs before each statement that an adapter sends
+   * after COMMIT, such as a RESET that would remove the value.
+   */
+  async function expectNoRowsDuringAndAfter(table: string, call: () => Promise<unknown>, leak: string): Promise<void> {
+    await withPgClient({ connectionString: poolerUrl(APP_ROLE) }, async (observer) => {
+      const lock = await admin.connect();
+      let running: Promise<unknown> | undefined;
+      try {
+        await lock.query("BEGIN");
+        await lock.query(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`);
+        running = call();
+        running.catch(() => {});
+        await waitUntil("the call waits for the lock", async () => {
+          const res = await admin.query(
+            "SELECT 1 FROM pg_stat_activity WHERE usename = $1 AND state = 'active' AND wait_event_type = 'Lock'",
+            [APP_ROLE],
+          );
+          return res.rows.length === 1;
+        });
+        const during = observer.query(leak);
+        during.catch(() => {});
+        await waitUntil("the second client is in the queue", async () => (await waitingAppClients()) === 1);
+        await lock.query("COMMIT");
+        await running;
+        expect((await during).rows, "a second client during the call").toEqual([]);
+        expect((await observer.query(leak)).rows, "a second client after the call").toEqual([]);
+      } finally {
+        await lock.query("ROLLBACK");
+        lock.release();
+        await running?.catch(() => {});
+        // A value that stayed on the shared session must not fail the next test.
+        await observer.query("RESET app.current_tenant_id; RESET app.tenant_scope; RESET search_path");
+      }
+    });
+  }
 
   async function dropFixtures(): Promise<void> {
     await admin.query("DROP TABLE IF EXISTS public.pooler_item");
@@ -141,27 +203,29 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
     `);
 
     appPool = new pg.Pool({ connectionString: poolerUrl(APP_ROLE), max: 4 });
+
+    const consoleUrl = new URL(POOLER_URL!);
+    consoleUrl.pathname = "/pgbouncer";
+    pgbouncer = new pg.Client({ connectionString: consoleUrl.toString() });
+    await pgbouncer.connect();
   });
 
   afterAll(async () => {
     await appPool?.end();
+    await pgbouncer?.end();
     if (admin) await dropFixtures();
     await closePool();
   });
 
   it("runs PgBouncer 1.26.2 or later in transaction mode with one server connection", async () => {
-    const url = new URL(POOLER_URL!);
-    url.pathname = "/pgbouncer";
-    await withPgClient({ connectionString: url.toString() }, async (console) => {
-      const config = await console.query<{ key: string; value: string }>("SHOW CONFIG");
-      const value = (key: string) => config.rows.find((r) => r.key === key)?.value;
-      expect(value("pool_mode")).toBe("transaction");
-      expect(value("default_pool_size")).toBe("1");
+    const config = await pgbouncer.query<{ key: string; value: string }>("SHOW CONFIG");
+    const value = (key: string) => config.rows.find((r) => r.key === key)?.value;
+    expect(value("pool_mode")).toBe("transaction");
+    expect(value("default_pool_size")).toBe("1");
 
-      const version = await console.query<{ version: string }>("SHOW VERSION");
-      const [major, minor, patch] = version.rows[0].version.match(/\d+/g)!.map(Number);
-      expect(major * 1_000_000 + minor * 1_000 + patch).toBeGreaterThanOrEqual(1_026_002);
-    });
+    const version = await pgbouncer.query<{ version: string }>("SHOW VERSION");
+    const [major, minor, patch] = version.rows[0].version.match(/\d+/g)!.map(Number);
+    expect(major * 1_000_000 + minor * 1_000 + patch).toBeGreaterThanOrEqual(1_026_002);
   });
 
   it("gives two open clients the same PostgreSQL session", async () => {
@@ -184,29 +248,39 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
         [TENANT_B],
       ),
     ).rejects.toThrow(/row-level security/i);
-  });
-
-  it("withTenantContext keeps each tenant to its own rows", async () => {
-    await expectEachTenantSeesOwnRows((tenantId) =>
-      withTenantContext(appPool, tenantId, async (c) => names((await c.query("SELECT name FROM pooler_item")).rows)),
+    await expectNoRowsDuringAndAfter(
+      "pooler_item",
+      () => createTenantPool(appPool, () => TENANT_A).query("SELECT name FROM pooler_item"),
+      LEAK_IN_ITEMS,
     );
   });
 
+  it("withTenantContext keeps each tenant to its own rows", async () => {
+    const read = (tenantId: string) =>
+      withTenantContext(appPool, tenantId, async (c) => names((await c.query("SELECT name FROM pooler_item")).rows));
+    await expectEachTenantSeesOwnRows(read);
+    await expectNoRowsDuringAndAfter("pooler_item", () => read(TENANT_A), LEAK_IN_ITEMS);
+  });
+
   it("drizzleWithTenant keeps each tenant to its own rows", async () => {
-    await expectEachTenantSeesOwnRows(async (tenantId) => {
+    const read = async (tenantId: string) => {
       const db = drizzleWithTenant(drizzle(appPool), () => tenantId, appPool);
       const res = (await db.execute(sql`SELECT name FROM pooler_item`)) as { rows: unknown[] };
       return names(res.rows);
-    });
+    };
+    await expectEachTenantSeesOwnRows(read);
+    await expectNoRowsDuringAndAfter("pooler_item", () => read(TENANT_A), LEAK_IN_ITEMS);
   });
 
   it("sequelizeWithTenantScope keeps each tenant to its own rows", async () => {
     const sequelize = new Sequelize(poolerUrl(APP_ROLE), { dialect: "postgres", logging: false, pool: { max: 3 } });
     try {
-      await expectEachTenantSeesOwnRows(async (tenantId) => {
+      const read = async (tenantId: string) => {
         const scoped = sequelizeWithTenantScope(sequelize as never, () => tenantId, appPool);
         return names((await scoped.query("SELECT name FROM pooler_item", { type: QueryTypes.SELECT })) as unknown[]);
-      });
+      };
+      await expectEachTenantSeesOwnRows(read);
+      await expectNoRowsDuringAndAfter("pooler_item", () => read(TENANT_A), LEAK_IN_ITEMS);
     } finally {
       await sequelize.close();
     }
@@ -215,22 +289,35 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
   it("prismaWithTenant keeps each tenant to its own rows", async () => {
     const prisma = new PrismaStandIn({ datasources: { db: { url: `${poolerUrl(APP_ROLE)}?schema=pooler_prisma` } } });
     try {
-      await expectEachTenantSeesOwnRows(async (tenantId) => {
+      const read = async (tenantId: string) => {
         const db = prismaWithTenant(prisma as never, () => tenantId, appPool) as unknown as PrismaStandIn;
         return names((await db.widget.findMany()) as unknown[]);
-      });
+      };
+      await expectEachTenantSeesOwnRows(read);
+      await expectNoRowsDuringAndAfter(
+        "pooler_prisma.widget",
+        () => read(TENANT_A),
+        "SELECT name FROM pooler_prisma.widget",
+      );
     } finally {
       await prisma.$disconnect();
     }
   });
 
   it("SchemaRawAdapter keeps each tenant to its own schema", async () => {
-    await expectEachTenantSeesOwnRows(async (tenantId) => {
+    const read = async (tenantId: string) => {
       const slug = tenantId === TENANT_A ? "pooler_a" : "pooler_b";
       return names((await new SchemaRawAdapter(appPool).query(slug, "SELECT name FROM pooler_note")).rows);
-    });
-    // The search_path of one tenant does not stay on the shared session.
-    await expect(appPool.query("SELECT name FROM pooler_note")).rejects.toThrow(/does not exist/);
+    };
+    await expectEachTenantSeesOwnRows(read);
+    // Without a tenant search_path, the unqualified name finds no table. On
+    // PostgreSQL 18 and later, PgBouncer 1.26 also keeps the search_path of
+    // each client apart, so only an older server can show a leak here.
+    await expectNoRowsDuringAndAfter(
+      "tenant_pooler_a.pooler_note",
+      () => read(TENANT_A),
+      "SELECT 1 WHERE to_regclass('pooler_note') IS NOT NULL",
+    );
   });
 
   it("the library with adminPool keeps the tenant trees apart", async () => {
@@ -260,6 +347,9 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
           (await c.query<{ tenant_id: string }>("SELECT tenant_id FROM config_entries")).rows.map((r) => r.tenant_id),
         );
       expect(await Promise.all([owners(a.id), owners(b.id), owners(child.id)])).toEqual([[a.id], [b.id], []]);
+      // The library sets no tenant context on the adminPool login, so only the
+      // application login can keep one.
+      await expectNoRowsDuringAndAfter("config_entries", () => owners(a.id), "SELECT tenant_id FROM config_entries");
     } finally {
       await adminPool.end();
       await cleanTestData();

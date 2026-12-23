@@ -178,9 +178,10 @@ min_pool_size = 5
       </p>
       <p>
         In <strong>transaction mode</strong>, the pooler assigns a server connection for the duration
-        of each transaction and returns it to the pool afterward. PgBouncer does not run
+        of each transaction and returns it to the pool afterward. By default, PgBouncer does not run
         <code>server_reset_query</code> in this mode, so a setting for the session stays on the server
-        connection.
+        connection. The setting <code>server_reset_query_always = 1</code> changes this. Do not rely on
+        it: keep the tenant context local to the transaction.
       </p>
       <p>
         Stratum calls <code>set_config('app.current_tenant_id', tenantId, true)</code>. The third

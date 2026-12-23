@@ -44,6 +44,7 @@ Through this setup, the tests show these results:
 
 - Each tenant reads only its own rows with `RawAdapter`, `withTenantContext`, `drizzleWithTenant`, `sequelizeWithTenantScope`, `prismaWithTenant` and `SchemaRawAdapter`. The Prisma test uses a stand-in for the generated client, not Prisma itself.
 - The library, with `pool` and `adminPool` both on PgBouncer, keeps the config and the descendants of two tenant trees apart. `initialize()` with `enforceRls: true` passes, and `runScopedJob` reads the rows of one tenant.
+- A second client without a tenant context reads no row during and after a call of each adapter and of `runScopedJob`.
 - A `SET` for the session by one client lets a second client read the rows of that tenant.
 - PgBouncer refuses the startup parameters `options` and `statement_timeout`.
 
@@ -63,7 +64,7 @@ pool_mode = transaction
 ```
 
 - **The default `pool_mode` is `session`.** Set `transaction` to share server connections between transactions.
-- **`server_reset_query` does not run in transaction mode** ([configuration](https://www.pgbouncer.org/config.html)). Do not rely on it to remove a tenant context.
+- **PgBouncer does not run `server_reset_query` in transaction mode by default** ([configuration](https://www.pgbouncer.org/config.html)). The setting `server_reset_query_always = 1` changes this. Do not use it to remove a tenant context. Keep the context local to the transaction.
 - **Startup parameters.** `pg` sends `statement_timeout` and `options` as startup parameters when you set them in the pool configuration, and PgBouncer refuses them. Set a timeout on the database role instead, with `ALTER ROLE ... SET statement_timeout`. If you add a parameter to `ignore_startup_parameters`, PgBouncer drops it, and the setting has no effect.
 - **Session features.** `LISTEN`, session advisory locks and SQL `PREPARE` do not work in transaction mode ([features](https://www.pgbouncer.org/features.html)).
 
