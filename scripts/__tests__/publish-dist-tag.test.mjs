@@ -2,7 +2,7 @@
 // version `npm publish` moves the `latest` tag. These tests run the publish step
 // of publish.yml with a stand-in for npm that records its arguments.
 
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -24,7 +24,7 @@ let dir;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "stratum-publish-"));
   mkdirSync(join(dir, "bin"));
-  writeFileSync(join(dir, "bin", "npm"), `#!/bin/sh\necho "$(basename "$PWD") $*" >> "${dir}/calls"\n`, { mode: 0o755 });
+  writeFileSync(join(dir, "bin", "npm"), `#!/bin/sh\necho "$*" >> "${dir}/calls"\n`, { mode: 0o755 });
 });
 
 afterEach(() => {
@@ -33,8 +33,11 @@ afterEach(() => {
 
 function publish(versions) {
   for (const [name, version] of Object.entries(versions)) {
-    mkdirSync(join(dir, "packages", name), { recursive: true });
-    writeFileSync(join(dir, "packages", name, "package.json"), JSON.stringify({ name: `@example/${name}`, version }));
+    // The layout of an npm tarball: every file is below package/.
+    mkdirSync(join(dir, "package"), { recursive: true });
+    mkdirSync(join(dir, "tarballs"), { recursive: true });
+    writeFileSync(join(dir, "package", "package.json"), JSON.stringify({ name: `@example/${name}`, version }));
+    execFileSync("tar", ["-czf", join(dir, "tarballs", `${name}.tgz`), "-C", dir, "package"]);
   }
   const result = spawnSync("bash", ["-e", "-c", publishScript()], {
     cwd: dir,
@@ -51,7 +54,16 @@ function publish(versions) {
 
 it("publishes a prerelease version with the next tag, and a stable version with the default tag", () => {
   expect(publish({ rc: "1.11.0-rc.1", stable: "1.10.6" })).toEqual([
-    "rc publish --access public --tag next",
-    "stable publish --access public",
+    "publish ./tarballs/rc.tgz --ignore-scripts --access public --tag next",
+    "publish ./tarballs/stable.tgz --ignore-scripts --access public",
   ]);
+});
+
+it("installs and builds nothing in the job that can publish", () => {
+  const workflow = readFileSync(join(ROOT, ".github", "workflows", "publish.yml"), "utf8");
+  const job = workflow.split("\n  publish:\n")[1];
+  expect(job).toContain("id-token: write");
+  expect(workflow.split("id-token: write")).toHaveLength(2);
+  expect(job).not.toMatch(/npm (ci|run)|actions\/checkout/);
+  expect(job.match(/npm install.*/g)).toEqual([expect.stringMatching(/^npm install -g npm@\d+\.\d+\.\d+ --ignore-scripts$/)]);
 });
