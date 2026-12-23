@@ -57,6 +57,7 @@ describe("init", () => {
     expect(output()).toContain(NEXTJS_SETTING);
     expect(output()).toContain("https://docs.stratum-hq.org/packages/lib/#nextjs");
     expect(output()).toContain("3. Add this to the next.config file");
+    expect(output()).toContain("Next.js does not read .env.stratum");
     expect(output()).toContain("4. Check the generated files");
     expect(fs.readdirSync(outDir).filter((f) => f.startsWith("next.config"))).toEqual([]);
   });

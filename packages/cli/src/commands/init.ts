@@ -190,6 +190,7 @@ export async function init(flags: Record<string, string | boolean>): Promise<voi
     log.info(`${step++}. Add this to the next.config file of your project, or \`next build\` fails:`);
     log.dim(`   serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"],`);
     log.dim(`   https://docs.stratum-hq.org/packages/lib/#nextjs`);
+    log.dim(`   Next.js does not read .env.stratum: copy its values to .env.local, and set them for the build.`);
     console.log();
   }
   log.info(`${step}. Check the generated files and integrate into your app.`);
