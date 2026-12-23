@@ -1,5 +1,12 @@
 # @stratum-hq/db-adapters
 
+## 1.6.1
+
+### Patch Changes
+
+- 5adbdfa: `$transaction` on a `prismaWithTenant` client is one transaction, in the callback form and the array form. Earlier releases committed each operation on its own, so writes survived a rollback.
+- A connection whose `ROLLBACK` fails is closed instead of returned to the pool, in `withTenantContext`, `withRlsBypass` and the adapters built on `BaseAdapter`. The caller now gets the error of its own statement.
+
 ## 1.6.0
 
 ### Minor Changes

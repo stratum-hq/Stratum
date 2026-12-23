@@ -1,5 +1,11 @@
 # @stratum-hq/mysql
 
+## 0.7.1
+
+### Patch Changes
+
+- `withMysqlTenantScope` keeps the tenant condition in force when a `where` or `on` option is a `literal()` that contains `OR`.
+
 ## 0.7.0
 
 ### Minor Changes

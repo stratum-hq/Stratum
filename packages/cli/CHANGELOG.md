@@ -1,5 +1,19 @@
 # @stratum-hq/cli
 
+## 0.11.2
+
+### Patch Changes
+
+- The Fastify plugin that `stratum init` writes for `@stratum-hq/lib` checks the tenant on the routes of your app. In an existing project, add the last statement of the new template to your `stratum-plugin.ts`.
+- The CLI reads `--flag=value`. `generate api-key` stops on an empty or invalid `--tenant` and on an unknown option.
+- 5adbdfa: The install hint of `scaffold prisma` names Prisma 7, because Prisma 8 removed the client extensions that the adapter uses.
+- Updated dependencies [5adbdfa]
+- Updated dependencies [5adbdfa]
+- Updated dependencies
+- Updated dependencies [5adbdfa]
+  - @stratum-hq/lib@1.10.1
+  - @stratum-hq/db-adapters@1.6.1
+
 ## 0.11.1
 
 ### Patch Changes

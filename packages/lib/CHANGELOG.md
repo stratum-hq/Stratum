@@ -1,5 +1,15 @@
 # @stratum-hq/lib
 
+## 1.10.1
+
+### Patch Changes
+
+- 5adbdfa: `queryAuditLogs` with a `cursor` returns every entry once and in order. Earlier releases compared random IDs, so pages skipped and repeated entries.
+- 5adbdfa: Failed webhook deliveries are retried when they are due. Earlier releases retried them only when another event was emitted. The new `processWebhookDeliveries` method also delivers what a stopped process left due.
+- Updated dependencies [5adbdfa]
+- Updated dependencies
+  - @stratum-hq/db-adapters@1.6.1
+
 ## 1.10.0
 
 ### Minor Changes
