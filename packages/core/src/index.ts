@@ -146,6 +146,9 @@ export {
   type PaginatedResult,
 } from "./utils/validation.js";
 
+// Tenant domain types
+export { TenantDomainNameSchema, type TenantDomain } from "./types/tenant-domain.js";
+
 // ABAC types
 export {
   CreateAbacPolicyInputSchema,
@@ -195,6 +198,8 @@ export {
   InvalidAbacOperatorError,
   AbacPolicyLockedError,
   DecryptionError,
+  TenantDomainConflictError,
+  TenantDomainNotFoundError,
 } from "./utils/errors.js";
 
 // Constants

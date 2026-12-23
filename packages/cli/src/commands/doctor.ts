@@ -269,7 +269,7 @@ async function checkRoleModel(
 
 /**
  * Compares the row-level security of the Stratum tables with the canonical
- * set of migration 032: RLS enabled and forced, and exactly the Stratum
+ * set of @stratum-hq/lib: RLS enabled and forced, and exactly the Stratum
  * policies with their expressions. `stratum db roles --apply` restores it.
  */
 async function checkStratumPolicies(pool: pg.Pool, controlRole: string | undefined): Promise<CheckResult> {
@@ -280,12 +280,12 @@ async function checkStratumPolicies(pool: pg.Pool, controlRole: string | undefin
     }
     const drift = await stratumPolicyDrift(pool, { controlRole });
     if (drift.length === 0) {
-      return { status: "pass", label, summary: "RLS and policies match migration 032" };
+      return { status: "pass", label, summary: "RLS and policies match the Stratum policies" };
     }
     return {
       status: "warn",
       label,
-      summary: `${drift.length} difference(s) from migration 032`,
+      summary: `${drift.length} difference(s) from the Stratum policies`,
       details: [
         ...drift,
         "Fix: stratum db roles --apply (as a superuser) re-creates every Stratum policy and forces RLS",

@@ -36,6 +36,8 @@ import {
   InvalidAbacOperatorError,
   AbacPolicyLockedError,
   DecryptionError,
+  TenantDomainConflictError,
+  TenantDomainNotFoundError,
 } from "../index.js";
 
 // [name, construct] for every subclass. `construct` calling `new` at runtime is
@@ -69,6 +71,8 @@ const cases: [string, () => StratumError][] = [
   ["InvalidAbacOperatorError", () => new InvalidAbacOperatorError("nope")],
   ["AbacPolicyLockedError", () => new AbacPolicyLockedError("policy", "t-1")],
   ["DecryptionError", () => new DecryptionError("authentication")],
+  ["TenantDomainConflictError", () => new TenantDomainConflictError("acme.com")],
+  ["TenantDomainNotFoundError", () => new TenantDomainNotFoundError("acme.com")],
 ];
 
 describe("@stratum-hq/lib public error surface", () => {

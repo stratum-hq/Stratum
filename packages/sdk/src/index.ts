@@ -38,6 +38,8 @@ export { resolveFromJwt, assertJwtSupport } from "./resolvers/jwt.js";
 export { resolveTenantId } from "./resolvers/resolve.js";
 export type { TenantIdResolution } from "./resolvers/resolve.js";
 export type { TenantResolver } from "./resolvers/custom.js";
+export { hostResolver } from "./resolvers/host.js";
+export type { HostResolverOptions } from "./resolvers/host.js";
 export type { MiddlewareOptions } from "./types.js";
 
 // Re-export core types for convenience

@@ -73,7 +73,7 @@ Call `initialize()` once before using any other method. When `autoMigrate` is en
 
 ### The `audit` argument
 
-The methods that change tenants, config, permissions, keys, roles, webhooks, consent and regions take an optional `audit` argument, shown as `audit?` in the signatures below. It is an `AuditContext` from `@stratum-hq/core`:
+The methods that change tenants, config, permissions, keys, roles, webhooks, custom domains, consent and regions take an optional `audit` argument, shown as `audit?` in the signatures below. It is an `AuditContext` from `@stratum-hq/core`:
 
 ```typescript
 import type { AuditContext } from "@stratum-hq/core";
@@ -201,6 +201,52 @@ stratum.listDormantKeys(dormantDays?): Promise<ApiKeyRecord[]>
 - `createApiKey(tenantId, ...)`: `tenantId` is `null` for a global key, which is not limited to one tenant.
 - `validateApiKey(key)`: on success, sets the key's `last_used_at` before the promise resolves, so `listDormantKeys` called next does not report the key. It skips that update when `last_used_at` is less than 60 seconds old, so `last_used_at` can lag the latest use by up to one minute. The update waits at most one second. A failure or timeout of that update does not fail the validation.
 - `getApiKey(id)`: look up a single API key by id, including its owning tenant; returns `null` when no key has that id. The primitive for authorizing an operation that targets a key by id whose owning tenant is not otherwise in the request.
+
+### Custom domains
+
+```typescript
+stratum.addTenantDomain(tenantId, domain, audit?): Promise<TenantDomain>
+stratum.verifyTenantDomain(tenantId, domain, audit?): Promise<TenantDomain>
+stratum.removeTenantDomain(tenantId, domain, audit?): Promise<void>
+stratum.listTenantDomains(tenantId): Promise<TenantDomain[]>
+```
+
+A custom domain is a domain that belongs to one tenant, for example `portal.example.com`. A `TenantDomain` has `id`, `tenant_id`, `domain`, `verified_at` and `created_at`. `verified_at` is `null` while the domain is unverified.
+
+- `addTenantDomain` stores the domain unverified, in lower case and without a final dot. The domain has at least two labels and at most 253 characters. Each label has 1 to 63 characters from `a-z`, `0-9` and `-`, and does not start or end with `-`. Convert an international name to its ASCII form before the call. An IP address, a wildcard, a port and a path are refused with `ValidationError`.
+- Many tenants can have the same unverified domain. Only one tenant can have it as a verified domain.
+- `verifyTenantDomain` does no DNS request. Check the ownership of the domain before the call. A call for a domain that the tenant has already verified changes nothing and succeeds.
+- `listTenantDomains` orders by `domain`. A child tenant does not inherit the domains of its parent.
+- `addTenantDomain` and `verifyTenantDomain` need an active tenant.
+- With `audit`, the three changes write the audit actions `tenant_domain.added`, `tenant_domain.verified` and `tenant_domain.removed`. A call that fails writes no entry. A call to `verifyTenantDomain` for a verified domain also writes no entry.
+- `TenantDomainConflictError` (409): the tenant already has the domain, or another tenant has it as a verified domain. `TenantDomainNotFoundError` (404): the tenant does not have the domain.
+
+### Tenant by host
+
+```typescript
+stratum.resolveTenantByHost(host, { baseDomains? }): Promise<TenantNode | null>
+```
+
+A host selects a tenant. It does not authenticate a user. Check the user in the usual way, and check that the user can access the tenant.
+
+The guide [Tenant by host](/guides/tenant-by-host/) shows the full setup with the membership check.
+
+```typescript
+const tenant = await stratum.resolveTenantByHost(req.headers.host ?? "", {
+  baseDomains: ["example.app"],
+});
+if (tenant === null || tenant.status !== "active") {
+  // Refuse the request.
+}
+```
+
+- The host can have a port and a final dot. The comparison ignores case.
+- One label below a base domain is a subdomain. `resolveTenantByHost` changes each `-` in the label to `_` and finds the tenant with this slug. For example, `acme-corp.example.app` gives the tenant with the slug `acme_corp`. A slug that ends with `_` has no valid subdomain.
+- A base domain, and a host more than one label below it, give `null`. If two base domains match, the longest one applies.
+- Each other host gives the tenant that has it as a verified custom domain.
+- An active or suspended tenant resolves. Read its `status`. A pending, archived or unknown tenant gives `null`.
+- A value that is not a host name, for example an IP address or an empty string, gives `null`.
+- A base domain has at least two labels, or is `localhost`. With the base domain `localhost`, `acme.localhost:3000` gives the tenant with the slug `acme` in local development. A base domain that is not valid throws `ValidationError`.
 
 ### Webhooks
 

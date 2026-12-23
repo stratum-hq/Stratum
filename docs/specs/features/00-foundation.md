@@ -2,14 +2,14 @@
 id: foundation
 feature: Foundation
 epic: "Epic 0: Foundation"
-status: issued
+status: built
 issues: [657, 658, 659, 660, 661]
 mockups: []
 ---
 
 ## Purpose
 
-CI runs only Node.js 20 and PostgreSQL 16 today. This feature adds the target platforms before any code depends on them. It also adds the upgrade tests and the branch that 2.0 work needs.
+Before this feature, CI ran only Node.js 20 and PostgreSQL 16. This feature adds the target platforms before any code depends on them. It also adds the upgrade tests and the branch that 2.0 work needs.
 
 The repository already has a test harness, lint, type checks, a pre-push gate, CI workflows and a release workflow. This feature does not change them, except as described here.
 

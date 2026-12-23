@@ -23,6 +23,7 @@ import { BASE_URL, ROLE_PREFIX, controlRoleName, dropTestRole, scratchDatabase, 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.resolve(__dirname, "../../cli/dist/index.js");
 const MIGRATION_032 = path.resolve(__dirname, "../../lib/src/migrations/032_control_role.sql");
+const MIGRATION_035 = path.resolve(__dirname, "../../lib/src/migrations/035_tenant_domains.sql");
 
 const DB = scratchDatabase("search_path");
 const PLANTER = `${ROLE_PREFIX}sp_planter`;
@@ -288,6 +289,8 @@ const PRIVILEGED_PATHS: [string, () => Promise<void>][] = [
       // As a migrating login that is not a superuser leaves it (see 032).
       await suPool.query("ALTER FUNCTION public.stratum_subtree_tenant_ids() SECURITY INVOKER RESET ALL");
       await suPool.query(fs.readFileSync(MIGRATION_032, "utf8"));
+      // 032 replaced the newest stratum_apply_control_role().
+      await suPool.query(fs.readFileSync(MIGRATION_035, "utf8"));
     },
   ],
   [

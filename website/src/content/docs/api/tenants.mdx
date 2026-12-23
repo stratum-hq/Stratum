@@ -25,6 +25,11 @@ All endpoints require authentication via `X-API-Key` or `Authorization: Bearer` 
 | `GET` | `/api/v1/tenants/:id/export` | Export tenant data (GDPR, admin) |
 | `POST` | `/api/v1/tenants/:id/purge` | Hard-delete tenant data (GDPR, admin) |
 | `POST` | `/api/v1/tenants/:id/migrate-region` | Migrate to region (admin) |
+| `GET` | `/api/v1/tenants/by-host` | [Find the tenant of a request host](#tenant-by-host) (read) |
+| `GET` | `/api/v1/tenants/:id/domains` | [List custom domains](#custom-domains) (read) |
+| `POST` | `/api/v1/tenants/:id/domains` | Add a custom domain (write) |
+| `POST` | `/api/v1/tenants/:id/domains/:domain/verify` | Set a custom domain to verified (global `admin` key) |
+| `DELETE` | `/api/v1/tenants/:id/domains/:domain` | Remove a custom domain (write) |
 
 `ancestry_path` lists the IDs of a tenant's ancestors, root first, and not the tenant's own ID. A root tenant has `/`, its child has `/<root-id>`, and a grandchild has `/<root-id>/<child-id>`. `depth` is the number of ancestors.
 
@@ -272,18 +277,106 @@ Returns the full tenant context including resolved config and permissions.
 
 ---
 
+## Custom domains
+
+A custom domain is a domain that belongs to one tenant, for example `portal.example.com`. A new domain is unverified and has no effect until it is verified. A child tenant does not inherit the domains of its parent. The rules for a domain name are those of [the library](/packages/lib/#custom-domains).
+
+A tenant-scoped key reaches the domains of its own tenant and of the tenants below it. It gets `403 FORBIDDEN` for each other tenant ID, also for an ID that does not exist.
+
+### List domains
+
+```
+GET /api/v1/tenants/:id/domains
+```
+
+**Scope:** `read`. **Response:** `200 OK`, an array in the order of `domain`.
+
+```json
+[
+  {
+    "id": "uuid",
+    "tenant_id": "uuid",
+    "domain": "portal.example.com",
+    "verified_at": null,
+    "created_at": "2024-01-01T00:00:00.000Z"
+  }
+]
+```
+
+### Add a domain
+
+```
+POST /api/v1/tenants/:id/domains
+```
+
+**Scope:** `write`. The tenant must be active.
+
+**Body:**
+
+```json
+{ "domain": "portal.example.com" }
+```
+
+**Response:** `201 Created`. Returns the unverified domain.
+
+### Verify a domain
+
+```
+POST /api/v1/tenants/:id/domains/:domain/verify
+```
+
+**Scope:** a global API key with the `admin` scope. A tenant-scoped key and a JWT get `403 FORBIDDEN`. Check the ownership of the domain before this call: the control plane does no DNS request.
+
+**Response:** `200 OK`. Returns the verified domain. A call for a domain that the tenant has already verified also succeeds.
+
+### Remove a domain
+
+```
+DELETE /api/v1/tenants/:id/domains/:domain
+```
+
+**Scope:** `write`. **Response:** `204 No Content`.
+
+---
+
+## Tenant by host
+
+```
+GET /api/v1/tenants/by-host?host=acme.example.com&base_domain=example.com
+```
+
+A host selects a tenant. It does not authenticate a user. Check the user in the usual way, and check that the user can access the tenant.
+
+**Scope:** `read`.
+
+| Param | Required | Description |
+|-------|----------|-------------|
+| `host` | Yes | The host of the request. It can have a port. |
+| `base_domain` | No | A domain whose subdomains are tenant slugs. Repeat the parameter for more than one. |
+
+The route finds the tenant as [`resolveTenantByHost`](/packages/lib/#tenant-by-host) does.
+
+**Response:** `200 OK`. Returns the tenant object. Read its `status`: an active or a suspended tenant resolves.
+
+The answer is `404 TENANT_NOT_FOUND` when no tenant has the host, and also when the key does not reach the tenant of the host. The two answers are the same. A missing `host` and a base domain that is not valid give `400 VALIDATION_ERROR`.
+
+---
+
 ## Error responses
 
 | Code | Status | Description |
 |------|--------|-------------|
-| `TENANT_NOT_FOUND` | 404 | Tenant ID does not exist |
+| `TENANT_NOT_FOUND` | 404 | Tenant ID does not exist, or `by-host` found no tenant for the key |
+| `TENANT_DOMAIN_NOT_FOUND` | 404 | The tenant does not have the domain |
+| `TENANT_DOMAIN_CONFLICT` | 409 | The tenant already has the domain, or another tenant has it as a verified domain |
+| `TENANT_SUSPENDED` | 403 | The tenant is suspended, so you cannot add or verify a domain |
 | `TENANT_ARCHIVED` | 410 | Tenant has been archived |
 | `TENANT_HAS_CHILDREN` | 409 | Cannot archive tenant with active children |
 | `TENANT_CYCLE_DETECTED` | 409 | Move would create a cycle |
 | `TENANT_ALREADY_EXISTS` | 409 | Slug already exists |
 | `REGION_NOT_FOUND` | 404 | The region of a new tenant, or the target region of `migrate-region`, does not exist |
 | `REGION_NOT_ACTIVE` | 409 | The region of a new tenant, or the target region of `migrate-region`, is not active |
-| `VALIDATION_ERROR` | 400 | Invalid request body |
+| `VALIDATION_ERROR` | 400 | Invalid request body or query |
 
 All errors follow this format:
 

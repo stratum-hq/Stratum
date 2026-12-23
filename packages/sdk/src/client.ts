@@ -5,13 +5,15 @@ import {
   RegionNotActiveError,
   RegionNotFoundError,
   TenantArchivedError,
+  TenantDomainConflictError,
+  TenantDomainNotFoundError,
   TenantNotFoundError,
   TenantSuspendedError,
   UnauthorizedError,
   ValidationError,
   WebhookNotFoundError,
 } from "@stratum-hq/core";
-import type { ResolvedTenantContext, TenantNode, CreateTenantInput, UpdateTenantInput, MoveTenantInput, Webhook, CreateWebhookInput, UpdateWebhookInput, Region, CreateRegionInput, UpdateRegionInput } from "@stratum-hq/core";
+import type { TenantDomain, ResolvedTenantContext, TenantNode, CreateTenantInput, UpdateTenantInput, MoveTenantInput, Webhook, CreateWebhookInput, UpdateWebhookInput, Region, CreateRegionInput, UpdateRegionInput } from "@stratum-hq/core";
 import { LRUCache } from "./cache.js";
 
 export interface StratumClientOptions {
@@ -95,6 +97,12 @@ function responseError(status: number, body: ErrorBody): Error {
   }
   if (status === 404 && code === ErrorCode.REGION_NOT_FOUND) {
     return withMessage(new RegionNotFoundError(regionId), message);
+  }
+  if (status === 404 && code === ErrorCode.TENANT_DOMAIN_NOT_FOUND) {
+    return withMessage(new TenantDomainNotFoundError("unknown"), message);
+  }
+  if (status === 409 && code === ErrorCode.TENANT_DOMAIN_CONFLICT) {
+    return withMessage(new TenantDomainConflictError("unknown"), message);
   }
   if (status === 409 && code === ErrorCode.REGION_IN_USE) {
     return withMessage(new RegionInUseError(regionId), message);
@@ -280,7 +288,7 @@ export class StratumClient {
    * Permanently remove the tenant and its Stratum records (GDPR Article 17). You cannot undo this.
    *
    * The control plane deletes the tenant row and the tenant's records in the Stratum tables:
-   * config, permissions, API keys, roles, webhooks, consent records and audit logs.
+   * config, permissions, API keys, roles, webhooks, custom domains, consent records and audit logs.
    * For a tenant with its own schema or database, it also drops that schema or database.
    * For a pending tenant, the purge removes the records and never drops storage.
    * Rows in your own tables that share a database with other tenants stay; delete them yourself.
@@ -301,6 +309,72 @@ export class StratumClient {
     } finally {
       // A failed request can still have purged the tenant, so the cached context goes either way.
       this.cache.invalidate(cacheKey(tenantId));
+    }
+  }
+
+  /** Return the custom domains of the tenant, in the order of the domain. */
+  async listTenantDomains(tenantId: string): Promise<TenantDomain[]> {
+    return this.fetch<TenantDomain[]>(`/api/v1/tenants/${pathSegment(tenantId)}/domains`);
+  }
+
+  /**
+   * Add an unverified custom domain to the tenant. The API key needs the `write` scope.
+   *
+   * Rejects with `TenantDomainConflictError` when the tenant already has the domain.
+   */
+  async addTenantDomain(tenantId: string, domain: string): Promise<TenantDomain> {
+    return this.fetch<TenantDomain>(`/api/v1/tenants/${pathSegment(tenantId)}/domains`, {
+      method: "POST",
+      body: JSON.stringify({ domain }),
+    });
+  }
+
+  /**
+   * Set a custom domain of the tenant to verified. Check the ownership of the domain before
+   * this call. The API key must be a global key with the `admin` scope.
+   *
+   * Rejects with `TenantDomainNotFoundError` when the tenant does not have the domain, and
+   * with `TenantDomainConflictError` when the domain is verified for another tenant.
+   */
+  async verifyTenantDomain(tenantId: string, domain: string): Promise<TenantDomain> {
+    return this.fetch<TenantDomain>(
+      `/api/v1/tenants/${pathSegment(tenantId)}/domains/${pathSegment(domain)}/verify`,
+      { method: "POST" },
+    );
+  }
+
+  /**
+   * Remove a custom domain from the tenant. The API key needs the `write` scope.
+   *
+   * Rejects with `TenantDomainNotFoundError` when the tenant does not have the domain.
+   */
+  async removeTenantDomain(tenantId: string, domain: string): Promise<void> {
+    await this.fetch<void>(`/api/v1/tenants/${pathSegment(tenantId)}/domains/${pathSegment(domain)}`, {
+      method: "DELETE",
+    });
+  }
+
+  /**
+   * Return the active or suspended tenant of a request host, or null. A host selects a
+   * tenant. It does not authenticate a user.
+   *
+   * The result is null also for a tenant that the API key does not reach. The client does
+   * not cache the result.
+   *
+   * @param host - The host of the request. It can have a port.
+   * @param options - `baseDomains` lists the domains whose subdomains are tenant slugs.
+   * @returns A promise that rejects with `ValidationError` for a base domain that is not a
+   * domain name.
+   */
+  async resolveTenantByHost(host: string, options?: { baseDomains?: string[] }): Promise<TenantNode | null> {
+    const query = new URLSearchParams({ host });
+    for (const base of options?.baseDomains ?? []) query.append("base_domain", base);
+    try {
+      return await this.fetch<TenantNode>(`/api/v1/tenants/by-host?${query.toString()}`);
+    } catch (err) {
+      // Only this code means that the host is unknown. Each other 404 stays an error.
+      if (err instanceof TenantNotFoundError) return null;
+      throw err;
     }
   }
 

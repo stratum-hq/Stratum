@@ -73,6 +73,8 @@ export {
   InvalidAbacOperatorError,
   AbacPolicyLockedError,
   DecryptionError,
+  TenantDomainConflictError,
+  TenantDomainNotFoundError,
 } from "@stratum-hq/core";
 
 // Re-export core types for convenience
@@ -94,6 +96,7 @@ export type {
   CreatePermissionInput,
   UpdatePermissionInput,
   ResolvedPermission,
+  TenantDomain,
 } from "@stratum-hq/core";
 
 export { RateLimiter, MemoryRateLimitStore } from "./services/rate-limit-service.js";

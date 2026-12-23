@@ -194,7 +194,7 @@ This is an [npm workspaces](https://docs.npmjs.com/cli/v10/using-npm/workspaces)
 | `packages/test-utils` | Cross-tenant isolation test helpers |
 | `packages/stratum` | npm name reservation (placeholder) |
 | `packages/demo` | Demo application (MSSP hierarchy) |
-| `packages/integration-tests` | Integration tests against real PostgreSQL 16 |
+| `packages/integration-tests` | Integration tests against real PostgreSQL. CI runs them on 16, 18 and 19 |
 
 ## Questions?
 

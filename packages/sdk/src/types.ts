@@ -8,6 +8,12 @@ export interface MiddlewareOptions {
   resolvers?: import("./resolvers/custom.js").TenantResolver[];
   /** Header to read the tenant ID from. When set, only this header is read (default: X-Tenant-ID). */
   headerName?: string;
+  /**
+   * With `false`, the middleware never reads the tenant from a request header, and
+   * `headerName` and `trustTenantHeader` have no effect. It does not change the
+   * impersonation header. Default: true.
+   */
+  tenantHeader?: boolean;
   jwtClaimPath?: string;
   /** HS256 secret for JWT verification. Requires the optional `jsonwebtoken` peer dependency unless `jwtVerify` is given. */
   jwtSecret?: string;

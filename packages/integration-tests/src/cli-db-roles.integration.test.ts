@@ -111,7 +111,7 @@ describe("before stratum db roles: a legacy install owned by the application log
     const { out } = runCli(["doctor", "--database-url", appUrl]);
     expect(line(out, "Control role")).toMatch(/Hardening not active/);
     expect(out).toContain("stratum db roles --apply");
-    expect(line(out, "Stratum policies")).toMatch(/match migration 032/);
+    expect(line(out, "Stratum policies")).toMatch(/match the Stratum policies/);
   });
 
   it("db lock refuses while the control role is not applied, and leaves the switch on", async () => {
@@ -198,7 +198,7 @@ describe("after stratum db roles --apply", () => {
     expect(line(out, "App role")).toMatch(/Not a member or owner/);
     expect(line(out, "Admin role")).toMatch(/Can act as the control plane/);
     expect(line(out, "Legacy switch")).toMatch(/On:/);
-    expect(line(out, "Stratum policies")).toMatch(/match migration 032/);
+    expect(line(out, "Stratum policies")).toMatch(/match the Stratum policies/);
     expect(out).not.toContain("legacy app.bypass_rls path");
     const depth = out.match(/Tree depth\s+Max depth: (\d+)/);
     expect(depth, out).not.toBeNull();
