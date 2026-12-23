@@ -126,7 +126,7 @@ describe("errorHandler", () => {
     expect(res.json()).toEqual({
       error: {
         code: "REGION_IN_USE",
-        message: "Cannot delete region r-1: active tenants are still assigned to it",
+        message: "Cannot delete region r-1: tenants are still assigned to it",
         details: { region_id: "r-1" },
       },
     });

@@ -432,7 +432,7 @@ describe("StratumClient", () => {
   describe("region conflict mapping", () => {
     it("throws RegionInUseError on a 409 with code REGION_IN_USE", async () => {
       const client = makeClient();
-      const message = "Cannot delete region r-1: active tenants are still assigned to it";
+      const message = "Cannot delete region r-1: tenants are still assigned to it";
       (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
         mockFetchResponse({ error: { code: "REGION_IN_USE", message, details: { region_id: "r-1" } } }, 409),
       );

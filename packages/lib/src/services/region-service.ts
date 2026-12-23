@@ -97,19 +97,17 @@ export async function updateRegion(pool: pg.Pool, id: string, input: UpdateRegio
 
 export async function deleteRegion(pool: pg.Pool, id: string): Promise<void> {
   return withTransaction(pool, async (client) => {
-    // Ensure no tenants are assigned to this region
-    const tenantCheck = await client.query(
-      `SELECT COUNT(*) as count FROM tenants WHERE region_id = $1 AND status = 'active'`,
-      [id],
-    );
-    if (parseInt(tenantCheck.rows[0].count as string, 10) > 0) {
-      throw new RegionInUseError(id);
-    }
-
     const res = await client.query(`DELETE FROM regions WHERE id = $1`, [id]);
     if (res.rowCount === 0) {
       throw new RegionNotFoundError(id);
     }
+  }).catch((err: unknown) => {
+    // The foreign key of tenants.region_id refuses the delete for a tenant in
+    // any status, including one that a concurrent transaction moves in.
+    if (err instanceof Error && (err as NodeJS.ErrnoException).code === "23503") {
+      throw new RegionInUseError(id);
+    }
+    throw err;
   });
 }
 

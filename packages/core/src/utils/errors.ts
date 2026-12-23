@@ -305,14 +305,14 @@ export class ForbiddenError extends StratumError {
 }
 
 /**
- * Raised when a region cannot be deleted because active tenants are still
- * assigned to it.
+ * Raised when a region cannot be deleted because tenants, in any status, are
+ * still assigned to it.
  */
 export class RegionInUseError extends StratumError {
   constructor(regionId: string) {
     super(
       ErrorCode.REGION_IN_USE,
-      `Cannot delete region ${regionId}: active tenants are still assigned to it`,
+      `Cannot delete region ${regionId}: tenants are still assigned to it`,
       409,
       { region_id: regionId },
     );

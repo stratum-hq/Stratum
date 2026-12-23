@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
-import { Stratum } from "@stratum-hq/lib";
+import { RegionInUseError, Stratum } from "@stratum-hq/lib";
 import type { AuditContext } from "@stratum-hq/core";
 import {
   getPool,
@@ -9,6 +9,7 @@ import {
   getAdminPool,
 } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
+import { track, waitForLockWaiters } from "./helpers/interleave.js";
 
 /**
  * The whole region surface of the Stratum facade is unexercised by any real-DB
@@ -144,11 +145,40 @@ describe("region service against real Postgres (integration)", () => {
     await stratum.migrateRegion(tenant.id, region.id);
 
     await expect(stratum.deleteRegion(region.id)).rejects.toThrow(
-      /active tenants are still assigned/i,
+      RegionInUseError,
     );
 
     // The region is still there.
     expect((await stratum.getRegion(region.id)).id).toBe(region.id);
+  });
+
+  it.each(["suspended", "archived", "pending"])(
+    "refuses to delete a region while a tenant that is %s is assigned to it",
+    async (status) => {
+      const region = await stratum.createRegion({ display_name: "InUse", slug: uniqueSlug("inuse") });
+      const tenant = await stratum.createTenant({ name: "T", slug: uniqueSlug("rt") });
+      await stratum.migrateRegion(tenant.id, region.id);
+      await getPool().query(`UPDATE tenants SET status = $2 WHERE id = $1`, [tenant.id, status]);
+
+      await expect(stratum.deleteRegion(region.id)).rejects.toThrow(RegionInUseError);
+    },
+  );
+
+  it("refuses to delete a region that a tenant moves into at the same moment", async () => {
+    const region = await stratum.createRegion({ display_name: "Race", slug: uniqueSlug("race") });
+    const tenant = await stratum.createTenant({ name: "T", slug: uniqueSlug("rt") });
+
+    const mover = await getPool().connect();
+    try {
+      await mover.query("BEGIN");
+      await mover.query(`UPDATE tenants SET region_id = $2 WHERE id = $1`, [tenant.id, region.id]);
+      const deletion = track(stratum.deleteRegion(region.id));
+      await waitForLockWaiters(getPool(), 1, deletion);
+      await mover.query("COMMIT");
+      expect(await deletion.result).toMatchObject({ ok: false, error: { code: "REGION_IN_USE" } });
+    } finally {
+      mover.release();
+    }
   });
 
   it("migrateRegion assigns the tenant's region_id and is reflected in the row", async () => {
