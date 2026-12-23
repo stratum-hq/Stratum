@@ -127,7 +127,7 @@ function generatePackageJson(projectName: string, template: Template): string {
       "@types/express": "^4.17.21",
     },
     fastify: {
-      fastify: "^5.12.6",
+      fastify: "^5.12.10",
     },
     nextjs: {
       // Every release before 16.4.5 has published advisories.

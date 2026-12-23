@@ -302,7 +302,10 @@ stratum.listFailedDeliveries(limit?, tenantId?): Promise<FailedDelivery[]>
 stratum.retryDelivery(deliveryId): Promise<boolean>
 stratum.retryFailedDeliveries(tenantId?): Promise<number>
 stratum.listWebhookDeliveries(webhookId): Promise<Record<string, unknown>[]>
+stratum.processWebhookDeliveries(): Promise<void>
 ```
+
+A running process retries its own failed deliveries on time. `processWebhookDeliveries` also delivers what a stopped process left due. Call it at startup and on a schedule, such as every 30 seconds. In a serverless function, call it from a scheduled job, because no process stays alive to run the retries. The control plane server does this by itself.
 
 ### Encryption
 

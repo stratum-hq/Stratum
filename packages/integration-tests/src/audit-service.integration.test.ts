@@ -38,6 +38,29 @@ describe("audit-service against real Postgres (integration)", () => {
     await closePool();
   });
 
+  it("pages through every entry once, in order, including entries with the same timestamp", async () => {
+    const slug = uniqueSlug("audp");
+    const tenant = await stratum.createTenant({ name: slug, slug });
+    // Groups of three share a created_at, so pages of four split a group.
+    await getPool().query(
+      `INSERT INTO audit_logs (actor_id, actor_type, action, resource_type, resource_id, tenant_id, created_at)
+       SELECT 'user-1', 'system', 'test.paged', 'test', i::text, $1, now() - ((i / 3) * interval '1 minute')
+       FROM generate_series(1, 30) i`,
+      [tenant.id],
+    );
+    const query = { tenant_id: tenant.id, action: "test.paged" };
+    const all = (await stratum.queryAuditLogs({ ...query, limit: 100 })).map((e) => e.id);
+    expect(all).toHaveLength(30);
+
+    const paged: string[] = [];
+    for (let page = 0; page < 20; page++) {
+      const rows = await stratum.queryAuditLogs({ ...query, limit: 4, cursor: paged.at(-1) });
+      if (rows.length === 0) break;
+      paged.push(...rows.map((e) => e.id));
+    }
+    expect(paged).toEqual(all);
+  });
+
   it("captures before/after state and the source_ip on create and update", async () => {
     const slug = uniqueSlug("aud");
     const tenant = await stratum.createTenant({ name: "Audited", slug }, actor);

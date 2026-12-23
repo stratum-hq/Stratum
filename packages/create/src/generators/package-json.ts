@@ -171,7 +171,7 @@ function addFrameworkDeps(deps: Record<string, string>, devDeps: Record<string, 
       devDeps["@types/express"] = "^4.17.21";
       break;
     case "fastify":
-      deps["fastify"] = "^5.12.6";
+      deps["fastify"] = "^5.12.10";
       break;
     case "nextjs":
       // Every release before 16.4.5 has published advisories.

@@ -60,5 +60,10 @@ jobs:
       # integration-tests only runs under `test:integration`. Those DB-backed suites
       # keep their own workflows (ci-integration.yml, ci-mongo-integration.yml), so
       # nothing here needs a service container.
+      #
+      # Two suites at a time: each one starts a worker per CPU, and with every
+      # suite at once the browser tests of the demo ran into their time limit.
       - name: Test
+        env:
+          TURBO_CONCURRENCY: 2
         run: npm test
