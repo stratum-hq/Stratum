@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import pg from "pg";
 import * as tenantService from "./services/tenant-service.js";
+import * as tenantDomainService from "./services/tenant-domain-service.js";
 import * as configService from "./services/config-service.js";
 import * as permissionService from "./services/permission-service.js";
 import * as apiKeyService from "./services/api-key-service.js";
@@ -20,6 +21,7 @@ import { defaultLogger, type StratumLogger } from "./logger.js";
 import { getTenantContext, runWithTenantContext } from "@stratum-hq/sdk";
 import type {
   TenantNode,
+  TenantDomain,
   CreateTenantInput,
   UpdateTenantInput,
   PaginationInput,
@@ -745,6 +747,21 @@ export class Stratum {
   }
   listDormantKeys(dormantDays?: number): Promise<Array<{ id: string; tenant_id: string | null; name: string | null; last_used_at: Date | null; created_at: Date }>> {
     return apiKeyService.listDormantKeys(this.pool, dormantDays);
+  }
+
+  // Custom domain operations
+  addTenantDomain(tenantId: string, domain: string): Promise<TenantDomain> {
+    return tenantDomainService.addTenantDomain(this.pool, tenantId, domain);
+  }
+  /** Sets the domain to verified. The caller checks the ownership of the domain before this call. */
+  verifyTenantDomain(tenantId: string, domain: string): Promise<TenantDomain> {
+    return tenantDomainService.verifyTenantDomain(this.pool, tenantId, domain);
+  }
+  removeTenantDomain(tenantId: string, domain: string): Promise<void> {
+    return tenantDomainService.removeTenantDomain(this.pool, tenantId, domain);
+  }
+  listTenantDomains(tenantId: string): Promise<TenantDomain[]> {
+    return tenantDomainService.listTenantDomains(this.pool, tenantId);
   }
 
   // Webhook operations

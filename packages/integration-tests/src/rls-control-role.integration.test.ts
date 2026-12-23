@@ -255,8 +255,8 @@ describe(mode.title, () => {
       }
     });
 
-    it("is denied SELECT on api_keys, webhooks, regions and stratum_security", async () => {
-      for (const table of ["api_keys", "webhooks", "regions", "stratum_security"]) {
+    it("is denied SELECT on api_keys, tenant_domains, webhooks, regions and stratum_security", async () => {
+      for (const table of ["api_keys", "tenant_domains", "webhooks", "regions", "stratum_security"]) {
         const code = await errorCode(() =>
           withBypassAndTenant(appPool, ids.a, (c) => c.query(`SELECT * FROM ${table}`)),
         );
@@ -407,7 +407,7 @@ describe(mode.title, () => {
   });
 
   describe("the catalog after migration 032", () => {
-    const STRATUM_RLS_TABLES = [...APP_READ_TABLES, "api_keys", "webhooks", "regions", "stratum_security"];
+    const STRATUM_RLS_TABLES = [...APP_READ_TABLES, "api_keys", "tenant_domains", "webhooks", "regions", "stratum_security"];
 
     it("enables and forces row-level security on every Stratum table", async () => {
       const res = await suPool.query<{ relname: string; on: boolean; forced: boolean }>(

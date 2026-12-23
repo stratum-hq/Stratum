@@ -184,6 +184,7 @@ export async function exportTenantData(
       `SELECT pr.* FROM principal_roles pr JOIN roles r ON pr.role_id = r.id WHERE r.tenant_id = $1`,
       [tenantId],
     );
+    const tenantDomains = await client.query(`SELECT * FROM tenant_domains WHERE tenant_id = $1`, [tenantId]);
 
     return {
       tenant: tenant.rows[0] ?? null,
@@ -201,6 +202,7 @@ export async function exportTenantData(
       abac_policies: abacPolicies.rows,
       roles: roles.rows,
       principal_roles: principalRoles.rows,
+      tenant_domains: tenantDomains.rows,
     };
   });
 }

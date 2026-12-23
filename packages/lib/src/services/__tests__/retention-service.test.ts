@@ -131,6 +131,7 @@ describe("exportTenantData", () => {
     expect(result.webhook_deliveries).toEqual([]);
     expect(result.audit_logs).toEqual([]);
     expect(result.consent_records).toEqual([]);
+    expect(result.tenant_domains).toEqual([]);
   });
 
   it("returns null tenant when not found", async () => {
@@ -145,9 +146,9 @@ describe("exportTenantData", () => {
     const result = await retentionService.exportTenantData(pool, "nonexistent");
 
     expect(result.tenant).toBeNull();
-    // 13 queries: tenant, config, permissions, api_keys, webhooks,
+    // 14 queries: tenant, config, permissions, api_keys, webhooks,
     // webhook_events, webhook_deliveries, audit_logs, consent_records,
-    // usage_events, abac_policies, roles, principal_roles
-    expect(mockQuery).toHaveBeenCalledTimes(13);
+    // usage_events, abac_policies, roles, principal_roles, tenant_domains
+    expect(mockQuery).toHaveBeenCalledTimes(14);
   });
 });

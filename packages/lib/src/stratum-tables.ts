@@ -20,6 +20,7 @@ export const STRATUM_TABLES: readonly string[] = Object.freeze([
   "regions",
   "roles",
   "stratum_security",
+  "tenant_domains",
   "tenants",
   "usage_events",
   "webhook_deliveries",

@@ -422,6 +422,7 @@ describe("Stratum facade completeness against real Postgres (integration)", () =
           "principal_roles",
           "roles",
           "tenant",
+          "tenant_domains",
           "usage_events",
           "webhook_deliveries",
           "webhook_events",
