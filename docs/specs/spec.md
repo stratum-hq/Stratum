@@ -383,3 +383,4 @@ Risks:
 - 2026-12-23: the maintainer answered Q1, Q2 and Q3 with their defaults. There is no `1.x` branch, and 1.x gets no fixes after 2.0.0. The maintainer also decided that 2.0 does not change the login database of `@stratum-hq/mongodb` (#624).
 - 2026-12-23: the code has no class `ConflictError`. Tenant lookup by host uses `TenantDomainConflictError` and `TenantDomainNotFoundError`, and names the errors for an inactive tenant and for a key with a tenant scope.
 - 2026-12-23: the readiness check for legacy key hashes fails when `STRATUM_API_KEY_HMAC_SECRET` is not set and an active key has a legacy hash. Before, it passed.
+- 2026-12-23: the readiness checks and the preconditions are more exact, after three independent checks of #669: when the control role is applied, which objects need the correct owner, which names in `_migrations` are from Stratum, and which schemas are Stratum schemas.

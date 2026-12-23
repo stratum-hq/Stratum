@@ -80,13 +80,13 @@ Only terminal output. Each check prints one line with a status (`pass`, `warn` o
 
 | Check | Fails when | Action in the output |
 |---|---|---|
-| Migrations | A 1.x migration is missing, or a name in `_migrations` is not known. The old name `002_sort_order.sql` is known. | Run the migrations of 1.11, or use a newer release |
+| Migrations | A 1.x migration is missing, a name in `_migrations` that has the form of a Stratum name is not known, or a Stratum table or function of a recorded migration is missing. The old name `002_sort_order.sql` is known. | Run the migrations of 1.11, use a newer release, or restore the object from a backup |
 | Admin login | The login is not a superuser and not a member of the control role | The `GRANT` statement |
-| Owner | The login is not a superuser and not a member of the owner of each Stratum table | The statement that changes the owner |
+| Owner | The login is not a superuser and not a member of the owner of each Stratum table and function. The functions of the control role are excluded. | The statement that changes the owner |
 | Integrity | The integrity check of 1.11 finds an object | The list of the findings |
-| Control role | The control role is not applied | `stratum db roles --apply` |
+| Control role | The control role is not applied, or the login of `--database-url` is the control role or a member of it | The statements to run first, and `stratum db roles --apply` |
 | Legacy switch | The switch is on | `stratum db lock` |
-| Policies | A policy or function that the Stratum migrations did not create reads `app.bypass_rls` or calls `stratum_legacy_bypass()` | The names of the tables, policies and functions |
+| Policies | A policy or function that the Stratum migrations did not create reads `app.bypass_rls` or calls `stratum_legacy_bypass()` | The names of the policies and functions, and of each other object that depends on `stratum_legacy_bypass()`, for example a view |
 | Legacy key hashes | An active API key has a legacy key hash and `STRATUM_API_KEY_HMAC_SECRET` is set | The number of keys, and the link to the rotation steps |
 | Path column | An object outside Stratum depends on `tenants.ancestry_ltree` | The names of the objects |
 | Server version | The server is older than PostgreSQL 16 | Upgrade the server |
@@ -95,13 +95,17 @@ Only terminal output. Each check prints one line with a status (`pass`, `warn` o
 
 - A check that cannot run, for example without the admin login, fails with `--target 2.0`. It never reports a pass.
 - Legacy key hashes: when an active key has a legacy hash and `STRATUM_API_KEY_HMAC_SECRET` is not set, the check cannot decide, so it fails. The action is to set the variable to the value of the application.
-- The checks cover each schema that contains Stratum tables. The output names the schema.
+- The control role is applied when the row-level security of each Stratum table is as `stratum_apply_control_role()` makes it. This includes the policies, the enabled and forced flags, the functions of the control role and its rights. A policy that is not from Stratum does not fail this check.
+- A check that counts rows passes only when the login can read each row of the table.
+- A printed statement never gives the application login a right of the admin login.
+- The checks cover each schema that contains Stratum tables. The output names the schema. A copy of the table `tenants` alone does not make a Stratum schema.
+- A Stratum migration name has three digits and an underscore at its start. An application can keep other names in `_migrations`. The checks ignore them.
 - The checks for the policies cover all schemas of the database.
 - These checks and the preconditions of [2.0 schema](03-schema.md) use the same conditions. If the checks pass, the 2.0 migration does not refuse the database.
 
 ### Guard for 2.0 schemas
 
-- `migrate()` in 1.11 stops without an error, and logs one line, when `_migrations` has a name that starts with a number of 100 or higher. A later 1.11 patch can then not change a 2.0 schema.
+- `migrate()` in 1.11 stops without an error, and logs one line, when `_migrations` has a name that starts with three digits from 100 to 999 and an underscore. A later 1.11 patch can then not change a 2.0 schema.
 - This guard is in 1.11.0. It cannot be added to a release that is already in use.
 
 ### Patched PostgreSQL versions
