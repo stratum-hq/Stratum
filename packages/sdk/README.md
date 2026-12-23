@@ -79,7 +79,7 @@ Set `jwtAudience` and/or `jwtIssuer` to bind tokens to your application: a verif
 
 `headerName` replaces the default `X-Tenant-ID` header: when it is set, only that header is read. With `tenantHeader: false`, the middleware never reads the tenant from a header.
 
-`hostResolver(client, { baseDomains, getHost })` is a resolver that finds the tenant of the `Host` header. A host selects a tenant and does not authenticate a user.
+`hostResolver(client, { baseDomains, getHost })` is a resolver that finds the tenant of the `Host` header. A host selects a tenant and does not authenticate a user. The resolver keeps the answer for a host, by default for up to 60 seconds, so a removed or moved domain can select its old tenant for that time. The option `cache` changes or disables this.
 
 ## Archive or purge a tenant
 

@@ -66,6 +66,8 @@ const client = new StratumClient({
 });
 ```
 
+The constructor throws a `TypeError` when `apiKey` is not a string that is valid as an HTTP header value, for example when it has a line break or a space at its start or end. It accepts the empty string.
+
 ### Client methods
 
 | Method | Returns | Description |
@@ -92,7 +94,7 @@ const client = new StratumClient({
 | `listRegions()` | `Region[]` | List all regions |
 | `createRegion(input)` | `Region` | Create a region |
 | `invalidateCache(id)` | `void` | Invalidate single entry |
-| `clearCache()` | `void` | Clear all cached data |
+| `clearCache()` | `void` | Clear all cached tenant contexts |
 
 ### Archive or purge a tenant
 
@@ -163,10 +165,35 @@ An HTTP/2 request can carry the host in `:authority` and have no `Host` header. 
 
 - A request without a host does not reach the control plane, and the middleware continues with the next resolver. The same applies to an unknown host.
 - A suspended tenant resolves. The middleware then loads the context of the tenant and answers as in [Middleware responses](#middleware-responses).
-- The client does not cache the host lookup. Each request that reaches the resolver sends one request to the control plane, and it counts for the [rate limit of the API key](/guides/api-keys/#per-key-rate-limiting).
+- The resolver keeps the answer for a host. See [Cache of the host lookup](#cache-of-the-host-lookup). Each lookup that the cache cannot answer counts for the [rate limit of the API key](/guides/api-keys/#per-key-rate-limiting).
 - If the control plane call fails, the middleware does not try the next resolver. Express calls `onError` and `next(err)`. Fastify calls `done(err)` and does not call `onError`.
 - A failed call gives a new `Error` with the message `[stratum] hostResolver: the control plane call failed`. The reason is in `error.cause`, so log that property. The new error has no `statusCode`, so the default error handlers of Express and Fastify answer 500. This applies to a rejected API key, a timeout and an invalid base domain.
 - `error.cause` is the error of the client, for example `UnauthorizedError` or `ValidationError`. An error that `getHost` throws stays as it is.
+
+#### Cache of the host lookup
+
+```typescript
+hostResolver(client, {
+  baseDomains: ["example.com"],
+  cache: {
+    enabled: true,  // default: true
+    ttlMs: 30000,   // time for a known host; default: 60 seconds or less
+    maxSize: 500,   // default: 100 known hosts and 100 unknown hosts
+  },
+});
+```
+
+- Each resolver has its own cache. It keeps the ID of the tenant only. The status of the tenant comes from the tenant context.
+- The default time for a known host is 60 seconds, or the `cache.ttlMs` of the client if that is shorter. If the client has `cache: { enabled: false }`, the resolver has no cache until you set its `cache.ttlMs`.
+- An unknown host stays for 5 seconds, or for half of `ttlMs` if that is shorter.
+- Requests for the same host at the same time share one call.
+- The cache never keeps a failed call. The requests that wait for that call all fail, and the next request sends a new call.
+- Letter case, a port and a final dot do not make a new entry.
+- A host of more than 260 characters is never in the cache.
+- A removed or moved domain can select its old tenant for up to `ttlMs` after the change. A changed slug is the same. A new domain can stay unknown for up to 5 seconds. The domain methods and `clearCache()` of the client do not change this cache.
+- With `cache: { enabled: false }`, each request that reaches the resolver sends one lookup.
+
+`resolveTenantByHost` itself has no cache.
 
 ## Framework integration
 
@@ -338,6 +365,7 @@ The built-in cache reduces control plane round-trips:
 - Default TTL: 60 seconds
 - Auto-invalidated on mutations (create, update, delete)
 - Configurable or disableable via client options
+- `client.contextCacheTtlMs` gives the time for which the client keeps a context, or 0 with the cache disabled
 
 ```typescript
 // Disable cache
