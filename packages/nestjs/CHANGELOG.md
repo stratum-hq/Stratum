@@ -1,5 +1,11 @@
 # @stratum-hq/nestjs
 
+## 1.4.0
+
+### Minor Changes
+
+- 9800081: Add the option `tenantHeader` to `StratumModule`. With `false`, the guard never reads the tenant from a request header. The guard enforces the option itself, so it works with each SDK of the peer range.
+
 ## 1.3.2
 
 ### Patch Changes

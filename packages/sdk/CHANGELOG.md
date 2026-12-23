@@ -1,5 +1,28 @@
 # @stratum-hq/sdk
 
+## 1.5.0
+
+### Minor Changes
+
+- 9800081: Each API that 2.0 removes or changes now emits one `DeprecationWarning` per process, with a code that starts with `STRATUM_`. A constant or a type cannot emit a warning, and `withSchemaTenant` and `createTenantView`, which always throw, emit none. The docs page "Deprecation warnings before 2.0" lists the codes and the replacements. The warning for `new Stratum()` without `adminPool` now goes to `process.emitWarning` and no longer to the logger. `@stratum-hq/lib`, the control plane and the CLI also warn on Node.js below 22.12. `@stratum-hq/core` has the new exports `warnDeprecated` and `warnUnsupportedNode`. `stratum init`, `stratum scaffold docker` and `stratum scaffold env` set `STRATUM_ALLOW_LEGACY_KEY_HASHES` to `false` in the files that they generate. If you generate these files again for a database that has API keys with a legacy hash, rotate the keys first, or set the variable to `true`: the control plane refuses such keys.
+- 02912fb: Add the HTTP routes for custom domains (`/api/v1/tenants/:id/domains`) and for the tenant of a request host (`GET /api/v1/tenants/by-host`), and the `StratumClient` methods `listTenantDomains`, `addTenantDomain`, `verifyTenantDomain`, `removeTenantDomain` and `resolveTenantByHost`. Only a global API key with the `admin` scope can verify a domain. A host selects a tenant and does not authenticate a user.
+
+  The control plane now accepts a path parameter of up to 254 characters, because a domain name can have 253. The limit was 100.
+
+- 9800081: `hostResolver` now keeps the answer for a host in a cache, by default for up to 60 seconds for a known host and for up to 5 seconds for an unknown host. Requests for one host at the same time share one call. A removed or moved domain can select its old tenant until the entry expires. The option `cache` changes or disables the cache. `StratumClient` has the new read-only property `contextCacheTtlMs`.
+
+  Validate the `apiKey` option in the constructor of `StratumClient`: it throws a `TypeError` for a value that the `Headers` class of the runtime refuses.
+
+- 02912fb: Add `hostResolver`, a tenant resolver for the Express and Fastify middleware that finds the tenant of the `Host` header, or of the host that `getHost` returns. Add the middleware option `tenantHeader`: with `false`, the middleware never reads the tenant from a request header. A host selects a tenant and does not authenticate a user. A failed host lookup gives an `Error` without an HTTP status and with a constant message. The reason is in its `cause`.
+
+  Fix: `app.register(fastifyPlugin, { client })` now type-checks with Fastify 5. The `done` callback of `fastifyPlugin` takes `err?: Error`.
+
+### Patch Changes
+
+- Updated dependencies [9800081]
+- Updated dependencies [02912fb]
+  - @stratum-hq/core@1.9.0
+
 ## 1.4.0
 
 ### Minor Changes
