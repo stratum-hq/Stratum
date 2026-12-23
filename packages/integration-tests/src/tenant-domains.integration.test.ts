@@ -166,4 +166,113 @@ describe("tenant domains (integration)", () => {
       expect(await stratum.listTenantDomains(t.id)).toEqual([]);
     }
   });
+
+  describe("audit, export and purge", () => {
+    const audit = { actor_id: "domain-admin", actor_type: "system" as const };
+
+    /** The audit entries of the custom domains of one tenant, oldest first. */
+    const domainEntries = async (tenantId: string) =>
+      (await stratum.queryAuditLogs({ tenant_id: tenantId, resource_type: "tenant_domain" })).reverse();
+
+    const rowCount = async (tenantId: string) =>
+      (await getPool().query("SELECT COUNT(*)::int AS n FROM tenant_domains WHERE tenant_id = $1", [tenantId])).rows[0].n;
+
+    it("writes one audit entry for each of add, verify and remove", async () => {
+      const t = await createTenant();
+
+      const added = await stratum.addTenantDomain(t.id, "Acme.com.", audit);
+      const verified = await stratum.verifyTenantDomain(t.id, "acme.com", audit);
+      await stratum.removeTenantDomain(t.id, "ACME.com", audit);
+
+      const entries = await domainEntries(t.id);
+      const unverified = { domain: "acme.com", verified_at: null };
+      const done = { domain: "acme.com", verified_at: verified.verified_at };
+      expect(entries.map((e) => [e.action, e.before_state, e.after_state])).toEqual([
+        ["tenant_domain.added", null, unverified],
+        ["tenant_domain.verified", null, done],
+        ["tenant_domain.removed", done, null],
+      ]);
+      for (const e of entries) {
+        expect(e).toMatchObject({ actor_id: "domain-admin", resource_id: added.id, tenant_id: t.id });
+      }
+    });
+
+    it("writes no audit entry when the caller passes no audit context", async () => {
+      const t = await createTenant();
+
+      await stratum.addTenantDomain(t.id, "acme.com");
+      await stratum.verifyTenantDomain(t.id, "acme.com");
+      await stratum.removeTenantDomain(t.id, "acme.com");
+
+      expect(await domainEntries(t.id)).toEqual([]);
+    });
+
+    it("writes no audit entry when a verified domain is verified again", async () => {
+      const t = await createTenant();
+      await stratum.addTenantDomain(t.id, "acme.com");
+      await stratum.verifyTenantDomain(t.id, "acme.com");
+
+      await stratum.verifyTenantDomain(t.id, "acme.com", audit);
+
+      expect(await domainEntries(t.id)).toEqual([]);
+    });
+
+    it("writes one audit entry when two calls verify one domain of one tenant in parallel", async () => {
+      const t = await createTenant();
+      for (let round = 0; round < 10; round++) {
+        const domain = `round${round}.example.com`;
+        await stratum.addTenantDomain(t.id, domain);
+
+        const [first, second] = await Promise.all([
+          stratum.verifyTenantDomain(t.id, domain, audit),
+          stratum.verifyTenantDomain(t.id, domain, audit),
+        ]);
+
+        expect(second).toEqual(first);
+        expect(await domainEntries(t.id)).toHaveLength(round + 1);
+      }
+    });
+
+    it("writes no audit entry for a call that fails", async () => {
+      const a = await createTenant();
+      const b = await createTenant();
+      await stratum.addTenantDomain(a.id, "acme.com");
+      await stratum.verifyTenantDomain(a.id, "acme.com");
+      await stratum.addTenantDomain(b.id, "acme.com");
+
+      await expect(stratum.addTenantDomain(b.id, "acme.com", audit)).rejects.toBeInstanceOf(TenantDomainConflictError);
+      await expect(stratum.addTenantDomain(b.id, "*.acme.com", audit)).rejects.toBeInstanceOf(ValidationError);
+      await expect(stratum.verifyTenantDomain(b.id, "acme.com", audit)).rejects.toBeInstanceOf(TenantDomainConflictError);
+      await expect(stratum.verifyTenantDomain(b.id, "other.com", audit)).rejects.toBeInstanceOf(TenantDomainNotFoundError);
+      await expect(stratum.removeTenantDomain(b.id, "other.com", audit)).rejects.toBeInstanceOf(TenantDomainNotFoundError);
+
+      const all = await stratum.queryAuditLogs({ resource_type: "tenant_domain" });
+      expect(all).toEqual([]);
+    });
+
+    it("exports the domains of the tenant and no other domains", async () => {
+      const a = await createTenant();
+      const b = await createTenant();
+      await stratum.addTenantDomain(a.id, "a.example.com");
+      await stratum.addTenantDomain(b.id, "b.example.com");
+
+      const data = await stratum.exportTenantData(a.id);
+
+      expect(data.tenant_domains).toMatchObject([{ tenant_id: a.id, domain: "a.example.com" }]);
+    });
+
+    it("keeps no domain row of a purged tenant", async () => {
+      const a = await createTenant();
+      const b = await createTenant();
+      await stratum.addTenantDomain(a.id, "a.example.com", audit);
+      await stratum.verifyTenantDomain(a.id, "a.example.com", audit);
+      await stratum.addTenantDomain(b.id, "b.example.com");
+
+      await stratum.purgeTenant(a.id);
+
+      expect(await rowCount(a.id)).toBe(0);
+      expect(await rowCount(b.id)).toBe(1);
+      expect(await domainEntries(a.id)).toEqual([]);
+    });
+  });
 });

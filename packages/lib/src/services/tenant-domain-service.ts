@@ -62,31 +62,52 @@ export async function addTenantDomain(pool: pg.Pool, tenantId: string, domain: s
   }).catch(toConflict(name));
 }
 
-export async function verifyTenantDomain(pool: pg.Pool, tenantId: string, domain: string): Promise<TenantDomain> {
+/**
+ * Set the domain to verified. `changed` is false when the tenant had already
+ * verified it, so that the caller records each verification only once.
+ */
+export async function verifyTenantDomain(
+  pool: pg.Pool,
+  tenantId: string,
+  domain: string,
+): Promise<{ domain: TenantDomain; changed: boolean }> {
   const name = parseDomain(domain);
   return withTransaction(pool, async (client) => {
     await loadActiveTenant(client, tenantId);
-    // The partial unique index on domain lets only one tenant pass, also when two verify at once.
+    // The row lock makes a parallel call for this row wait and then match no row. The partial
+    // unique index on domain lets only one tenant pass, also when two verify at once.
     const res = await client.query<TenantDomainRow>(
-      `UPDATE tenant_domains SET verified_at = COALESCE(verified_at, now())
-        WHERE tenant_id = $1 AND domain = $2 RETURNING ${COLUMNS}`,
+      `UPDATE tenant_domains SET verified_at = now()
+        WHERE tenant_id = $1 AND domain = $2 AND verified_at IS NULL RETURNING ${COLUMNS}`,
+      [tenantId, name],
+    );
+    if (res.rows.length > 0) {
+      return { domain: toTenantDomain(res.rows[0]), changed: true };
+    }
+    const current = await client.query<TenantDomainRow>(
+      `SELECT ${COLUMNS} FROM tenant_domains WHERE tenant_id = $1 AND domain = $2`,
+      [tenantId, name],
+    );
+    if (current.rows.length === 0) {
+      throw new TenantDomainNotFoundError(name);
+    }
+    return { domain: toTenantDomain(current.rows[0]), changed: false };
+  }).catch(toConflict(name));
+}
+
+/** Remove the domain and return the row that this call removed. */
+export async function removeTenantDomain(pool: pg.Pool, tenantId: string, domain: string): Promise<TenantDomain> {
+  const name = parseDomain(domain);
+  return withClient(pool, async (client) => {
+    await requireTenant(client, tenantId);
+    const res = await client.query<TenantDomainRow>(
+      `DELETE FROM tenant_domains WHERE tenant_id = $1 AND domain = $2 RETURNING ${COLUMNS}`,
       [tenantId, name],
     );
     if (res.rows.length === 0) {
       throw new TenantDomainNotFoundError(name);
     }
     return toTenantDomain(res.rows[0]);
-  }).catch(toConflict(name));
-}
-
-export async function removeTenantDomain(pool: pg.Pool, tenantId: string, domain: string): Promise<void> {
-  const name = parseDomain(domain);
-  await withClient(pool, async (client) => {
-    await requireTenant(client, tenantId);
-    const res = await client.query(`DELETE FROM tenant_domains WHERE tenant_id = $1 AND domain = $2`, [tenantId, name]);
-    if (res.rowCount === 0) {
-      throw new TenantDomainNotFoundError(name);
-    }
   });
 }
 

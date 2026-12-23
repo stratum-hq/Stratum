@@ -750,15 +750,35 @@ export class Stratum {
   }
 
   // Custom domain operations
-  addTenantDomain(tenantId: string, domain: string): Promise<TenantDomain> {
-    return tenantDomainService.addTenantDomain(this.pool, tenantId, domain);
+  async addTenantDomain(tenantId: string, domain: string, audit?: AuditContext): Promise<TenantDomain> {
+    const added = await tenantDomainService.addTenantDomain(this.pool, tenantId, domain);
+    if (audit) {
+      await auditService.createAuditEntry(
+        this.pool, audit, "tenant_domain.added", "tenant_domain", added.id, tenantId,
+        null, { domain: added.domain, verified_at: added.verified_at },
+      );
+    }
+    return added;
   }
   /** Sets the domain to verified. The caller checks the ownership of the domain before this call. */
-  verifyTenantDomain(tenantId: string, domain: string): Promise<TenantDomain> {
-    return tenantDomainService.verifyTenantDomain(this.pool, tenantId, domain);
+  async verifyTenantDomain(tenantId: string, domain: string, audit?: AuditContext): Promise<TenantDomain> {
+    const { domain: verified, changed } = await tenantDomainService.verifyTenantDomain(this.pool, tenantId, domain);
+    if (audit && changed) {
+      await auditService.createAuditEntry(
+        this.pool, audit, "tenant_domain.verified", "tenant_domain", verified.id, tenantId,
+        null, { domain: verified.domain, verified_at: verified.verified_at },
+      );
+    }
+    return verified;
   }
-  removeTenantDomain(tenantId: string, domain: string): Promise<void> {
-    return tenantDomainService.removeTenantDomain(this.pool, tenantId, domain);
+  async removeTenantDomain(tenantId: string, domain: string, audit?: AuditContext): Promise<void> {
+    const removed = await tenantDomainService.removeTenantDomain(this.pool, tenantId, domain);
+    if (audit) {
+      await auditService.createAuditEntry(
+        this.pool, audit, "tenant_domain.removed", "tenant_domain", removed.id, tenantId,
+        { domain: removed.domain, verified_at: removed.verified_at },
+      );
+    }
   }
   listTenantDomains(tenantId: string): Promise<TenantDomain[]> {
     return tenantDomainService.listTenantDomains(this.pool, tenantId);
