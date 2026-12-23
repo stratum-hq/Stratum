@@ -3,7 +3,6 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import Fastify from "fastify";
-import type { FastifyPluginCallback } from "fastify";
 import { Stratum } from "@stratum-hq/lib";
 import { StratumClient, expressMiddleware, fastifyPlugin, getTenantContext, hostResolver } from "@stratum-hq/sdk";
 import type { MiddlewareOptions } from "@stratum-hq/sdk";
@@ -428,9 +427,8 @@ describe("SDK against the real control plane (integration)", () => {
 
     const startFastify: Start = async (client, options) => {
       const server = Fastify();
-      // The structural types of fastifyPlugin do not match the types of register().
-      const plugin = fastifyPlugin as unknown as FastifyPluginCallback<{ client: StratumClient } & MiddlewareOptions>;
-      await server.register(plugin, { client, ...options });
+      // The typecheck of this file also checks that register() accepts fastifyPlugin.
+      await server.register(fastifyPlugin, { client, ...options });
       server.get("/", async (request) => ({
         tenant_id: (request as unknown as { tenant: ResolvedTenantContext }).tenant.tenant_id,
       }));

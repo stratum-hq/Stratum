@@ -22,7 +22,9 @@ function hostHeader(req: unknown): string | undefined {
  * @param client - The client that asks the control plane. It does not cache the answer.
  * @param options - `baseDomains` and `getHost`.
  * @returns A resolver that rejects when `getHost` throws or the control plane call fails.
- * A failure is never reported as an unknown host.
+ * A failure is never reported as an unknown host. For a failed call, the error is a plain
+ * `Error` without an HTTP status, and its `cause` is the error of the client. The fault is
+ * in the server, so a framework must not answer the request with 400, 401 or 403.
  */
 export function hostResolver(client: StratumClient, options: HostResolverOptions = {}): TenantResolver {
   const { baseDomains, getHost = hostHeader } = options;
@@ -30,8 +32,13 @@ export function hostResolver(client: StratumClient, options: HostResolverOptions
     async resolve(req: unknown): Promise<string | null> {
       const host = getHost(req);
       if (!host) return null;
-      const tenant = await client.resolveTenantByHost(host, { baseDomains });
-      return tenant?.id ?? null;
+      try {
+        const tenant = await client.resolveTenantByHost(host, { baseDomains });
+        return tenant?.id ?? null;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        throw new Error(`[stratum] hostResolver: the control plane call failed: ${message}`, { cause: err });
+      }
     },
   };
 }

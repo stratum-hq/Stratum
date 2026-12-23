@@ -163,7 +163,8 @@ An HTTP/2 request can carry the host in `:authority` and have no `Host` header. 
 - A suspended tenant resolves. The middleware then loads the context of the tenant and answers as in [Middleware responses](#middleware-responses).
 - The client does not cache the host lookup. Each request that reaches the resolver sends one request to the control plane.
 - If the control plane call fails, the middleware does not try the next resolver. Express calls `onError` and `next(err)`. Fastify calls `done(err)` and does not call `onError`.
-- The error of a failed call can have a `statusCode`, for example 401 for a rejected API key. Your error handler decides the response of the request.
+- A failed call gives a new `Error` whose message starts with `[stratum] hostResolver: the control plane call failed:`. It has no `statusCode`, so the default error handlers of Express and Fastify answer 500. This applies to a rejected API key, a timeout and an invalid base domain.
+- The error of the client, for example `UnauthorizedError` or `ValidationError`, is the `cause` of the new error. An error that `getHost` throws stays as it is.
 
 ## Framework integration
 

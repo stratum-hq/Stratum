@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import http from "node:http";
 import express from "express";
 import Fastify from "fastify";
@@ -8,7 +8,7 @@ import { expressMiddleware } from "../middleware/express.js";
 import { fastifyPlugin } from "../middleware/fastify.js";
 import { hostResolver } from "../index.js";
 import type { MiddlewareOptions } from "../types.js";
-import type { StratumClient } from "../client.js";
+import { StratumClient } from "../client.js";
 
 const HOST_TENANT = "11111111-1111-4111-8111-111111111111";
 const HEADER_TENANT = "22222222-2222-4222-8222-222222222222";
@@ -95,10 +95,17 @@ describe("hostResolver", () => {
     expect(resolveTenantByHost).not.toHaveBeenCalled();
   });
 
-  it("rejects with the error of the client", async () => {
+  it("rejects with a new error that has the error of the client as its cause", async () => {
     const { client, resolveTenantByHost } = makeClient();
-    resolveTenantByHost.mockRejectedValue(new TypeError("fetch failed"));
-    await expect(hostResolver(client).resolve({ headers: { host: "acme.example.app" } })).rejects.toThrow("fetch failed");
+    const cause = new TypeError("fetch failed");
+    resolveTenantByHost.mockRejectedValue(cause);
+    const err = await hostResolver(client)
+      .resolve({ headers: { host: "acme.example.app" } })
+      .then(() => null, (e: Error) => e);
+    expect(err?.message).toBe("[stratum] hostResolver: the control plane call failed: fetch failed");
+    expect(err?.cause).toBe(cause);
+    expect(err).not.toHaveProperty("statusCode");
+    expect(err).not.toHaveProperty("status");
   });
 });
 
@@ -229,5 +236,58 @@ describe.each([
     );
     expect(out.status).toBe(401);
     expect(resolveTenantByHost).not.toHaveBeenCalled();
+  });
+});
+
+const API_KEY = "sk_test_host_resolver_secret";
+
+describe("a failed host lookup on the default error handlers", () => {
+  // A stand-in control plane. The first label of the base domain selects the failure.
+  const controlPlane = http.createServer((req, res) => {
+    if (req.url?.includes("base_domain=unauthorized")) {
+      res.writeHead(401).end();
+    } else if (req.url?.includes("base_domain=invalid")) {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { code: "VALIDATION_ERROR", message: "Invalid base domain" } }));
+    }
+    // Each other request gets no answer, so the client times out.
+  });
+  let client: StratumClient;
+
+  beforeAll(async () => {
+    await new Promise<void>((resolve) => controlPlane.listen(0, "127.0.0.1", resolve));
+    const { port } = controlPlane.address() as AddressInfo;
+    client = new StratumClient({ controlPlaneUrl: `http://127.0.0.1:${port}`, apiKey: API_KEY, timeoutMs: 200 });
+  });
+
+  afterAll(() => {
+    controlPlane.closeAllConnections();
+    controlPlane.close();
+  });
+
+  const failures: [string, string, string][] = [
+    ["a rejected API key", "unauthorized.example", "UnauthorizedError"],
+    ["a timeout", "slow.example", "TimeoutError"],
+    ["an invalid base domain", "invalid.example", "ValidationError"],
+  ];
+
+  describe.each(failures)("with %s", (_name, base, causeName) => {
+    const options = (): MiddlewareOptions => ({ resolvers: [hostResolver(client, { baseDomains: [base] })] });
+
+    it("answers 500 in Express, and onError gets the cause", async () => {
+      const onError = vi.fn();
+      const out = await sendExpress(client, { ...options(), onError }, { host: "acme.example.app" });
+      expect(out.status).toBe(500);
+      const err = onError.mock.calls[0]?.[0] as Error;
+      expect(err.message).toMatch(/^\[stratum\] hostResolver: the control plane call failed: /);
+      expect(err.message).not.toContain(API_KEY);
+      expect((err.cause as Error).name).toBe(causeName);
+      expect((err.cause as Error).message).not.toContain(API_KEY);
+    });
+
+    it("answers 500 in Fastify", async () => {
+      const out = await sendFastify(client, options(), { host: "acme.example.app" });
+      expect(out.status).toBe(500);
+    });
   });
 });
