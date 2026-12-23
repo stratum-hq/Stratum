@@ -119,7 +119,7 @@ import {
 | 404 `REGION_NOT_FOUND` | `RegionNotFoundError` |
 | 404, any other code | `Error`, with the control plane's message |
 | 409 `REGION_IN_USE` | `RegionInUseError`, with the region ID in `details.region_id` |
-| 409 `REGION_NOT_ACTIVE` | `RegionNotActiveError`, with the region ID in `details.region_id`. Only `POST /api/v1/tenants/{id}/migrate-region` sends this code, and the SDK has no method for that route yet. |
+| 409 `REGION_NOT_ACTIVE` | `RegionNotActiveError`, with the region ID in `details.region_id`. `createTenant` throws it when the region of the new tenant is not active. |
 | 410 `TENANT_ARCHIVED` | `TenantArchivedError` |
 
 An API key that is scoped to a tenant gets `ForbiddenError` (403 `FORBIDDEN`) for a descendant that is suspended or archived, not `TenantSuspendedError` or `TenantArchivedError`. An API key without the `admin` scope gets `ForbiddenError` from an admin operation, for example `purgeTenant`.

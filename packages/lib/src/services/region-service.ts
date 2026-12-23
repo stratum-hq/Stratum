@@ -111,6 +111,20 @@ export async function deleteRegion(pool: pg.Pool, id: string): Promise<void> {
   });
 }
 
+/**
+ * Requires the region that a tenant is about to be assigned to to be active.
+ * FOR SHARE holds its status until commit, so a concurrent drain or delete waits.
+ */
+export async function assertRegionActive(client: pg.PoolClient, id: string): Promise<void> {
+  const res = await client.query<{ status: string }>(`SELECT status FROM regions WHERE id = $1 FOR SHARE`, [id]);
+  if (res.rows.length === 0) {
+    throw new RegionNotFoundError(id);
+  }
+  if (res.rows[0].status !== "active") {
+    throw new RegionNotActiveError(id);
+  }
+}
+
 export async function migrateRegion(pool: pg.Pool, tenantId: string, newRegionId: string): Promise<void> {
   return withTransaction(pool, async (client) => {
     // Verify tenant exists
@@ -119,14 +133,7 @@ export async function migrateRegion(pool: pg.Pool, tenantId: string, newRegionId
       throw new TenantNotFoundError(tenantId);
     }
 
-    // Verify target region exists and is active
-    const regionRes = await client.query(`SELECT id, status FROM regions WHERE id = $1`, [newRegionId]);
-    if (regionRes.rows.length === 0) {
-      throw new RegionNotFoundError(newRegionId);
-    }
-    if ((regionRes.rows[0] as { status: string }).status !== "active") {
-      throw new RegionNotActiveError(newRegionId);
-    }
+    await assertRegionActive(client, newRegionId);
 
     await client.query(
       `UPDATE tenants SET region_id = $2, updated_at = now() WHERE id = $1`,

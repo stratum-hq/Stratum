@@ -321,13 +321,13 @@ export class RegionInUseError extends StratumError {
 }
 
 /**
- * Raised when a tenant migrates to a region whose status is not `active`.
+ * Raised when a tenant is created in or migrates to a region whose status is not `active`.
  */
 export class RegionNotActiveError extends StratumError {
   constructor(regionId: string) {
     super(
       ErrorCode.REGION_NOT_ACTIVE,
-      `Cannot migrate to region ${regionId}: region is not active`,
+      `Cannot assign a tenant to region ${regionId}: region is not active`,
       409,
       { region_id: regionId },
     );

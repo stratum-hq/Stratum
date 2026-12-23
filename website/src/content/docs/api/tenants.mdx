@@ -281,8 +281,8 @@ Returns the full tenant context including resolved config and permissions.
 | `TENANT_HAS_CHILDREN` | 409 | Cannot archive tenant with active children |
 | `TENANT_CYCLE_DETECTED` | 409 | Move would create a cycle |
 | `TENANT_ALREADY_EXISTS` | 409 | Slug already exists |
-| `REGION_NOT_FOUND` | 404 | The target region of `migrate-region` does not exist |
-| `REGION_NOT_ACTIVE` | 409 | The target region of `migrate-region` is not active |
+| `REGION_NOT_FOUND` | 404 | The region of a new tenant, or the target region of `migrate-region`, does not exist |
+| `REGION_NOT_ACTIVE` | 409 | The region of a new tenant, or the target region of `migrate-region`, is not active |
 | `VALIDATION_ERROR` | 400 | Invalid request body |
 
 All errors follow this format:

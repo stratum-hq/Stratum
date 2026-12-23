@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
-import { RegionInUseError, Stratum } from "@stratum-hq/lib";
+import { RegionInUseError, RegionNotActiveError, Stratum } from "@stratum-hq/lib";
 import type { AuditContext } from "@stratum-hq/core";
 import {
   getPool,
@@ -221,6 +221,34 @@ describe("region service against real Postgres (integration)", () => {
     await expect(stratum.migrateRegion(tenant.id, region.id)).rejects.toThrow(
       /region is not active/i,
     );
+  });
+
+  it.each(["draining", "inactive"] as const)("creates no tenant in a region that is %s", async (status) => {
+    const region = await stratum.createRegion({ display_name: "Closed", slug: uniqueSlug("closed"), status });
+    const slug = uniqueSlug("ct");
+    const input = { name: "T", slug, region_id: region.id };
+
+    await expect(stratum.createTenant(input)).rejects.toThrow(RegionNotActiveError);
+    const batch = await stratum.batchCreateTenants([input]);
+    expect(batch.created).toEqual([]);
+    expect(batch.errors).toEqual([{ index: 0, slug, error: expect.stringMatching(/region is not active/) }]);
+    await expect(stratum.getTenantBySlug(slug)).rejects.toThrow(/tenant not found/i);
+  });
+
+  it("refuses a child that inherits a draining region, unless the caller names an active one", async () => {
+    const draining = await stratum.createRegion({ display_name: "Old", slug: uniqueSlug("old") });
+    const active = await stratum.createRegion({ display_name: "New", slug: uniqueSlug("new") });
+    const parent = await stratum.createTenant({ name: "P", slug: uniqueSlug("p"), region_id: draining.id });
+    await stratum.updateRegion(draining.id, { status: "draining" });
+    const child = () => ({ name: "C", slug: uniqueSlug("c"), parent_id: parent.id });
+
+    await expect(stratum.createTenant(child())).rejects.toThrow(RegionNotActiveError);
+    expect((await stratum.batchCreateTenants([child()])).errors[0].error).toMatch(/region is not active/);
+
+    const named = await stratum.createTenant({ ...child(), region_id: active.id });
+    expect(named.region_id).toBe(active.id);
+    const batch = await stratum.batchCreateTenants([{ ...child(), region_id: active.id }]);
+    expect(batch.created[0].region_id).toBe(active.id);
   });
 
   it("migrateRegion throws when the tenant or the region is unknown", async () => {
