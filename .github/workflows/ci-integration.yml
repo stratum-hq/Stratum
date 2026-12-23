@@ -11,9 +11,15 @@ permissions:
 jobs:
   integration:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      # A failure on one server version must not hide the results of the others.
+      fail-fast: false
+      matrix:
+        postgres: ["16", "18", "19"]
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:${{ matrix.postgres }}-alpine
         env:
           POSTGRES_USER: stratum_test
           POSTGRES_PASSWORD: stratum_test
@@ -28,7 +34,7 @@ jobs:
       # The generated MySQL and MongoDB presets of @stratum-hq/create run their
       # isolation tests against these servers.
       mysql:
-        image: mysql:8
+        image: mysql:8.4
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
         ports:
@@ -39,7 +45,7 @@ jobs:
           --health-timeout 3s
           --health-retries 20
       mongodb:
-        image: mongo:7
+        image: mongo:8
         ports:
           - 27017:27017
         options: >-
@@ -52,6 +58,14 @@ jobs:
       DATABASE_URL: postgresql://stratum_test:stratum_test@localhost:5433/stratum_test
 
     steps:
+      - name: Print the server versions
+        run: |
+          postgres=$(docker exec ${{ job.services.postgres.id }} psql -U stratum_test -d stratum_test -Atc 'SHOW server_version')
+          echo "PostgreSQL server version: $postgres"
+          mysql=$(docker exec ${{ job.services.mysql.id }} mysql -uroot -N -e 'SELECT VERSION()')
+          echo "MySQL server version: $mysql"
+          mongodb=$(docker exec ${{ job.services.mongodb.id }} mongosh --quiet --eval 'db.version()')
+          echo "MongoDB server version: $mongodb"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
