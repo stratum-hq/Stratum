@@ -37,6 +37,40 @@ describe("init", () => {
   const exists = (rel: string) => fs.existsSync(path.join(outDir, rel));
   const output = () => logSpy.mock.calls.flat().join("\n");
 
+  // `next build` fails on the generated lib/stratum.ts without this setting.
+  const NEXTJS_SETTING =
+    'serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"]';
+
+  /** Run init with the given answers to the framework and integration questions. */
+  async function initWith(framework: number, integration: number): Promise<void> {
+    (select as Mock)
+      .mockResolvedValueOnce(framework)
+      .mockResolvedValueOnce(integration)
+      .mockResolvedValueOnce(0); // database: pg
+    (confirm as Mock).mockResolvedValue(true);
+    await init({ out: outDir });
+  }
+
+  it("tells a Next.js project with the direct library to set serverExternalPackages", async () => {
+    await initWith(2, 0); // Next.js, lib
+
+    expect(output()).toContain(NEXTJS_SETTING);
+    expect(output()).toContain("https://docs.stratum-hq.org/packages/lib/#nextjs");
+    expect(output()).toContain("3. Add this to the next.config file");
+    expect(output()).toContain("4. Check the generated files");
+    expect(fs.readdirSync(outDir).filter((f) => f.startsWith("next.config"))).toEqual([]);
+  });
+
+  it.each([
+    ["Next.js with the SDK", 2, 1],
+    ["Express with the direct library", 0, 0],
+  ])("prints no next.config step for %s", async (_name, framework, integration) => {
+    await initWith(framework, integration);
+
+    expect(output()).not.toContain("serverExternalPackages");
+    expect(output()).toContain("3. Check the generated files");
+  });
+
   it("generates express + direct-library files from interactive answers", async () => {
     // no package.json in detectDir -> nothing detected, so all three selects run
     (select as Mock)

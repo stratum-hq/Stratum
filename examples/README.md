@@ -12,7 +12,7 @@ Each example is self-contained. Install dependencies and run from inside its dir
 | [`flat-tenancy.ts`](./flat-tenancy.ts) | SaaS flat-tenancy with `createOrganization` / `listOrganizations`, with no parent/child hierarchy |
 | [`with-express/`](./with-express/) | Express API with `@stratum-hq/sdk` middleware; tenant context resolved per request from a verified JWT claim |
 | [`with-hono/`](./with-hono/) | Hono API with Hono's JWT middleware and `@stratum-hq/hono`; tenant resolved from a verified JWT claim |
-| [`with-nextjs/`](./with-nextjs/) | Next.js 15 App Router; Middleware resolves tenants from a verified JWT or the subdomain, Server Components call Stratum directly |
+| [`with-nextjs/`](./with-nextjs/) | Next.js 16 App Router; `proxy.ts` resolves tenants from a verified JWT or the subdomain, Server Components call Stratum directly |
 | [`with-better-auth/`](./with-better-auth/) | Better Auth organization plugin; one organization is one tenant, taken from the active organization of the session |
 
 ## Prerequisites
