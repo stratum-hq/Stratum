@@ -36,5 +36,8 @@ export function secretEnvLines(): string {
 #     a different HMAC secret no longer matches the API keys hashed with it.
 STRATUM_ENCRYPTION_KEY=${encryptionKey}
 STRATUM_HKDF_SALT=${hkdfSalt}
-STRATUM_API_KEY_HMAC_SECRET=${hmacSecret}`;
+STRATUM_API_KEY_HMAC_SECRET=${hmacSecret}
+# The control plane then refuses API keys with a legacy SHA-256 hash, as 2.0
+# does. In your own code, pass allowLegacyKeyHashes: false to new Stratum().
+STRATUM_ALLOW_LEGACY_KEY_HASHES=false`;
 }

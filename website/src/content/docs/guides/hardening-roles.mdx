@@ -171,7 +171,7 @@ const stratum = new Stratum({ adminPool, pool, enforceRls: true });
 await stratum.initialize();
 ```
 
-Every library query and `autoMigrate` run on `adminPool`, and the library sets no `app.bypass_rls` there. Your application keeps using `pool` for its own queries, with the tenant context. `initialize()` checks both logins against the role model and warns about each problem; with `enforceRls: true`, a problem with the application login throws. In 1.8 the role-model checks of the control plane and of `stratum doctor` only warn; refusing to start in production when the role model is not in place is planned for 1.9 or 2.0. Without `adminPool`, Stratum logs a one-time deprecation warning and keeps the legacy path. `adminPool` becomes required in 2.0.
+Every library query and `autoMigrate` run on `adminPool`, and the library sets no `app.bypass_rls` there. Your application keeps using `pool` for its own queries, with the tenant context. `initialize()` checks both logins against the role model and warns about each problem; with `enforceRls: true`, a problem with the application login throws. In 1.8 the role-model checks of the control plane and of `stratum doctor` only warn; refusing to start in production when the role model is not in place is planned for 1.9 or 2.0. Without `adminPool`, Stratum emits one `STRATUM_NO_ADMIN_POOL` [deprecation warning](/guides/deprecations/) per process and keeps the legacy path. `adminPool` becomes required in 2.0.
 
 `inspectRoleModel({ appPool, adminPool })` returns the same checks as data, without logging, for your own health checks.
 

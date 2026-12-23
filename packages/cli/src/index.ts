@@ -2,6 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { warnUnsupportedNode } from "@stratum-hq/core";
 import { parseArgs } from "./utils/args.js";
 import { printHelp } from "./commands/help.js";
 import { init } from "./commands/init.js";
@@ -24,6 +25,8 @@ function getVersion(): string {
 }
 
 async function main(): Promise<void> {
+  // The warning goes to stderr, because callers parse stdout.
+  warnUnsupportedNode();
   const argv = process.argv.slice(2);
 
   // Handle top-level flags before parsing

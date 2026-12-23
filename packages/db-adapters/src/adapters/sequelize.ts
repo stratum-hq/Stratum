@@ -1,3 +1,4 @@
+import { warnDeprecated } from "@stratum-hq/core";
 import { BaseAdapter } from "../base-adapter.js";
 import pg from "pg";
 
@@ -25,9 +26,20 @@ function inTurn<T>(transaction: object, fn: () => Promise<T>): Promise<T> {
   return result;
 }
 
+/**
+ * @deprecated Removed in 2.0. Use a Sequelize transaction that sets the tenant,
+ * as `@stratum-hq/create` generates it.
+ */
 export class SequelizeAdapter extends BaseAdapter {
   constructor(pool: pg.Pool) {
     super(pool);
+    // sequelizeWithTenantScope creates an adapter, so the two share this warning.
+    warnDeprecated(
+      "STRATUM_SEQUELIZE_ADAPTER",
+      "SequelizeAdapter and sequelizeWithTenantScope are deprecated and will be removed in 2.0. " +
+        "Run each query in a Sequelize transaction that first calls " +
+        "set_config('app.current_tenant_id', ..., true), as @stratum-hq/create generates it.",
+    );
   }
 
   /**
@@ -77,7 +89,11 @@ export class SequelizeAdapter extends BaseAdapter {
   }
 }
 
-// Convenience function matching PrismaAdapter's withTenant API shape.
+/**
+ * Wraps a Sequelize instance, as `SequelizeAdapter.withTenantScope` does.
+ *
+ * @deprecated Removed in 2.0. See {@link SequelizeAdapter}.
+ */
 export function withTenantScope(
   sequelize: SequelizeLike,
   contextFn: () => string,

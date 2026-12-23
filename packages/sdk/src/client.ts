@@ -1,4 +1,5 @@
 import {
+  warnDeprecated,
   ErrorCode,
   ForbiddenError,
   RegionInUseError,
@@ -278,6 +279,11 @@ export class StratumClient {
    * a soft delete, or `purgeTenant` for an irreversible hard delete.
    */
   async deleteTenant(tenantId: string): Promise<void> {
+    warnDeprecated(
+      "STRATUM_DELETE_TENANT",
+      "deleteTenant is deprecated and will be removed in 2.0. Use archiveTenant for a soft delete, " +
+        "or purgeTenant for a permanent removal.",
+    );
     await this.fetch<void>(`/api/v1/tenants/${pathSegment(tenantId)}`, {
       method: "DELETE",
     });

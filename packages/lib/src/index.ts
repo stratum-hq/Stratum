@@ -1,3 +1,7 @@
+import { warnUnsupportedNode } from "@stratum-hq/core";
+
+warnUnsupportedNode();
+
 export { Stratum, type StratumOptions } from "./stratum.js";
 export { migrate, is20Schema, type MigrateOptions } from "./migrate.js";
 export {

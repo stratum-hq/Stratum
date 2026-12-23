@@ -29,6 +29,7 @@ export function createMockStratum(): Stratum {
     listTenants: vi.fn(),
     updateTenant: vi.fn(),
     deleteTenant: vi.fn(),
+    archiveTenantAsDeleted: vi.fn(),
     batchCreateTenants: vi.fn(),
     moveTenant: vi.fn(),
     getAncestors: vi.fn(),

@@ -389,6 +389,9 @@ services:
       STRATUM_ENCRYPTION_KEY:
       STRATUM_HKDF_SALT:
       STRATUM_API_KEY_HMAC_SECRET:
+      # A new database has no API key with a legacy SHA-256 hash, so refuse
+      # them, as 2.0 does.
+      STRATUM_ALLOW_LEGACY_KEY_HASHES: \${STRATUM_ALLOW_LEGACY_KEY_HASHES:-false}
     ports:
       - "127.0.0.1:3001:3001"
 
