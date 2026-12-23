@@ -30,7 +30,6 @@ beforeAll(async () => {
   await su.query(`CREATE ROLE "${APP}" LOGIN NOSUPERUSER NOBYPASSRLS`);
   await su.query(`CREATE DATABASE "${DB}"`);
   pool = new pg.Pool({ connectionString: urlFor({ database: DB }), max: 2, options: OPTION });
-  await pool.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS ltree`);
   // As PostgreSQL 14 and earlier start: PUBLIC may create objects in public.
   await pool.query("GRANT CREATE ON SCHEMA public TO PUBLIC");
   await migrate({ pool, controlRole: CONTROL });
@@ -44,9 +43,8 @@ afterAll(async () => {
   await su.end();
 });
 
-describe("the functions of migration 032", () => {
+describe("the Stratum functions", () => {
   it.each([
-    "stratum_legacy_bypass",
     "stratum_subtree_tenant_ids",
     "refuse_tenant_parent_cycle",
     "refuse_tenant_tree_column_change",
