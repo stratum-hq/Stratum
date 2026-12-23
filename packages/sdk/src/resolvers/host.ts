@@ -36,8 +36,8 @@ export function hostResolver(client: StratumClient, options: HostResolverOptions
         const tenant = await client.resolveTenantByHost(host, { baseDomains });
         return tenant?.id ?? null;
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        throw new Error(`[stratum] hostResolver: the control plane call failed: ${message}`, { cause: err });
+        // The message is constant, because an error handler can send it to the end user.
+        throw new Error("[stratum] hostResolver: the control plane call failed", { cause: err });
       }
     },
   };

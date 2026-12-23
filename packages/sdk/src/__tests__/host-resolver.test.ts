@@ -102,7 +102,7 @@ describe("hostResolver", () => {
     const err = await hostResolver(client)
       .resolve({ headers: { host: "acme.example.app" } })
       .then(() => null, (e: Error) => e);
-    expect(err?.message).toBe("[stratum] hostResolver: the control plane call failed: fetch failed");
+    expect(err?.message).toBe("[stratum] hostResolver: the control plane call failed");
     expect(err?.cause).toBe(cause);
     expect(err).not.toHaveProperty("statusCode");
     expect(err).not.toHaveProperty("status");
@@ -112,6 +112,8 @@ describe("hostResolver", () => {
 interface Outcome {
   status: number;
   tenantId?: string;
+  /** The response body of a request that did not succeed. */
+  body?: string;
 }
 
 /** Send one request to a real server with the middleware, and return the outcome. */
@@ -119,7 +121,7 @@ type Send = (client: StratumClient, options: MiddlewareOptions, headers: Record<
 
 const sendExpress: Send = async (client, options, headers) => {
   const app = express();
-  app.set("env", "test");
+  app.set("env", process.env.NODE_ENV);
   app.use(expressMiddleware(client, options));
   app.get("/", (req, res) => {
     res.json({ tenant_id: (req as unknown as { tenant: ResolvedTenantContext }).tenant.tenant_id });
@@ -157,7 +159,7 @@ function get(port: number, headers: Record<string, string>): Promise<Outcome> {
         res.on("data", (chunk) => (text += chunk));
         res.on("end", () => {
           const status = res.statusCode ?? 0;
-          resolve({ status, tenantId: status === 200 ? (JSON.parse(text) as { tenant_id: string }).tenant_id : undefined });
+          resolve(status === 200 ? { status, tenantId: (JSON.parse(text) as { tenant_id: string }).tenant_id } : { status, body: text });
         });
       })
       .on("error", reject);
@@ -258,9 +260,14 @@ describe("a failed host lookup on the default error handlers", () => {
     await new Promise<void>((resolve) => controlPlane.listen(0, "127.0.0.1", resolve));
     const { port } = controlPlane.address() as AddressInfo;
     client = new StratumClient({ controlPlaneUrl: `http://127.0.0.1:${port}`, apiKey: API_KEY, timeoutMs: 200 });
+    // The default error handler of Express hides the error from the response only in production.
+    vi.stubEnv("NODE_ENV", "production");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
   });
 
   afterAll(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
     controlPlane.closeAllConnections();
     controlPlane.close();
   });
@@ -274,20 +281,33 @@ describe("a failed host lookup on the default error handlers", () => {
   describe.each(failures)("with %s", (_name, base, causeName) => {
     const options = (): MiddlewareOptions => ({ resolvers: [hostResolver(client, { baseDomains: [base] })] });
 
+    /** Return the error that the client gave to the resolver in the last call. */
+    const clientError = (lookup: { mock: { results: { value: unknown }[] } }) =>
+      (lookup.mock.results.at(-1)?.value as Promise<unknown>).then(
+        () => null,
+        (err: Error) => err,
+      );
+
     it("answers 500 in Express, and onError gets the cause", async () => {
+      const lookup = vi.spyOn(client, "resolveTenantByHost");
       const onError = vi.fn();
       const out = await sendExpress(client, { ...options(), onError }, { host: "acme.example.app" });
       expect(out.status).toBe(500);
       const err = onError.mock.calls[0]?.[0] as Error;
-      expect(err.message).toMatch(/^\[stratum\] hostResolver: the control plane call failed: /);
-      expect(err.message).not.toContain(API_KEY);
-      expect((err.cause as Error).name).toBe(causeName);
-      expect((err.cause as Error).message).not.toContain(API_KEY);
+      const cause = await clientError(lookup);
+      expect(cause?.name).toBe(causeName);
+      expect(err.cause).toBe(cause);
+      expect(err.message).toBe("[stratum] hostResolver: the control plane call failed");
+      expect(out.body).not.toContain(cause?.message);
+      expect(out.body).not.toContain(API_KEY);
     });
 
-    it("answers 500 in Fastify", async () => {
+    it("answers 500 in Fastify without the text of the cause", async () => {
+      const lookup = vi.spyOn(client, "resolveTenantByHost");
       const out = await sendFastify(client, options(), { host: "acme.example.app" });
       expect(out.status).toBe(500);
+      expect(out.body).not.toContain((await clientError(lookup))?.message);
+      expect(out.body).not.toContain(API_KEY);
     });
   });
 });
