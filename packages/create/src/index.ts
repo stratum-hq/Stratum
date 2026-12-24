@@ -208,12 +208,7 @@ volumes:
 function generateInitSql(projectName: string): string {
   const dbName = databaseName(projectName, "postgres");
   return `-- Initialize ${projectName} database
--- Enable required extensions for Stratum multi-tenancy
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "ltree";
-
--- The ltree extension enables hierarchical tenant trees
--- uuid-ossp provides uuid_generate_v4() for tenant IDs
+-- Stratum needs no PostgreSQL extension.
 COMMENT ON DATABASE "${dbName}" IS 'Multi-tenant database for ${projectName}';
 ${postgresAppRoleSql(dbName)}`;
 }
@@ -301,7 +296,7 @@ npm run dev
 ${projectName}/
 ├── src/              # Application source
 ├── docker-compose.yml
-├── init.sql          # DB extensions (uuid-ossp, ltree)
+├── init.sql          # Database setup
 ├── .env.example
 ${template === "nextjs" ? "" : "├── tsconfig.json\n"}└── package.json
 \`\`\`
@@ -341,7 +336,7 @@ export function createProject(
   // docker-compose.yml
   writeFile(path.join(targetDir, "docker-compose.yml"), generateDockerCompose(projectName));
 
-  // init.sql (DB extensions)
+  // init.sql (database setup)
   writeFile(path.join(targetDir, "init.sql"), generateInitSql(projectName));
 
   // .env.example

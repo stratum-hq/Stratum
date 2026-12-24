@@ -359,8 +359,7 @@ export async function deleteAbacPolicy(
 
     // Cascade: delete from all descendants. Match descendants by the stable,
     // ID-based ancestry_path so revocation reaches all current descendants
-    // regardless of any slug rename. ancestry_ltree is derived from slugs and
-    // must not scope revocation. A prefix match lets
+    // regardless of any slug rename. A prefix match lets
     // idx_tenant_ancestry_path_prefix (028) serve the query.
     await lockTree(client, "shared");
     const tenantRes = await client.query<{ ancestry_path: string }>(

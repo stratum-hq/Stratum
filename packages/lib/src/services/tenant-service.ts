@@ -776,10 +776,9 @@ export async function getDescendants(
     }
 
     // Match descendants by the stable, ID-based ancestry_path so the subtree
-    // query reaches all current descendants regardless of any slug rename.
-    // ancestry_ltree is derived from slugs and must not scope this isolation
-    // boundary. A prefix match lets idx_tenant_ancestry_path_prefix (028) serve
-    // the query. Filter to active rows unless the caller opts into the full subtree.
+    // query reaches all current descendants regardless of any slug rename. A
+    // prefix match lets idx_tenant_ancestry_path_prefix (028) serve the query.
+    // Filter to active rows unless the caller opts into the full subtree.
     const subtreePath = appendToPath(existsRes.rows[0].ancestry_path, id);
     const res = await client.query<TenantNode>(
       `SELECT * FROM tenants

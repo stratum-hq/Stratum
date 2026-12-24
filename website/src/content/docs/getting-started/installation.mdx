@@ -8,7 +8,7 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 ## Prerequisites
 
 - **Node.js** >= 20
-- **PostgreSQL** 16+ (with `uuid-ossp` and `ltree` extensions). Stratum's own tables live here even when your application data is in MongoDB or MySQL.
+- **PostgreSQL** 16+. Stratum's own tables live here even when your application data is in MongoDB or MySQL. Stratum needs no PostgreSQL extension, and no superuser for one.
 - **npm** >= 10
 - **MongoDB** 6.0+, only for `@stratum-hq/mongodb`. Its `watchDeletes` option needs a replica set or a sharded cluster; see [MongoDB](/guides/mongodb/#change-streams-and-delete-events).
 - **MySQL** 8, only for `@stratum-hq/mysql`
@@ -82,7 +82,7 @@ npx @stratum-hq/cli init
 
 ### Option A: Docker (recommended)
 
-The fastest way to get PostgreSQL running with the required extensions:
+The fastest way to get PostgreSQL running:
 
 ```bash
 docker run -d \
@@ -92,13 +92,6 @@ docker run -d \
   -e POSTGRES_DB=stratum \
   -p 127.0.0.1:5432:5432 \
   postgres:16
-```
-
-Then enable extensions:
-
-```sql
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "ltree";
 ```
 
 ### Option B: local PostgreSQL
@@ -114,13 +107,6 @@ sudo apt install postgresql-16
 sudo -u postgres createdb stratum
 ```
 
-Enable extensions in your database:
-
-```sql
-psql -d stratum -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp";'
-psql -d stratum -c 'CREATE EXTENSION IF NOT EXISTS "ltree";'
-```
-
 ### Option C: Docker Compose (full stack)
 
 If you cloned the Stratum repository, use the included `docker-compose.yml`:
@@ -129,7 +115,7 @@ If you cloned the Stratum repository, use the included `docker-compose.yml`:
 docker compose up db -d
 ```
 
-This starts PostgreSQL 16 with all extensions pre-configured and creates three roles: `stratum_app` for the application, `stratum_admin` for the control plane's migrations and cross-tenant work, and the NOLOGIN control role `stratum_control`. See [Hardening: separate admin and app roles](/guides/hardening-roles/).
+This starts PostgreSQL 16 and creates three roles: `stratum_app` for the application, `stratum_admin` for the control plane's migrations and cross-tenant work, and the NOLOGIN control role `stratum_control`. See [Hardening: separate admin and app roles](/guides/hardening-roles/).
 
 The roles are created only when the database volume is created. If your volume is from before 1.8, recreate it with `docker compose down -v` (this deletes its data), or start the stack with `DATABASE_ADMIN_URL=` to keep the single-pool mode.
 

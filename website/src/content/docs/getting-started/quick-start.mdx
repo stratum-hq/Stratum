@@ -22,7 +22,7 @@ npm install @stratum-hq/lib pg
 <Tabs>
   <TabItem label="Docker Compose (recommended)">
     If you cloned the Stratum repo, one command gives you a ready-to-use
-    database with `uuid-ossp` and `ltree` pre-loaded:
+    database:
 
     ```bash
     docker compose up db -d
@@ -38,21 +38,9 @@ npm install @stratum-hq/lib pg
       -e POSTGRES_DB=stratum \
       -p 127.0.0.1:5432:5432 postgres:16
     ```
-
-    Then enable extensions:
-
-    ```sql
-    CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-    CREATE EXTENSION IF NOT EXISTS "ltree";
-    ```
   </TabItem>
   <TabItem label="Existing PostgreSQL">
-    Enable the required extensions in your database:
-
-    ```sql
-    CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-    CREATE EXTENSION IF NOT EXISTS "ltree";
-    ```
+    Stratum needs PostgreSQL 16 or later and no extension. Use the connection string of your database.
   </TabItem>
 </Tabs>
 

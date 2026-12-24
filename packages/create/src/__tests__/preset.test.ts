@@ -112,8 +112,7 @@ describe("createPresetProject", () => {
     expect(docker).toContain("postgres:16-alpine");
 
     const sql = fs.readFileSync(path.join(projectDir, "init.sql"), "utf8");
-    expect(sql).toContain("uuid-ossp");
-    expect(sql).toContain("ltree");
+    expect(sql).not.toContain("CREATE EXTENSION");
     expect(sql).toContain("Row-Level Security");
   });
 

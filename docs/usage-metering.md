@@ -64,7 +64,7 @@ Metrics with no matching events are absent.
 
 ```sql
 CREATE TABLE usage_events (
-  id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id       UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   metric          TEXT NOT NULL,
   quantity        BIGINT NOT NULL DEFAULT 1 CHECK (quantity >= 0),

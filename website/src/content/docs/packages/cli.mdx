@@ -316,7 +316,7 @@ Generates:
 Generates:
 
 - `docker-compose.stratum.yml`: PostgreSQL + control plane services. The control plane connects as the application login (`DATABASE_URL`) and the admin login (`DATABASE_ADMIN_URL`), and receives `STRATUM_ENCRYPTION_KEY`, `STRATUM_HKDF_SALT` and `STRATUM_API_KEY_HMAC_SECRET` from your environment when they are set.
-- `stratum-init-db.sql`: runs once, as the bootstrap superuser, when the database volume is created. It runs the same statements as `docker/init-db.sql` in the Stratum repository: it creates the extensions and the roles of [the role model](/guides/hardening-roles/):
+- `stratum-init-db.sql`: runs once, as the bootstrap superuser, when the database volume is created. It runs the same statements as `docker/init-db.sql` in the Stratum repository: it creates the roles of [the role model](/guides/hardening-roles/):
   - `stratum_control`: the NOLOGIN control role.
   - `stratum_admin`: the admin login, a member of `stratum_control`, neither superuser nor `BYPASSRLS`. It runs the migrations and owns the Stratum tables.
   - `stratum_app`: the application login, without `BYPASSRLS`, with no privilege on the Stratum tables. It can create its own tables.

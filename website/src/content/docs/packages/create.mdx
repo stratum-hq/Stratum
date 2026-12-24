@@ -14,7 +14,7 @@ npx @stratum-hq/create my-app
 This creates a `my-app/` directory with:
 
 - `package.json` with `@stratum-hq/lib`, `pg`, `jose`, and your chosen framework
-- `docker-compose.yml` with PostgreSQL 16 and pre-loaded extensions (ltree, uuid-ossp)
+- `docker-compose.yml` with PostgreSQL 16
 - `.env.example` with `DATABASE_URL` and other defaults
 - A starter server file with tenant middleware that takes the tenant from a verified JWT
 - `README.md` with getting-started instructions
@@ -144,8 +144,8 @@ Generated servers (the Express and Fastify templates, and the Express, Fastify, 
 ```
 my-app/
   package.json          # Dependencies + scripts
-  docker-compose.yml    # PostgreSQL 16 with extensions
-  init.sql              # CREATE EXTENSION uuid-ossp, ltree
+  docker-compose.yml    # PostgreSQL 16
+  init.sql              # Database setup
   .env.example          # DATABASE_URL, JWT_SECRET
   .gitignore            # Ignores node_modules, .env and .env.*, build output and logs; keeps .env.example
   tsconfig.json         # Compiles src/ to dist/ (express and fastify)
