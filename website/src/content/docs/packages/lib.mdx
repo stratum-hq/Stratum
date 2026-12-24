@@ -91,7 +91,7 @@ const stratum = new Stratum({
   pool: pgPool,              // Required: pg.Pool of the application login; initialize() checks it
   adminPool: adminPgPool,    // Required: pg.Pool of the admin login, a member of the control role
   controlRole: "stratum_control", // Optional: the control role (default: the database's, else stratum_control)
-  allowLegacyKeyHashes: true, // Optional: accept SHA-256 API key hashes while an HMAC secret is set (default: true in 1.x)
+  allowLegacyKeyHashes: false, // Optional: accept SHA-256 API key hashes while an HMAC secret is set (default: false)
   keyPrefix: "sk_live_",     // Optional: API key prefix (default: "sk_live_")
   logger: myLogger,          // Optional: StratumLogger (default: defaultLogger)
   autoMigrate: false,        // Optional: run migrations on initialize() (default: false)
@@ -353,6 +353,8 @@ stratum.exportTenantData(tenantId): Promise<Record<string, unknown>>
 stratum.purgeTenant(tenantId, audit?): Promise<void>
 stratum.purgeExpiredData(retentionDays?): Promise<{ deleted_count: number }>
 ```
+
+`purgeTenant` throws `TenantNotFoundError` (code `TENANT_NOT_FOUND`, HTTP 404) when no tenant has the ID, and changes nothing. A second purge of the same tenant gets this error.
 
 ### Regions
 

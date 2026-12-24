@@ -67,11 +67,6 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   // The library runs on the admin login, as the control role of migration 032.
   const adminPool = getAdminPool();
-  if (!adminPool) {
-    throw new Error(
-      "DATABASE_ADMIN_URL is required since 2.0: the URL of a login that is a member of the control role.",
-    );
-  }
   const stratum = new Stratum({
     pool: getPool(),
     adminPool,

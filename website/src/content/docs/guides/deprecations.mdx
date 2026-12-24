@@ -27,10 +27,11 @@ The files that `stratum init`, `stratum scaffold docker` and `stratum scaffold e
 
 ## What 2.0 does instead
 
-2.0 does not emit two of these warnings, because the change is made:
+2.0 does not emit three of these warnings, because the change is made:
 
 - `new Stratum()` without `adminPool` throws an error.
 - `@stratum-hq/db-adapters` has no `withRlsBypass`.
+- `allowLegacyKeyHashes` defaults to `false`. While `STRATUM_API_KEY_HMAC_SECRET` is set, a key that has a legacy hash does not authenticate. A process logs one warning for the first such key.
 
 ## APIs that emit no warning
 

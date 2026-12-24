@@ -1,5 +1,5 @@
 ---
-"@stratum-hq/control-plane": minor
+"@stratum-hq/control-plane": major
 "@stratum-hq/test-utils": patch
 ---
 

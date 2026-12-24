@@ -3,8 +3,8 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 /** The server's startup output names each step once. */
 vi.mock("@stratum-hq/lib", () => ({ migrate: vi.fn(async () => {}) }));
 vi.mock("../db/connection.js", () => ({
-  getPool: () => ({}),
-  getAdminPool: () => undefined,
+  getPool: () => ({ query: async () => ({ rows: [{ me: "app" }] }) }),
+  getAdminPool: () => ({ query: async () => ({ rows: [{ me: "admin" }] }) }),
   closePool: async () => {},
 }));
 const listen = vi.hoisted(() => vi.fn(async () => "http://0.0.0.0:3001"));

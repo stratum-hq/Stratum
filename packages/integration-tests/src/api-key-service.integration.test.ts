@@ -263,7 +263,7 @@ describe("API key service (integration)", () => {
   });
 
   describe("legacy SHA-256 hashes once an HMAC secret is set", () => {
-    it("by default, validates a SHA-256 key, upgrades its stored hash to HMAC, and warns at most once per process", async () => {
+    it("with the option set to true, validates a SHA-256 key, upgrades its stored hash to HMAC, and warns at most once per process", async () => {
       const tenant = await makeTenant("apikey_upgrade");
       const created = await stratum.createApiKey(tenant.id, "legacy");
       const second = await stratum.createApiKey(tenant.id, "legacy2");
@@ -272,7 +272,7 @@ describe("API key service (integration)", () => {
       process.env[HMAC_SECRET_ENV] = "upgrade-secret";
       const warnings: string[] = [];
       const logger = { ...noopLogger, warn: (msg: string) => warnings.push(msg) };
-      const legacy = new Stratum({ pool: getAppPool(), adminPool: getAdminPool(), logger });
+      const legacy = new Stratum({ pool: getAppPool(), adminPool: getAdminPool(), allowLegacyKeyHashes: true, logger });
       const result = await legacy.validateApiKey(created.plaintext_key);
       expect(result).not.toBeNull();
       expect(result!.key_id).toBe(created.id);

@@ -41,7 +41,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "clean": "rm -rf dist",
-    "migrate": "tsx src/db/migrate.ts"
+    "migrate": "tsx src/db/migrate-command.ts"
   },
   "publishConfig": {
     "access": "public",

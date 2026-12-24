@@ -322,7 +322,8 @@ export class StratumClient {
    *
    * @param tenantId - The id of the tenant to purge. The tenant must have no children.
    * @returns A promise that rejects when the control plane refuses the purge, for example
-   * because the tenant has children, or with `ForbiddenError` because the API key does not
+   * because the tenant has children, with `TenantNotFoundError` because no tenant has the id,
+   * or with `ForbiddenError` because the API key does not
    * have the `admin` scope. A rejection with a `TimeoutError` does not mean that the purge
    * failed: the control plane can complete it after the client stops waiting. Call
    * `getTenant` to find out whether the tenant still exists.

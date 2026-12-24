@@ -1,5 +1,5 @@
 import pg from "pg";
-import { ErrorCode, StratumError, type TenantNode } from "@stratum-hq/core";
+import { ErrorCode, StratumError, TenantNotFoundError, type TenantNode } from "@stratum-hq/core";
 import { dropSchema, dropDatabase } from "@stratum-hq/db-adapters";
 import { withClient, withTransaction } from "../pool-helpers.js";
 
@@ -70,8 +70,8 @@ async function assertNoChildren(client: pg.PoolClient, tenantId: string): Promis
  * may have failed because something else already held the name. The storage
  * name is derived by the same db-adapters helpers provisioning uses.
  */
-function ownsStorage(tenant: TenantStorage | undefined, strategy: TenantNode["isolation_strategy"]): tenant is TenantStorage {
-  return tenant !== undefined && tenant.status !== "pending" && tenant.isolation_strategy === strategy;
+function ownsStorage(tenant: TenantStorage, strategy: TenantNode["isolation_strategy"]): boolean {
+  return tenant.status !== "pending" && tenant.isolation_strategy === strategy;
 }
 
 /**
@@ -83,6 +83,8 @@ function ownsStorage(tenant: TenantStorage | undefined, strategy: TenantNode["is
  * neither does. DROP DATABASE cannot run in a transaction, so the database is
  * dropped first: if that fails nothing has changed, and if removing the rows
  * then fails, purging again completes (the drop is IF EXISTS).
+ *
+ * @throws TenantNotFoundError - No tenant has the ID. Nothing changes.
  */
 export async function purgeTenant(
   pool: pg.Pool,
@@ -94,6 +96,7 @@ export async function purgeTenant(
       `SELECT slug, isolation_strategy, status FROM tenants WHERE id = $1`,
       [tenantId],
     );
+    if (!res.rows[0]) throw new TenantNotFoundError(tenantId);
     return res.rows[0];
   });
 
@@ -114,6 +117,8 @@ export async function purgeTenant(
       [tenantId],
     );
     const tenant = res.rows[0];
+    // Another purge removed the row after the first read.
+    if (!tenant) throw new TenantNotFoundError(tenantId);
     await assertNoChildren(client, tenantId);
 
     // Delete in FK-safe order (children before parents)

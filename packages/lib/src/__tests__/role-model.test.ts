@@ -139,6 +139,21 @@ describe("warnLegacyKeyHash", () => {
     warnLegacyKeyHash(logger);
     warnLegacyKeyHash(logger);
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toMatch(/2\.0 will refuse such keys/);
+    expect(String(warn.mock.calls[0][0])).toContain("allowLegacyKeyHashes");
+  });
+});
+
+describe("warnLegacyKeyHashRefused", () => {
+  it("warns once per process and names the option, without a value of the key", async () => {
+    vi.resetModules();
+    const { warnLegacyKeyHashRefused } = await import("../role-model.js");
+    const warn = vi.fn();
+    const logger = { info: vi.fn(), error: vi.fn(), warn };
+    warnLegacyKeyHashRefused(logger);
+    warnLegacyKeyHashRefused(logger);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]).toHaveLength(1);
+    expect(String(warn.mock.calls[0][0])).toContain("allowLegacyKeyHashes: true");
+    expect(String(warn.mock.calls[0][0])).toContain("STRATUM_ALLOW_LEGACY_KEY_HASHES=true");
   });
 });

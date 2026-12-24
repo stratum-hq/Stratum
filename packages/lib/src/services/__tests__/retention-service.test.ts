@@ -5,6 +5,7 @@ vi.mock("../../pool-helpers.js", () => ({
   withTransaction: vi.fn(),
 }));
 
+import { TenantNotFoundError } from "@stratum-hq/core";
 import * as poolHelpers from "../../pool-helpers.js";
 import * as retentionService from "../retention-service.js";
 
@@ -97,6 +98,34 @@ describe("purgeTenant", () => {
     expect(mockQuery.mock.calls[12][0]).toContain("DELETE FROM tenants");
     // Verify tenant_id parameter
     expect(mockQuery.mock.calls[2][1]).toEqual(["tenant-123"]);
+  });
+});
+
+describe("purgeTenant of a tenant that does not exist", () => {
+  const found = { slug: "acme", isolation_strategy: "DB_PER_TENANT", status: "active" };
+
+  function mockReads(before: object[], locked: object[]) {
+    const readQuery = vi.fn()
+      .mockResolvedValueOnce({ rows: [{ count: 0 }] })
+      .mockResolvedValueOnce({ rows: before });
+    vi.mocked(poolHelpers.withClient).mockImplementation(async (_pool, fn) =>
+      fn({ query: readQuery } as unknown as import("pg").PoolClient));
+    const query = vi.fn().mockResolvedValueOnce({ rows: locked }).mockResolvedValue({ rows: [{ count: 0 }] });
+    vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) =>
+      fn({ query } as unknown as import("pg").PoolClient));
+    return query;
+  }
+
+  it("throws TenantNotFoundError before it opens the transaction", async () => {
+    mockReads([], []);
+    await expect(retentionService.purgeTenant(makeMockPool(), "tenant-123")).rejects.toBeInstanceOf(TenantNotFoundError);
+    expect(poolHelpers.withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("throws TenantNotFoundError and deletes nothing when the row is gone at the lock", async () => {
+    const query = mockReads([{ ...found, isolation_strategy: "SHARED_RLS" }], []);
+    await expect(retentionService.purgeTenant(makeMockPool(), "tenant-123")).rejects.toBeInstanceOf(TenantNotFoundError);
+    expect(query).toHaveBeenCalledTimes(1);
   });
 });
 
