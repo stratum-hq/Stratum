@@ -49,7 +49,7 @@
     "version": "7",
     "peers": ["mongodb"],
     "database": "mongodb",
-    "skip": ["mongoose-plugin", "scope-boundaries", "test-utils-assertion", "watch-deletes"]
+    "skip": ["mongoose-plugin", "scope-boundaries-mongoose", "test-utils-assertion-mongoose", "watch-deletes"]
   },
   { "package": "mongodb", "version": "9.0.0", "peers": ["mongoose"], "follows": ["mongodb"], "database": "mongodb" },
   { "package": "mongodb", "version": "9", "peers": ["mongoose"], "follows": ["mongodb"], "database": "mongodb" }

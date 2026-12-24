@@ -62,12 +62,12 @@ stream.on("error", (err) => console.error(err));
 ## Installation
 
 ```bash
-npm install @stratum-hq/mongodb mongodb
+npm install @stratum-hq/mongodb mongodb@7
 ```
 
 The package needs the MongoDB driver 7 (peer range `^7.0.0`).
 
-To use `stratumPlugin`, also install `mongoose`. The plugin needs Mongoose 9 (peer range `^9.0.0`).
+To use `stratumPlugin`, also install `mongoose@9`. The plugin needs Mongoose 9 (peer range `^9.0.0`).
 
 ## Database-per-tenant clients
 

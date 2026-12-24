@@ -50,6 +50,9 @@ const UNTESTED = {
   "test-utils pg": SAME,
 };
 
+/** The integration tests that import Mongoose, which the newest driver row does not run. */
+const SKIPPED = ["mongoose-plugin", "scope-boundaries-mongoose", "test-utils-assertion-mongoose", "watch-deletes"];
+
 /** Return the two row versions that a peer range needs: the lowest version and the highest major. */
 function ends(range) {
   const belowOne = /^>=(0\.\d+\.\d+) <1\.0\.0$/.exec(range);
@@ -99,10 +102,23 @@ it("pairs the MongoDB driver of each mongodb row with Mongoose", () => {
   expect(own.map(({ version, with: more, follows, skip }) => ({ version, with: more, follows, skip }))).toEqual([
     { version: "7.0.0", with: ["mongoose@9.0.0"] },
     // No Mongoose release accepts the newest driver, so this row loads no Mongoose.
-    { version: "7", skip: ["mongoose-plugin", "scope-boundaries", "test-utils-assertion", "watch-deletes"] },
+    { version: "7", skip: SKIPPED },
     { version: "9.0.0", follows: ["mongodb"] },
     { version: "9", follows: ["mongodb"] },
   ]);
+});
+
+// A skip with a wrong name excludes nothing, and a skip of another test hides it.
+it("skips only integration tests that exist and import Mongoose, and only in the listed row", () => {
+  const skipping = rows.filter((row) => row.skip);
+  expect(skipping.map(({ package: pkg, version }) => `${pkg} ${version}`)).toEqual(["mongodb 7"]);
+  for (const { package: pkg, skip } of skipping) {
+    for (const test of skip) {
+      // read() throws when no such test file exists.
+      const source = read(`packages/${pkg}/src/__tests__/integration/${test}.integration.test.ts`);
+      expect(source, test).toMatch(/^import .* from "mongoose";$/m);
+    }
+  }
 });
 
 it("runs each row in the CI job", () => {
