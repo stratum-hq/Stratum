@@ -122,12 +122,12 @@ Set your database connection string:
 
 ```bash
 # The application login
-export DATABASE_URL="postgres://stratum_app:stratum_dev@localhost:5432/stratum"
+export DATABASE_URL="postgres://stratum_app:app_dev@localhost:5432/app"
 # The admin login of Stratum
-export DATABASE_ADMIN_URL="postgres://stratum_admin:stratum_dev@localhost:5432/stratum"
+export DATABASE_ADMIN_URL="postgres://stratum_admin:admin_dev@localhost:5432/app"
 ```
 
-These are the logins of the repository's `docker-compose.yml`.
+These values are for the `compose.yaml` of the quick start (option A). With the repository's `docker-compose.yml` (option C), the password of both logins is `stratum_dev` and the database is `stratum`.
 
 The control plane and the CLI read both variables. The library reads no connection variable: pass each string to a pool, as in `new Pool({ connectionString: process.env.DATABASE_URL })`. A bare `new Pool()` reads only the `PG*` variables (`PGHOST`, `PGUSER`, `PGDATABASE`, and so on).
 

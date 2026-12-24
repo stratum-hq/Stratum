@@ -124,7 +124,7 @@ The subtree scope has these rules:
 - **Reads only.** Inserts, updates and deletes stay limited to the exact tenant. An insert for a descendant fails with a row-level security error. An update or a delete does not change a descendant's rows. `SELECT ... FOR UPDATE` and `FOR SHARE` return the exact tenant's rows only.
 - **All statuses.** The subtree includes suspended, archived and pending descendants. To show active descendants only, filter by the tenant status in your query.
 - **Opt-in per transaction.** The default scope is `"exact"`. The scope ends with the transaction, so it cannot carry over to the next request on a pooled connection.
-- **The control role does not change.** A member of the control role reads every row, whatever the scope.
+- **The control role does not change.** A member of the control role reads every row of the Stratum tables, whatever the scope.
 - **The tree is the ID-based ancestry path.** A move through `moveTenant` changes the subtree at once. A slug rename does not change it. A trigger also refuses a change to `parent_id`, `ancestry_path` or `depth` unless the login is a member of the control role, so a tenant context cannot change its own place in the tree.
 
 The Stratum schema has the subtree policy on these Stratum tables, and on no others:

@@ -54,18 +54,34 @@ GRANT CREATE ON SCHEMA public TO stratum_admin;
 
 The admin login also needs what the migrations and tenant provisioning do: `CREATE` on the schema of the Stratum tables, `CREATE` on the database for schema-per-tenant isolation, and `CREATEDB` for database-per-tenant isolation.
 
-Print the setup SQL and read it:
+Then set up the database in three steps.
 
-```bash
-stratum db roles --admin-role stratum_admin --app-role stratum_app
-```
+<Steps>
 
-When it looks right, apply it as a superuser, or as the admin login itself when it has `CREATEROLE` and owns the Stratum tables. Applying makes the login that runs it a member of the control role, so `--apply` refuses any other login that is not a superuser; name the admin login with `--admin-role`:
+1. As a superuser, create the control role and make the admin login a member:
 
-```bash
-stratum db roles --apply --admin-role stratum_admin --app-role stratum_app \
-  --database-url postgres://postgres:...@host:5432/mydb
-```
+   ```sql
+   CREATE ROLE stratum_control NOLOGIN NOSUPERUSER NOBYPASSRLS;
+   GRANT USAGE, CREATE ON SCHEMA public TO stratum_control;
+   GRANT stratum_control TO stratum_admin;
+   ```
+
+2. Run the migrations on the admin login, with `migrate({ pool: adminPool, applyControlRole: true })` or with `autoMigrate`. See [Fresh installs](#fresh-installs-with-a-createrole-migrator).
+
+3. Limit the application login. Print the setup SQL and read it:
+
+   ```bash
+   stratum db roles --admin-role stratum_admin --app-role stratum_app
+   ```
+
+   When it looks right, apply it as a superuser, or as the admin login itself when it has `CREATEROLE` and owns the Stratum tables. Applying makes the login that runs it a member of the control role, so `--apply` refuses any other login that is not a superuser; name the admin login with `--admin-role`:
+
+   ```bash
+   stratum db roles --apply --admin-role stratum_admin --app-role stratum_app \
+     --database-url postgres://postgres:...@host:5432/mydb
+   ```
+
+</Steps>
 
 The SQL is the output of `bootstrapRolesSql()` from `@stratum-hq/lib`, so you can also run it with `psql` or a migration tool. It is idempotent. It:
 
@@ -139,7 +155,7 @@ const stratum = new Stratum({ adminPool, pool, autoMigrate: true, enforceRls: tr
 await stratum.initialize(); // migrates on adminPool, then checks both logins
 ```
 
-Then run `stratum db roles --apply` once, as above, to limit the application login.
+Then run `stratum db roles --apply` once, as in [Set up the roles](#set-up-the-roles), to limit the application login.
 
 ## Use the admin login
 

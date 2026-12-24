@@ -21,7 +21,7 @@ docker compose -f ../compose.yaml up -d --wait
 npm install
 ```
 
-Create a `.env` file (or export these vars):
+Export these variables. The example does not read a `.env` file.
 
 ```env
 # The application login: row-level security applies to it.
