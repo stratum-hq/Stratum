@@ -28,6 +28,7 @@ import { evaluatePolicies, legacyPolicyIssues, type PolicyRow } from "../utils/p
 import { resolveControlRole } from "./db.js";
 import { roleModelChecks } from "../utils/role-model.js";
 import { patchedPostgresCheck } from "../utils/patched-postgres.js";
+import { ownerRightsObjects } from "../utils/owner-rights.js";
 import { ansi } from "../utils/log.js";
 
 // ── ANSI Colors (none when NO_COLOR is set) ──────────────────────────
@@ -328,6 +329,15 @@ export async function setupChecks(options: {
     : undefined;
   try {
     results.push(...(await checkRoleModel(appOnSchema, adminOnSchema, controlRole)));
+    const objects = await ownerRightsObjects(catalog, appOnSchema, control, schema, schemas);
+    if (objects.length > 0) {
+      results.push({
+        status: "warn",
+        label: "Owner rights",
+        summary: `${objects.length} object(s) run with the rights of a superuser, a BYPASSRLS role or a control-role member`,
+        details: objects,
+      });
+    }
   } finally {
     if (appOnSchema !== pool) await appOnSchema.end();
     if (adminOnSchema !== adminPool) await adminOnSchema?.end();

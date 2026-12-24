@@ -14,6 +14,9 @@ vi.mock("@stratum-hq/lib", async (importOriginal) => ({
   schemaIntegrityProblems: vi.fn(() => Promise.resolve([])),
 }));
 
+// The integration table setup-verdicts runs this check against a database.
+vi.mock("../../utils/owner-rights.js", () => ({ ownerRightsObjects: vi.fn().mockResolvedValue([]) }));
+
 vi.mock("../../utils/db.js", async (importOriginal) => ({
   connectDb: vi.fn(),
   requireAdminDb: vi.fn(),

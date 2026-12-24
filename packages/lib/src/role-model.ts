@@ -35,6 +35,9 @@ export const APP_READ_TABLES: readonly string[] = Object.freeze([
 /** Tables whose rows hold credentials or infrastructure; the application role reads none of them. */
 const CREDENTIAL_TABLES = ["api_keys", "webhooks", "regions", "tenant_domains"];
 
+/** The predefined roles of PostgreSQL that give access to the files and programs of the server. */
+const SERVER_FILE_ROLES = ["pg_read_server_files", "pg_write_server_files", "pg_execute_server_program"];
+
 /**
  * The functions of the Stratum schema, which the application role must not own.
  * The 1.x functions that a 2.0 schema does not have are not in the list.
@@ -398,10 +401,7 @@ END $$;`;
  * schema that schemaOfTable() finds through the caller's search path.
  */
 
-/**
- * The stratum_control_plane policies of the Stratum tables of one schema. A
- * policy with that name on any other table says nothing about the role model.
- */
+/** The stratum_control_plane policies of the Stratum tables of one schema. */
 const CONTROL_POLICIES = `pg_policies p WHERE p.policyname = 'stratum_control_plane'
         AND p.schemaname = $1::text AND p.tablename = ANY ($2::text[])`;
 
@@ -497,10 +497,18 @@ export async function adminLoginIssues(pool: pg.Pool, controlRole: string): Prom
  *
  * Rights count for the login and for each role it can take with SET ROLE. A
  * membership of PostgreSQL 16 with SET FALSE, INHERIT FALSE and no ADMIN
- * OPTION gives none of them.
+ * OPTION passes on no attribute and no privilege. Membership in the control
+ * role and ownership count for each membership, also for that one.
+ *
+ * `schema` is the schema of the Stratum tables, or null when there is none. The caller finds it with the admin
+ * login, because the search path of the application login need not have it.
  */
-async function appRoleIssues(subject: RoleSubject, control: string, adminLogin: string | null): Promise<string[]> {
-  const schema = await schemaOfTable(subject.pool);
+async function appRoleIssues(
+  subject: RoleSubject,
+  control: string,
+  adminLogin: string | null,
+  schema: string | null,
+): Promise<string[]> {
   const res = await pinnedQuery<{
     me: string;
     rolsuper: boolean;
@@ -514,6 +522,9 @@ async function appRoleIssues(subject: RoleSubject, control: string, adminLogin: 
     owned_functions: string[] | null;
     owned_schema: string | null;
     create_schema: string | null;
+    rolreplication: boolean;
+    replication: string[] | null;
+    server_files: string[] | null;
   }>(
     subject.pool,
     `WITH s AS (
@@ -523,18 +534,25 @@ async function appRoleIssues(subject: RoleSubject, control: string, adminLogin: 
         WHERE c.relkind IN ('r', 'p') AND c.relname = ANY ($2::text[])
           AND c.relnamespace = (SELECT oid FROM s)
      ), r AS (
-       SELECT oid, rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = COALESCE($5::text, current_user)
+       SELECT oid, rolname, rolsuper, rolbypassrls, rolreplication FROM pg_roles
+        WHERE rolname = COALESCE($5::text, current_user)
      ), reach AS (
        -- The login, and each role whose rights it can take. Before
        -- PostgreSQL 16 every membership permits SET ROLE.
-       SELECT x.oid, x.rolname::text AS name, x.rolsuper OR x.rolbypassrls AS elevated
+       SELECT x.oid, x.rolname::text AS name, x.rolsuper OR x.rolbypassrls AS elevated, x.rolreplication
          FROM pg_roles x, r
         WHERE x.oid = r.oid
            OR pg_has_role(r.oid, x.oid, CASE WHEN current_setting('server_version_num')::int >= 160000
                                               THEN 'SET' ELSE 'MEMBER' END)
            OR pg_has_role(r.oid, x.oid, 'MEMBER WITH ADMIN OPTION')
      )
-     SELECT r.rolname::text AS me, r.rolsuper, r.rolbypassrls,
+     SELECT r.rolname::text AS me, r.rolsuper, r.rolbypassrls, r.rolreplication,
+            (SELECT array_agg(reach.name ORDER BY reach.name) FROM reach
+              WHERE reach.rolreplication AND reach.oid <> r.oid) AS replication,
+            -- The login, or a role it can take, has the rights of the role.
+            (SELECT array_agg(f.rolname::text ORDER BY f.rolname) FROM pg_roles f
+              WHERE f.rolname = ANY ($7::text[])
+                AND EXISTS (SELECT 1 FROM reach WHERE pg_has_role(reach.oid, f.oid, 'USAGE'))) AS server_files,
             (SELECT pg_has_role(r.oid, c.oid, 'MEMBER') FROM pg_roles c WHERE c.rolname = $1) AS member,
             (SELECT array_agg(reach.name ORDER BY reach.name) FROM reach
               WHERE reach.elevated AND reach.oid <> r.oid) AS elevated,
@@ -564,7 +582,7 @@ async function appRoleIssues(subject: RoleSubject, control: string, adminLogin: 
               WHERE n.oid = (SELECT oid FROM s)
                 AND EXISTS (SELECT 1 FROM reach WHERE has_schema_privilege(reach.oid, n.oid, 'CREATE'))) AS create_schema
        FROM r`,
-    [control, [...STRATUM_TABLES], CREDENTIAL_TABLES, STRATUM_FUNCTIONS, subject.role ?? null, schema],
+    [control, [...STRATUM_TABLES], CREDENTIAL_TABLES, STRATUM_FUNCTIONS, subject.role ?? null, schema, SERVER_FILE_ROLES],
   );
   const row = res.rows[0];
   if (!row) return subject.role === undefined ? [] : [`the app role "${subject.role}" does not exist`];
@@ -574,6 +592,13 @@ async function appRoleIssues(subject: RoleSubject, control: string, adminLogin: 
   if (row.rolbypassrls) issues.push(`${who} has BYPASSRLS`);
   if (!row.rolsuper && row.elevated?.length) {
     issues.push(`${who} can use a role that is a superuser or has BYPASSRLS: ${row.elevated.join(", ")}`);
+  }
+  if (!row.rolsuper && row.rolreplication) issues.push(`${who} has REPLICATION`);
+  if (!row.rolsuper && row.replication?.length) {
+    issues.push(`${who} can use a role with REPLICATION: ${row.replication.join(", ")}`);
+  }
+  if (!row.rolsuper && row.server_files?.length) {
+    issues.push(`${who} has the server file access of: ${row.server_files.join(", ")}`);
   }
   if (row.member && !row.rolsuper) issues.push(`${who} is a member of the control role "${control}"`);
   if (row.me === adminLogin) issues.push(`${who} is the same login as the admin login`);
@@ -743,11 +768,12 @@ export async function checkRoleModel(options: RoleModelCheckOptions): Promise<vo
   }
   for (const issue of admin.controlIssues) logger.warn(`[stratum] ${issue}`, { control_role: control });
 
-  const appIssues = await appRoleIssues({ pool: appPool }, control, admin.login);
+  const appIssues = await appRoleIssues({ pool: appPool }, control, admin.login, schema);
   if (appIssues.length > 0) {
     const message =
       `[stratum] pool: ${appIssues.join("; ")}. The application role should be limited to SELECT on ` +
-      `the Stratum read-list tables; bootstrapRolesSql() prints the grants.`;
+      `the Stratum read-list tables; bootstrapRolesSql() prints the grants. ` +
+      `See https://docs.stratum-hq.org/guides/hardening-roles/`;
     if (options.strict) throw new Error(message);
     logger.warn(message, { control_role: control });
   }
@@ -834,7 +860,7 @@ export async function inspectRoleModel(options: InspectRoleModelOptions): Promis
     controlRole: control,
     adminIssues: admin?.issues ?? null,
     controlRoleIssues: controlIssues,
-    appIssues: appSubject ? await appRoleIssues(appSubject, control, adminLogin) : null,
+    appIssues: appSubject ? await appRoleIssues(appSubject, control, adminLogin, schema) : null,
     controlMembers: await controlRoleMembers(pool, control),
     adminLogin,
     searchPathIssue: appSubject && adminSubject ? await searchPathShadowIssue(appSubject, adminSubject) : null,

@@ -23,6 +23,8 @@ const APP = `${ROLE_PREFIX}sv_app`;
 const OTHER = `${ROLE_PREFIX}sv_other`;
 const TEMPLATE = scratchDatabase("verdicts_base");
 const DB = scratchDatabase("verdicts");
+/** A healthy database with the Stratum tables in the schema `strat`. */
+const STRAT_TEMPLATE = scratchDatabase("verdicts_strat");
 
 const env = {
   NODE_ENV: "production",
@@ -51,7 +53,7 @@ async function inDatabase<T>(database: string, fn: (db: pg.Client) => Promise<T>
 
 async function resetRoles(): Promise<void> {
   for (const role of [APP, ADMIN]) {
-    await su.query(`ALTER ROLE "${role}" NOSUPERUSER NOBYPASSRLS NOCREATEROLE`);
+    await su.query(`ALTER ROLE "${role}" NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOREPLICATION`);
   }
   // A membership is a property of the cluster, so no copy of a database resets it.
   const { rows } = await su.query<{ sql: string }>(
@@ -65,11 +67,11 @@ async function resetRoles(): Promise<void> {
   await su.query(`ALTER ROLE "${control}" NOSUPERUSER NOBYPASSRLS`);
 }
 
-/** Creates DB as a copy of the healthy database, then applies `change` to it as a superuser. */
-async function setUp(change: string): Promise<void> {
+/** Creates DB as a copy of a healthy database, then applies `change` to it as a superuser. */
+async function setUp(change: string, template = TEMPLATE): Promise<void> {
   await su.query(`DROP DATABASE IF EXISTS "${DB}"`);
   await resetRoles();
-  await su.query(`CREATE DATABASE "${DB}" TEMPLATE "${TEMPLATE}"`);
+  await su.query(`CREATE DATABASE "${DB}" TEMPLATE "${template}"`);
   if (change !== "") await inDatabase(DB, (db) => db.query(change));
 }
 
@@ -144,7 +146,7 @@ beforeAll(async () => {
   su = new pg.Client({ connectionString: BASE_URL });
   await su.connect();
   control = await controlRoleName(su);
-  for (const db of [DB, TEMPLATE]) await su.query(`DROP DATABASE IF EXISTS "${db}"`);
+  for (const db of [DB, TEMPLATE, STRAT_TEMPLATE]) await su.query(`DROP DATABASE IF EXISTS "${db}"`);
   for (const role of [APP, ADMIN, OTHER]) await dropTestRole(su, role);
   for (const role of [APP, ADMIN]) await su.query(`CREATE ROLE "${role}" LOGIN PASSWORD '${PASSWORD}'`);
   await su.query(`CREATE DATABASE "${TEMPLATE}"`);
@@ -168,10 +170,26 @@ beforeAll(async () => {
         USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
       RESET ROLE`);
   });
+
+  await su.query(`CREATE DATABASE "${STRAT_TEMPLATE}"`);
+  await inDatabase(STRAT_TEMPLATE, async (db) => {
+    await db.query("CREATE SCHEMA strat");
+    await db.query(`GRANT USAGE, CREATE ON SCHEMA strat TO "${ADMIN}"`);
+    await db.query(bootstrapRolesSql({ adminRole: ADMIN, controlRole: control, schema: "strat" }));
+  });
+  const stratAdmin = new pg.Pool({
+    connectionString: urlFor({ user: ADMIN, password: PASSWORD, database: STRAT_TEMPLATE }),
+    options: "-c search_path=strat",
+  });
+  await migrate({ pool: stratAdmin, controlRole: control, applyControlRole: true });
+  await stratAdmin.end();
+  await inDatabase(STRAT_TEMPLATE, (db) =>
+    db.query(bootstrapRolesSql({ adminRole: ADMIN, appRole: APP, controlRole: control, schema: "strat" })),
+  );
 }, 120_000);
 
 afterAll(async () => {
-  for (const db of [DB, TEMPLATE]) await su.query(`DROP DATABASE IF EXISTS "${db}"`);
+  for (const db of [DB, TEMPLATE, STRAT_TEMPLATE]) await su.query(`DROP DATABASE IF EXISTS "${db}"`);
   await su.query(`ALTER ROLE "${control}" NOSUPERUSER NOBYPASSRLS`);
   for (const role of [APP, ADMIN, OTHER]) await dropTestRole(su, role);
   await su.end();
@@ -251,6 +269,24 @@ describe("an unsafe application login is refused by all four checks", () => {
       () => `${DROP_CONTROL_POLICIES} ALTER TABLE public.tenants OWNER TO "${APP}"`,
       /owns Stratum tables/,
     ],
+    ["a login with REPLICATION", () => `ALTER ROLE "${APP}" REPLICATION`, /has REPLICATION/],
+    [
+      "a member of a REPLICATION role by SET ROLE only",
+      () => `ALTER ROLE "${OTHER}" REPLICATION; GRANT "${OTHER}" TO "${APP}" WITH INHERIT FALSE, SET TRUE`,
+      new RegExp(`REPLICATION: ${OTHER}`),
+    ],
+    ...["pg_read_server_files", "pg_write_server_files", "pg_execute_server_program"].map(
+      (role): [string, () => string, RegExp] => [
+        `a member of ${role}`,
+        () => `GRANT ${role} TO "${APP}"`,
+        new RegExp(role),
+      ],
+    ),
+    [
+      "a login that inherits pg_read_server_files without SET ROLE",
+      () => `GRANT pg_read_server_files TO "${APP}" WITH INHERIT TRUE, SET FALSE`,
+      /pg_read_server_files/,
+    ],
   ])("%s", async (_name, change, reason) => {
     await setUp(change());
 
@@ -267,6 +303,126 @@ describe("an unsafe application login is refused by all four checks", () => {
 
     expect(accepted(all), JSON.stringify(all, null, 1)).toEqual(everyCheck(false));
     for (const [check, verdict] of Object.entries(all)) expect(verdict.output, check).toMatch(/same (login|role)/);
+  }, 120_000);
+});
+
+/** One layout in which the search path of the application login does not find the Stratum tables. */
+interface Layout {
+  name: string;
+  template: () => string;
+  schema: string;
+  settings: () => string;
+}
+
+const LAYOUTS: Layout[] = [
+  {
+    name: "the application's search path has only its own schema",
+    template: () => TEMPLATE,
+    schema: "public",
+    settings: () => `ALTER ROLE "${APP}" IN DATABASE "${DB}" SET search_path = "${APP}";`,
+  },
+  {
+    name: "the Stratum tables are in a schema off the application's search path",
+    template: () => STRAT_TEMPLATE,
+    schema: "strat",
+    settings: () => `ALTER ROLE "${ADMIN}" IN DATABASE "${DB}" SET search_path = strat;`,
+  },
+];
+
+describe.each(LAYOUTS)("when $name", ({ template, schema, settings }) => {
+  it("all four checks accept the healthy database", async () => {
+    await setUp(settings(), template());
+
+    const all = await verdicts(appUrl);
+
+    expect(accepted(all), JSON.stringify(all, null, 1)).toEqual(everyCheck(true));
+  }, 120_000);
+
+  it.each<[string, () => string, RegExp]>([
+    ["a writer of a Stratum table", () => `GRANT INSERT ON ${schema}.tenants TO "${APP}"`, /can write Stratum tables/],
+    ["a reader of api_keys", () => `GRANT SELECT ON ${schema}.api_keys TO "${APP}"`, /can read credential tables/],
+    ["the owner of a Stratum table", () => `ALTER TABLE ${schema}.roles OWNER TO "${APP}"`, /owns Stratum tables/],
+    ["a login with CREATE on the Stratum schema", () => `GRANT CREATE ON SCHEMA ${schema} TO "${APP}"`, /can create objects/],
+  ])("all four checks refuse %s", async (_name, change, reason) => {
+    await setUp(`${settings()} ${change()}`, template());
+
+    const all = await verdicts(appUrl);
+
+    expect(accepted(all), JSON.stringify(all, null, 1)).toEqual(everyCheck(false));
+    for (const [check, verdict] of Object.entries(all)) expect(verdict.output, check).toMatch(reason);
+  }, 120_000);
+});
+
+/** A view over a Stratum table that the application login can read. */
+const view = (name: string, from = "public.tenants") =>
+  `CREATE VIEW public.${name} AS SELECT id FROM ${from}; GRANT SELECT ON public.${name} TO "${APP}";`;
+
+const definer = (name: string) =>
+  `CREATE FUNCTION public.${name}() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS 'SELECT 1';`;
+
+describe("an object that runs with the rights of its owner is a warning of doctor and health", () => {
+  it.each<[string, () => string, RegExp]>([
+    ["a view of a superuser", () => view("all_tenants"), /view public\.all_tenants/],
+    [
+      "a view on such a view",
+      () => `CREATE VIEW public.inner_tenants WITH (security_invoker) AS SELECT id FROM public.tenants;
+             ${view("outer_tenants", "public.inner_tenants")}`,
+      /view public\.outer_tenants/,
+    ],
+    [
+      "a materialized view of a role with BYPASSRLS",
+      () => `ALTER ROLE "${OTHER}" BYPASSRLS; GRANT SELECT ON public.tenants TO "${OTHER}";
+             CREATE MATERIALIZED VIEW public.tenant_copy AS SELECT id FROM public.tenants;
+             ALTER MATERIALIZED VIEW public.tenant_copy OWNER TO "${OTHER}";
+             GRANT SELECT ON public.tenant_copy TO "${APP}"`,
+      /materialized view public\.tenant_copy/,
+    ],
+    [
+      "a view of a member of the control role",
+      () => `${view("member_view")} GRANT "${control}" TO "${OTHER}"; ALTER VIEW public.member_view OWNER TO "${OTHER}"`,
+      /view public\.member_view/,
+    ],
+    ["a SECURITY DEFINER function of a superuser", () => definer("lookup"), /review function public\.lookup\(\)/],
+  ])("%s", async (_name, change, object) => {
+    await setUp(change());
+
+    for (const command of ["doctor", "health"]) {
+      const verdict = cli(command, appUrl);
+      expect(verdict.ok, verdict.output).toBe(true);
+      expect(verdict.output, command).toMatch(/Owner rights/);
+      expect(verdict.output, command).toMatch(object);
+    }
+  }, 120_000);
+
+  it("leaves out each object that does not meet all the conditions", async () => {
+    await setUp(`
+      CREATE VIEW public.invoker_view WITH (security_invoker = true) AS SELECT id FROM public.tenants;
+      GRANT SELECT ON public.invoker_view TO "${APP}";
+      CREATE VIEW public.private_view AS SELECT id FROM public.tenants;
+      CREATE VIEW public.plain_view AS SELECT 1 AS one; GRANT SELECT ON public.plain_view TO "${APP}";
+      ${view("ordinary_view")}
+      GRANT SELECT ON public.tenants TO "${OTHER}"; ALTER VIEW public.ordinary_view OWNER TO "${OTHER}";
+      ${definer("closed")} REVOKE EXECUTE ON FUNCTION public.closed() FROM PUBLIC;
+      ${definer("ordinary_owner")} ALTER FUNCTION public.ordinary_owner() OWNER TO "${OTHER}";
+      CREATE EXTENSION pgcrypto;
+      ${definer("in_extension")} ALTER EXTENSION pgcrypto ADD FUNCTION public.in_extension();
+      CREATE FUNCTION public.app_area(int) RETURNS int LANGUAGE sql AS 'SELECT $1';
+      CREATE SCHEMA hidden; CREATE FUNCTION hidden.off_path() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1';
+    `);
+
+    for (const command of ["doctor", "health"]) {
+      const verdict = cli(command, appUrl);
+      expect(verdict.ok, verdict.output).toBe(true);
+      expect(verdict.output, command).not.toMatch(/Owner rights/);
+    }
+  }, 120_000);
+
+  it("is not printed for the healthy database", async () => {
+    await setUp("");
+
+    for (const command of ["doctor", "health"]) {
+      expect(cli(command, appUrl).output, command).not.toMatch(/Owner rights/);
+    }
   }, 120_000);
 });
 

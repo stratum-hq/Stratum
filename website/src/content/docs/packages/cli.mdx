@@ -88,10 +88,12 @@ Checks:
 - Legacy setting policies: no policy on a table of any schema reads `app.bypass_rls` or calls `stratum_legacy_bypass()`. `doctor` does not change such a policy
 - Control role: whether the control role is applied
 - App role: the login of `--database-url` is safe as the application login. It is the same definition that `initialize()` applies with `enforceRls: true`:
-  - it is not a superuser, has no `BYPASSRLS`, and cannot use a role that has one of them;
+  - it is not a superuser, has no `BYPASSRLS` and no `REPLICATION`, and cannot use a role that has one of them;
+  - it does not have the rights of `pg_read_server_files`, `pg_write_server_files` or `pg_execute_server_program`;
   - it is not a member of the control role, and is not the admin login;
   - it owns no Stratum object and not the Stratum schema, and cannot create objects in that schema;
   - it writes no Stratum table or column, reads no credential table or column, and has no `TRIGGER` privilege on a Stratum table
+- Owner rights: views and functions that run with the rights of their owner (a warning, see [Owner rights](#owner-rights))
 - Admin role: the login of `--admin-database-url` can act as the control plane
 - Stratum policies: how RLS and the policies of the Stratum tables differ from the canonical set of `@stratum-hq/lib` (`stratum db roles --apply` restores it)
 - Stratum schema integrity: the [integrity check](/guides/hardening-roles/#the-integrity-check) of `db roles`, which changes nothing
@@ -120,6 +122,15 @@ Checks:
 Any other policy on a Stratum table that is not from Stratum, such as a restrictive one, is a warning. So are a control role that is a superuser or has `BYPASSRLS`, and other members of the control role. A warning does not change the exit code.
 
 The lists of tables come from `pg_catalog`, so they also hold a table that the login has no right on.
+
+#### Owner rights
+
+`doctor` and `health` print a warning for each object that the application login can use and that runs with the rights of a superuser, a role with `BYPASSRLS` or a member of the control role:
+
+- a view without `security_invoker = true`, or a materialized view, that depends on a Stratum table, directly or through another view;
+- a `SECURITY DEFINER` function in the [checked schemas](#the-checked-schemas) that is not from Stratum or an extension. PostgreSQL does not record what a function reads, so review each one.
+
+The warning does not change the exit code.
 
 #### The Stratum schema
 

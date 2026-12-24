@@ -21,7 +21,7 @@ The role model puts both decisions in PostgreSQL's role system. Only a member of
 |---|---|---|---|
 | `stratum_control` | No | The control role. Every Stratum table has a `stratum_control_plane` policy for it. | Read and write access to the Stratum tables. Owns the `SECURITY DEFINER` helper functions. |
 | Admin login, for example `stratum_admin` | Yes | Stratum's own connection: `adminPool` in the library, `DATABASE_ADMIN_URL` in the control plane and the CLI. Runs the migrations. | Member of `stratum_control` (with `INHERIT`). Owns the Stratum tables. Needs neither `SUPERUSER` nor `BYPASSRLS`. |
-| Application login, for example `stratum_app` | Yes | Your application's connection: `pool` in the library, `DATABASE_URL`. | Not a superuser, no `BYPASSRLS`, not a member of `stratum_control`, owns no Stratum object, writes no Stratum table, has no `TRIGGER` privilege on one, and reads only the read list below. It also cannot use another role (`SET ROLE`) that has one of these rights. |
+| Application login, for example `stratum_app` | Yes | Your application's connection: `pool` in the library, `DATABASE_URL`. | Not a superuser, no `BYPASSRLS` or `REPLICATION`, none of `pg_read_server_files`, `pg_write_server_files` and `pg_execute_server_program`, not a member of `stratum_control`, owns no Stratum object, writes no Stratum table, has no `TRIGGER` privilege on one, and reads only the read list below. It also cannot use another role (`SET ROLE`) that has one of these rights. |
 
 The read list, `APP_READ_TABLES` in `@stratum-hq/lib`: `tenants`, `config_entries`, `permission_policies`, `audit_logs`, `webhook_events`, `webhook_deliveries`, `consent_records`, `abac_policies`, `roles`, `principal_roles`, `usage_events`. Row-level security still limits each of them to the current tenant. The application login gets nothing on `api_keys`, `tenant_domains`, `webhooks` and `regions`.
 
@@ -245,7 +245,7 @@ stratum doctor --database-url "$DATABASE_URL" --admin-database-url "$DATABASE_AD
 stratum health --database-url "$DATABASE_URL" --admin-database-url "$DATABASE_ADMIN_URL"
 ```
 
-`doctor` and `health` report whether the control role is applied, whether the application login is limited as above, and whether the admin login can act as the control plane. They also report policies that read `app.bypass_rls`, differences in the RLS flags and policies of the Stratum tables, and objects on those tables that the Stratum migrations did not create. They exit with code 1 when the setup does not work or does not isolate tenants. `initialize()` with `enforceRls: true` and the control plane apply the same definition of a safe application login. See [stratum doctor](/packages/cli/#stratum-doctor).
+`doctor` and `health` report whether the control role is applied, whether the application login is limited as above, and whether the admin login can act as the control plane. They also report policies that read `app.bypass_rls`, differences in the RLS flags and policies of the Stratum tables, and objects on those tables that the Stratum migrations did not create. They exit with code 1 when the setup does not work or does not isolate tenants. `initialize()` with `enforceRls: true` and the control plane apply the same definition of a safe application login. `doctor` and `health` also warn about [views and functions that run with the rights of their owner](/packages/cli/#owner-rights). See [stratum doctor](/packages/cli/#stratum-doctor).
 
 ## Upgrade a 1.x database
 
