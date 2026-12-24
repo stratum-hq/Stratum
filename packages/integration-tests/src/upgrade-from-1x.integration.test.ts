@@ -259,14 +259,15 @@ describe.each(STARTING_POINTS)("upgrade from $name", (point) => {
     expect(names.filter((row) => !row.includes('"100_schema_20.sql"'))).toEqual(namesBefore);
   });
 
-  // The 1.x migrations change some values, so this compares the ids only.
   it("keeps each stored row through 1.11 and 2.0", async () => {
     const after = await readRows(db);
+    // 2.0 removes this table and this column.
     for (const [table, rows] of Object.entries(stored)) {
       if (table === "stratum_security") continue;
-      const key = (row: Record<string, unknown>) =>
-        JSON.stringify(row.id ?? [row.principal_type, row.principal_id, row.role_id]);
-      expect(after[table].map(key), table).toEqual(expect.arrayContaining(rows.map(key)));
+      const columns = Object.keys(rows[0]).filter((column) => column !== "ancestry_ltree");
+      // Later releases add columns, so only the stored ones are compared.
+      const only = (row: Record<string, unknown>) => JSON.stringify(columns.map((column) => row[column]));
+      expect(after[table].map(only), table).toEqual(expect.arrayContaining(rows.map(only)));
     }
   });
 });
