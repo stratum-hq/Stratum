@@ -114,7 +114,40 @@ const databases = new DatabasePrismaAdapter(poolManager, PrismaClient, process.e
 const orders = await schemas.getClient("acme").order.findMany();
 ```
 
-`SchemaPrismaAdapter` gives the driver adapter the tenant schema. `DatabasePrismaAdapter` gives it the tenant database URL, and the `schema` parameter of your URL when the URL has one. Any driver adapter class with the constructor `new (config, { schema })` works. If you give a Prisma 7 client without `driverAdapter`, `getClient` throws an error that names the `driverAdapter` option, and makes no client.
+`SchemaPrismaAdapter` gives the driver adapter the tenant schema. `DatabasePrismaAdapter` gives it the tenant database URL, and the `schema` parameter of your URL when the URL has one. A driver adapter class needs the constructor `new (config, { schema })` of `PrismaPg`. If you give a Prisma 7 client without `driverAdapter`, `getClient` throws an error that names the `driverAdapter` option, and makes no client.
+
+#### Raw SQL
+
+Prisma adds the schema name to the tables of model queries, not to the names in raw SQL, triggers or functions.
+
+With the datasource URL (Prisma 5 and 6), Prisma sets the schema of the URL for its connections. Raw SQL uses that schema on a direct connection, or through a pooler in session mode. Behind a pooler in [transaction mode](/guides/connection-poolers/), use `driverAdapter`, or name the schema in raw SQL.
+
+With `driverAdapter`, each statement of a tenant client of `SchemaPrismaAdapter` runs with `search_path` set to the tenant schema. `DatabasePrismaAdapter` does the same with the schema of the `schema` parameter, when your URL has one.
+
+```typescript
+const schemas = new SchemaPrismaAdapter(PrismaClient, process.env.DATABASE_URL!, {
+  driverAdapter: PrismaPg,
+  extraSearchPath: ["public"], // Optional. The default is the tenant schema only.
+});
+const prisma = schemas.getClient("acme");
+// Reads tenant_acme.orders.
+const rows = await prisma.$queryRaw`SELECT * FROM orders`;
+```
+
+The rest of this section is about the `driverAdapter` form:
+
+- By default the path holds that schema only. Name the schema of each other object, such as `public.my_function()`. A function in another schema whose body uses names without a schema resolves them on this path.
+- A model query is concerned too when it needs an operator or a type function of an extension in another schema. With a `@db.Citext` column and `citext` in `public`, the comparison is then case-sensitive, and PostgreSQL gives no error. Set `extraSearchPath: ["public"]`.
+- `extraSearchPath` names the schemas to search after the tenant schema, as the option of `SchemaRawAdapter` does. A table that is missing from the tenant schema resolves there, so list only schemas that hold no tenant data. `DatabasePrismaAdapter` ignores the option when your URL has no `schema` parameter, because it then sets no path.
+- The adapter sets the path on the connection of the driver adapter, with `SET LOCAL`: at the start of each Prisma transaction, and in a short transaction around each other statement. So the settings of the URL, the role and `PGOPTIONS` do not override it, and it works through a pooler in [transaction mode](/guides/connection-poolers/).
+- A `SET search_path` of your own inside `$transaction` applies until that transaction ends. Outside `$transaction`, it does not change the path of a later statement.
+- Your client extensions, the error codes and `prismaWithTenant` work as on a client without the adapter. The time limits of Prisma transactions do not apply to a statement outside `$transaction`.
+- A statement outside `$transaction`, model query or raw, takes four round trips to PostgreSQL instead of one.
+- A statement that PostgreSQL does not run in a transaction, such as `VACUUM`, or a `CALL` or `DO` block that contains `COMMIT` or `ROLLBACK`, fails. Run it with `pg`.
+- A statement runs with the client that made it, also inside `$transaction` of the client of another tenant.
+- A connection of a Prisma transaction goes back to its pool only after a `COMMIT` or `ROLLBACK` that succeeds.
+- With Prisma 6, use `@prisma/adapter-pg` 6.6.0 or later.
+- A driver adapter class of your own needs `connect()`, which returns `queryRaw`, `executeRaw` and `startTransaction`. Without them, the first statement fails.
 
 ## RLS management
 
