@@ -58,9 +58,10 @@ const MIGRATION_20_NAME = /^[1-9]\d{2}_/;
 /**
  * Return the 2.0 migration name that shows that a schema is on 2.0. Such a
  * schema has a name in `_migrations` that starts with three digits from 100 to
- * 999 and an underscore, and a table `tenants` without the column
- * `ancestry_ltree`, which the 2.0 migration removes. A name alone is not
- * sufficient, because an application can keep its own names in the table.
+ * 999 and an underscore, and a table `tenants` with the column `ancestry_path`
+ * and without the column `ancestry_ltree`, which the 2.0 migration removes. A
+ * name alone is not sufficient, because an application can keep its own names
+ * in the table, and can own a table `tenants`.
  *
  * @param db - A pool, or the client of an open transaction.
  * @param schema - The schema name, without quotes.
@@ -75,7 +76,10 @@ export async function find20Migration(db: pg.Pool | pg.ClientBase, schema: strin
   if (name === undefined) return undefined;
   // The search path can name the schema, so each operator names pg_catalog.
   const tenants = await db.query<{ removed: boolean }>(
-    `SELECT NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
+    `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
+                     WHERE a.attrelid OPERATOR(pg_catalog.=) c.oid
+                       AND a.attname OPERATOR(pg_catalog.=) 'ancestry_path' AND NOT a.attisdropped)
+        AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
                          WHERE a.attrelid OPERATOR(pg_catalog.=) c.oid
                            AND a.attname OPERATOR(pg_catalog.=) 'ancestry_ltree' AND NOT a.attisdropped) AS removed
        FROM pg_catalog.pg_class c
@@ -88,7 +92,7 @@ export async function find20Migration(db: pg.Pool | pg.ClientBase, schema: strin
 
 /**
  * Report whether a schema is on 2.0: `_migrations` has a 2.0 migration name,
- * and the table `tenants` has no column `ancestry_ltree`.
+ * and the table `tenants` has the column `ancestry_path` and no column `ancestry_ltree`.
  *
  * @param db - A pool, or the client of an open transaction.
  * @param schema - The schema name, without quotes.
@@ -169,7 +173,11 @@ export async function migrateSchema(
 
   const files = fs.readdirSync(path.resolve(__dirname, "migrations")).filter((f) => f.endsWith(".sql")).sort();
   const record = async (name: string): Promise<void> => {
-    await client.query(`INSERT INTO ${table} (name) VALUES ($1) ON CONFLICT (name) DO NOTHING`, [name]);
+    // A table _migrations of the application can lack a unique name, so no ON CONFLICT.
+    await client.query(
+      `INSERT INTO ${table} (name) SELECT $1::text WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE name = $1::text)`,
+      [name],
+    );
   };
 
   const on20 = (await find20Migration(client, schema)) !== undefined;

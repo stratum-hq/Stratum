@@ -185,7 +185,7 @@ describe("is20Schema", () => {
     await pool.query(
       "CREATE TABLE public._migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())",
     );
-    await pool.query("CREATE TABLE public.tenants (id int)");
+    await pool.query("CREATE TABLE public.tenants (id int, ancestry_path text)");
     const found = async (name: string): Promise<boolean> => {
       await pool.query("DELETE FROM public._migrations");
       await pool.query("INSERT INTO public._migrations (name) VALUES ($1)", [name]);
@@ -210,6 +210,26 @@ describe("is20Schema", () => {
     expect(await is20Schema(pool, "public")).toBe(false);
     await pool.query("DROP TABLE public.tenants");
     expect(await is20Schema(pool, "public")).toBe(false);
+  });
+
+  it("gives false for a table tenants of the application, which has no column ancestry_path", async () => {
+    const other = await createDatabase("guard_app_own");
+    await other.query("CREATE TABLE public._migrations (id SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE)");
+    await other.query("INSERT INTO public._migrations (name) VALUES ('100_add_invoices')");
+    await other.query("CREATE TABLE public.tenants (id int)");
+
+    expect(await is20Schema(other, "public")).toBe(false);
+    await expect(migrate({ pool: other })).rejects.toThrow(/The 2.0 migration changed nothing/);
+  });
+
+  it("creates the schema when _migrations of the application has no unique name", async () => {
+    const other = await createDatabase("guard_app_no_unique");
+    await other.query("CREATE TABLE public._migrations (name TEXT)");
+    await other.query("INSERT INTO public._migrations (name) VALUES ('99_x.sql')");
+
+    await migrate({ pool: other });
+
+    expect(await appliedMigrations(other, "public")).toEqual([...MIGRATIONS_1X, ...FILES, "99_x.sql"].sort());
   });
 
   it("lets migrate() create the schema when the only other name is below 100", async () => {
