@@ -117,7 +117,8 @@ function sqlArray(names: readonly string[]): string {
  * - Creates the NOLOGIN control role when it does not exist, and lets it use
  *   and create objects in the schema (it owns the 032 helpers).
  * - With `adminRole`: makes the admin login a member of the control role
- *   (WITH INHERIT TRUE, SET TRUE), and moves the Stratum tables and functions that `appRole` owns to it.
+ *   (WITH INHERIT TRUE, SET TRUE), and moves the Stratum tables and functions
+ *   that `appRole` owns to it.
  * - Applies the control role to the Stratum objects through
  *   stratum_apply_control_role(), when it exists. It needs a superuser or
  *   the owner of the Stratum tables.
