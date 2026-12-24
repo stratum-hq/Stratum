@@ -724,7 +724,7 @@ describe("other objects and states that need their own action", () => {
     );
 
     expect(message).toContain("objects outside Stratum depend on what 2.0 removes");
-    expect(message).toContain("view kid_paths");
+    expect(message).toContain("view public.kid_paths depends on");
     expect(cause).toMatchObject({ code: "2BP01" });
     await sql(database, "DROP VIEW public.kid_paths");
     await migrate20(database);
