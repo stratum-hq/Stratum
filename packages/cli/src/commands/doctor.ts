@@ -266,7 +266,7 @@ async function checkRoleModel(
     return checks.map((c) => (c.label === "Admin role" && c.status === "warn" ? { ...c, status: "fail" } : c));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    return [{ status: "warn", label: "Control role", summary: "Could not check the role model", details: [msg] }];
+    return [{ status: "fail", label: "Control role", summary: "Could not check the role model", details: [msg] }];
   }
 }
 

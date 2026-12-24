@@ -95,7 +95,7 @@ Checks:
 
 `doctor` exits with code 1 when the setup does not work or does not isolate tenants:
 
-- the admin login is not a member of the control role;
+- the admin login is not a member of the control role, or `doctor` cannot check the role model;
 - a Stratum table has no forced row-level security, or a Stratum policy is missing or changed, or `doctor` cannot compare the policies;
 - a table with a `tenant_id` column has no forced row-level security, or no policy that filters by tenant;
 - a policy reads `app.bypass_rls` or calls `stratum_legacy_bypass()`;

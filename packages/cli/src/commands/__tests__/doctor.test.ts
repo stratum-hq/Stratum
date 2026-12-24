@@ -257,6 +257,15 @@ describe("doctor", () => {
       expect(line("Admin role")).toContain("✗");
     });
 
+    it("fails when it cannot check the role model", async () => {
+      useDatabase(makeFakePool(STRATUM_TABLES));
+      (inspectRoleModel as Mock).mockRejectedValue(new Error("permission denied"));
+
+      await expect(doctor({})).rejects.toMatchObject({ code: 1 });
+
+      expect(line("Control role")).toContain("✗");
+    });
+
     it("keeps wider rights of the application login a warning", async () => {
       useDatabase(makeFakePool(STRATUM_TABLES));
       (inspectRoleModel as Mock).mockResolvedValue(roleReport({ appIssues: ["can write tenants"] }));
