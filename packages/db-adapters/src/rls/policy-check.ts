@@ -25,8 +25,6 @@
  *
  * tablePolicyIssues, and so createPolicy, refuses every policy that reads
  * app.bypass_rls or calls stratum_legacy_bypass(), the legacy path of 1.x.
- * permissivePolicyIssue still accepts that path ORed with a tenant match,
- * because the CLI uses it to read 1.x databases.
  *
  * A policy named stratum_control_plane counts as isolating only when it
  * applies to exactly the control role (default stratum_control): that role is
@@ -55,35 +53,56 @@ export interface PolicyRow {
 
 /** The session setting that holds the current tenant (see rls/session.ts). */
 const TENANT_SETTING = "app.current_tenant_id";
-/** The setting Stratum's own policies admit for administrative access. */
+/** The setting of the 1.x legacy path. No policy may read it. */
 const BYPASS_SETTING = "app.bypass_rls";
 /** The setting that opts a session in to the subtree read scope (migration 031). */
 const SCOPE_SETTING = "app.tenant_scope";
 /** The function that returns the current tenant and its descendants (migration 031). */
 const SUBTREE_FUNCTION = "stratum_subtree_tenant_ids";
-/** The function of migration 032 that gates the legacy bypass behind stratum_security. */
+/** The function of the 1.x legacy path. No policy may call it. */
 const LEGACY_FUNCTION = "stratum_legacy_bypass";
 /** The policy of migration 032 that admits the control role. */
 const CONTROL_POLICY = "stratum_control_plane";
 /** The default control role of migration 032. */
 export const DEFAULT_CONTROL_ROLE = "stratum_control";
 
-/** Drops whitespace and casts, lower-cases, and keeps string literals intact. */
+/**
+ * Index of the quote that closes the one at `open`, or -1. A doubled quote ends
+ * here and opens again at once, so its text stays quoted.
+ */
+function closingQuote(expr: string, open: number): number {
+  return expr.indexOf(expr[open], open + 1);
+}
+
+/** A string literal or a double-quoted identifier starts here. */
+const isQuote = (ch: string) => ch === "'" || ch === '"';
+
+/**
+ * Drops whitespace and casts and lower-cases, but keeps string literals and
+ * quoted identifiers as they are: a change there changes what they name.
+ */
 function normalize(expr: string): string {
   let out = "";
+  let code = "";
+  // Casts such as ::text, ::uuid and ::character varying (spaces already gone).
+  const flush = () => {
+    out += code.replace(/::[a-z_]+(?:\[\])?/g, "");
+    code = "";
+  };
   for (let i = 0; i < expr.length; i++) {
     const ch = expr[i];
-    if (ch === "'") {
-      const end = expr.indexOf("'", i + 1);
+    if (isQuote(ch)) {
+      const end = closingQuote(expr, i);
       const stop = end === -1 ? expr.length : end + 1;
+      flush();
       out += expr.slice(i, stop);
       i = stop - 1;
     } else if (!/\s/.test(ch)) {
-      out += ch.toLowerCase();
+      code += ch.toLowerCase();
     }
   }
-  // Casts such as ::text, ::uuid and ::character varying (spaces already gone).
-  return out.replace(/::[a-z_]+(?:\[\])?/g, "");
+  flush();
+  return out;
 }
 
 /** Index of the parenthesis that closes the one at `open`. */
@@ -91,8 +110,8 @@ function closingParen(expr: string, open: number): number {
   let depth = 0;
   for (let i = open; i < expr.length; i++) {
     const ch = expr[i];
-    if (ch === "'") {
-      const end = expr.indexOf("'", i + 1);
+    if (isQuote(ch)) {
+      const end = closingQuote(expr, i);
       if (end === -1) return -1;
       i = end;
     } else if (ch === "(") {
@@ -125,8 +144,8 @@ function splitTopLevel(expr: string, op: "and" | "or"): string[] {
   let start = 0;
   for (let i = 0; i < expr.length; i++) {
     const ch = expr[i];
-    if (ch === "'") {
-      const end = expr.indexOf("'", i + 1);
+    if (isQuote(ch)) {
+      const end = closingQuote(expr, i);
       if (end === -1) break;
       i = end;
     } else if (ch === "(") {
@@ -143,18 +162,15 @@ function splitTopLevel(expr: string, op: "and" | "or"): string[] {
   return parts.map(stripOuterParens);
 }
 
-/** Removes every parenthesis; only safe on an operand with no AND / OR in it. */
+/** Removes every parenthesis outside quotes; only safe on an operand with no AND / OR in it. */
 function flatten(expr: string): string {
-  return expr.replace(/[()]/g, "");
+  return expr.replace(/'[^']*'|"[^"]*"|[()]/g, (m) => (m === "(" || m === ")" ? "" : m));
 }
 
 const SETTING_READ = `current_setting'${TENANT_SETTING.replace(".", "\\.")}'(?:,(?:true|false))?`;
 /** The current tenant, read directly or through NULLIF(..., ''). */
 const CURRENT_TENANT = `(?:nullif${SETTING_READ},''|${SETTING_READ})`;
 const TENANT_MATCH = new RegExp(`^(?:tenant_id=${CURRENT_TENANT}|${CURRENT_TENANT}=tenant_id)$`);
-const BYPASS_MATCH = new RegExp(
-  `^current_setting'${BYPASS_SETTING.replace(".", "\\.")}'(?:,(?:true|false))?='on'$`,
-);
 const SCOPE_MATCH = new RegExp(
   `^current_setting'${SCOPE_SETTING.replace(".", "\\.")}'(?:,(?:true|false))?='subtree'$`,
 );
@@ -167,28 +183,19 @@ const SCOPE_MATCH = new RegExp(
  * could return any ids.
  */
 function subtreeMatch(functionSchema: string | undefined): RegExp {
-  const qualifier =
-    functionSchema === undefined ? "" : `(?:${escapeRegExp(quoteIdent(functionSchema).toLowerCase())}\\.)?`;
+  let qualifier = "";
+  if (functionSchema !== undefined) {
+    // PostgreSQL quotes a name when it must, which includes reserved words. The
+    // quoted form is exact for every name; the bare form only for a plain one.
+    const forms = [`"${functionSchema.replace(/"/g, '""')}"`];
+    if (/^[a-z_][a-z0-9_]*$/.test(functionSchema)) forms.push(functionSchema);
+    qualifier = `(?:(?:${forms.map(escapeRegExp).join("|")})\\.)?`;
+  }
   return new RegExp(`^tenant_id=anyselect${qualifier}${SUBTREE_FUNCTION}(?:as${SUBTREE_FUNCTION})?$`);
-}
-
-/**
- * (SELECT stratum_legacy_bypass()) after normalize and flatten, with the same
- * rule for a schema qualifier as the subtree function.
- */
-function legacyMatch(functionSchema: string | undefined): RegExp {
-  const qualifier =
-    functionSchema === undefined ? "" : `(?:${escapeRegExp(quoteIdent(functionSchema).toLowerCase())}\\.)?`;
-  return new RegExp(`^select${qualifier}${LEGACY_FUNCTION}(?:as${LEGACY_FUNCTION})?$`);
 }
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** The identifier as PostgreSQL prints it: quoted unless it is a plain lowercase name. */
-function quoteIdent(name: string): string {
-  return /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replace(/"/g, '""')}"`;
 }
 
 /**
@@ -196,23 +203,16 @@ function quoteIdent(name: string): string {
  * `subtree` matches the subtree function call that may appear in the
  * expression, or is null where the subtree read is not allowed.
  */
-function filtersByTenant(expr: string, subtree: RegExp | null, legacy: RegExp): boolean {
+function filtersByTenant(expr: string, subtree: RegExp | null): boolean {
   const e = stripOuterParens(expr);
 
   const disjuncts = splitTopLevel(e, "or");
-  if (disjuncts.length > 1) {
-    // Every branch must be safe; Stratum's administrative bypass, direct or
-    // through the legacy function of migration 032, is one of them.
-    const isBypass = (d: string) => BYPASS_MATCH.test(flatten(d)) || legacy.test(flatten(d));
-    return (
-      disjuncts.every((d) => isBypass(d) || filtersByTenant(d, subtree, legacy)) &&
-      disjuncts.some((d) => !isBypass(d))
-    );
-  }
+  // Every branch must be safe.
+  if (disjuncts.length > 1) return disjuncts.every((d) => filtersByTenant(d, subtree));
 
   const conjuncts = splitTopLevel(e, "and");
   if (conjuncts.length > 1) {
-    if (conjuncts.some((c) => filtersByTenant(c, subtree, legacy))) return true;
+    if (conjuncts.some((c) => filtersByTenant(c, subtree))) return true;
     // The subtree read of migration 031: the descendants of the current
     // tenant, only when the session opted in with app.tenant_scope.
     return (
@@ -237,7 +237,6 @@ function oneLine(expr: string | null): string {
 function permissiveIssue(
   p: Pick<PolicyRow, "policyname" | "cmd" | "qual" | "with_check">,
   subtree: RegExp,
-  legacy: RegExp,
 ): string | null {
   const name = `policy "${oneLine(p.policyname)}" (${p.cmd})`;
   // INSERT policies have only WITH CHECK; SELECT and DELETE only USING. For
@@ -245,12 +244,12 @@ function permissiveIssue(
   if (p.cmd !== "INSERT") {
     // Only a SELECT policy may widen to the subtree: in any other policy the
     // same USING clause would let UPDATE or DELETE reach a descendant's rows.
-    if (p.qual === null || !filtersByTenant(normalize(p.qual), p.cmd === "SELECT" ? subtree : null, legacy)) {
+    if (p.qual === null || !filtersByTenant(normalize(p.qual), p.cmd === "SELECT" ? subtree : null)) {
       return `${name} USING (${oneLine(p.qual)}) does not filter by tenant`;
     }
   }
   if (p.cmd === "INSERT" || p.with_check !== null) {
-    if (p.with_check === null || !filtersByTenant(normalize(p.with_check), null, legacy)) {
+    if (p.with_check === null || !filtersByTenant(normalize(p.with_check), null)) {
       return `${name} WITH CHECK (${oneLine(p.with_check)}) does not filter by tenant`;
     }
   }
@@ -268,7 +267,7 @@ export function permissivePolicyIssue(
   p: Pick<PolicyRow, "policyname" | "cmd" | "qual" | "with_check">,
   functionSchema?: string,
 ): string | null {
-  return permissiveIssue(p, subtreeMatch(functionSchema), legacyMatch(functionSchema));
+  return permissiveIssue(p, subtreeMatch(functionSchema));
 }
 
 /**
@@ -309,9 +308,8 @@ function tenantIsolationShapeIssue(p: PolicyRow): string | null {
  * reason, or when the table has no policies.
  *
  * @param functionSchema - The schema of Stratum's tenants table, the only
- *   schema that may qualify stratum_subtree_tenant_ids() and
- *   stratum_legacy_bypass(). When it is undefined, only the unqualified
- *   functions count.
+ *   schema that may qualify stratum_subtree_tenant_ids(). When it is
+ *   undefined, only the unqualified function counts.
  * @param controlRole - The control role of migration 032. A policy named
  *   stratum_control_plane that applies to exactly this role is accepted.
  */
@@ -321,7 +319,6 @@ export function tablePolicyIssues(
   controlRole: string = DEFAULT_CONTROL_ROLE,
 ): string[] {
   const subtree = subtreeMatch(functionSchema);
-  const legacy = legacyMatch(functionSchema);
   const issues: string[] = [];
   for (const p of policies) {
     if (LEGACY_PATH.test(`${p.qual ?? ""} ${p.with_check ?? ""}`)) {
@@ -343,33 +340,9 @@ export function tablePolicyIssues(
       }
     }
     if (p.permissive === "PERMISSIVE") {
-      const issue = permissiveIssue(p, subtree, legacy);
+      const issue = permissiveIssue(p, subtree);
       if (issue !== null) issues.push(issue);
     }
   }
   return issues;
 }
-
-const DIRECT_BYPASS = `current_setting'${BYPASS_SETTING.replace(".", "\\.")}'`;
-
-/**
- * The policies that admit the app.bypass_rls setting directly. A session that
- * can run SQL can set it, so such a policy holds only against a client that
- * never sets it. The form that calls stratum_legacy_bypass() is not listed
- * here; tablePolicyIssues refuses both forms.
- */
-export function tablePolicyWarnings(policies: PolicyRow[]): string[] {
-  const direct = new RegExp(DIRECT_BYPASS);
-  const warnings: string[] = [];
-  for (const p of policies) {
-    const exprs = [p.qual, p.with_check].filter((e): e is string => e !== null);
-    if (exprs.some((e) => direct.test(flatten(normalize(e))))) {
-      warnings.push(
-        `policy "${oneLine(p.policyname)}" admits app.bypass_rls directly. ` +
-          `Use the control role of migration 032, which PostgreSQL role membership decides, instead.`,
-      );
-    }
-  }
-  return warnings;
-}
-

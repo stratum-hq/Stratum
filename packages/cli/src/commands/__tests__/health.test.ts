@@ -17,6 +17,11 @@ vi.mock("../../utils/db.js", () => ({
   checkBypassRLS: vi.fn(),
   checkStratumTables: vi.fn(),
   scanTables: vi.fn(),
+  loginSchemaWarning: vi.fn(() => Promise.resolve(null)),
+  findStratumSchema: vi.fn(() => Promise.resolve(null)),
+  getAdminConnectionString: vi.fn(() => undefined),
+  getConnectionString: vi.fn(() => "postgres://app@localhost/db"),
+  onStratumSchema: vi.fn((pool: unknown) => Promise.resolve(pool)),
 }));
 
 class ExitError extends Error {

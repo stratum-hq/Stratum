@@ -66,6 +66,7 @@ describe("control-plane program without DATABASE_ADMIN_URL", () => {
   it.each([
     ["server", undefined, SERVER],
     ["server", "", SERVER],
+    ["server", "  ", SERVER],
     ["migration command", undefined, MIGRATE],
     ["migration command", "", MIGRATE],
   ])("the %s exits with code 1 and one line when the variable is %j", async (_name, adminUrl, program) => {

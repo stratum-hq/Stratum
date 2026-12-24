@@ -246,7 +246,7 @@ export async function validateApiKey(
   if (!found || found === "refused") return null;
 
   // The bookkeeping starts only after the validation connection is released,
-  // so a single-connection pool cannot deadlock. withClient gives it the RLS bypass.
+  // so a single-connection pool cannot deadlock.
   // When a stamp is due, we await it so that a read made after validateApiKey
   // resolves sees the new last_used_at. Without the await, listDormantKeys can
   // report a just-used key.

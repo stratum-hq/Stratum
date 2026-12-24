@@ -32,7 +32,6 @@ describe("evaluatePolicies", () => {
     const cases: Array<[string, PolicyRow[]]> = [
       ["with the policy Stratum generates", [policy({})]],
       ["with the older policy without NULLIF", [policy({ qual: WITHOUT_NULLIF })]],
-      ["with Stratum's administrative bypass OR the tenant match", [policy({ qual: WITH_BYPASS })]],
       [
         "with the operands reversed",
         [policy({ qual: "((NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid = tenant_id)" })],
@@ -111,7 +110,22 @@ describe("evaluatePolicies", () => {
       [
         "when only the administrative bypass is checked",
         [policy({ qual: "(current_setting('app.bypass_rls'::text, true) = 'on'::text)" })],
-        /USING/,
+        /reads app\.bypass_rls/,
+      ],
+      [
+        "when the legacy setting is ORed with the tenant match",
+        [policy({ qual: WITH_BYPASS })],
+        /"tenant_isolation" reads app\.bypass_rls/,
+      ],
+      [
+        "when only the WITH CHECK of a policy reads the legacy setting",
+        [policy({ with_check: WITH_BYPASS })],
+        /"tenant_isolation" reads app\.bypass_rls/,
+      ],
+      [
+        "when a restrictive policy reads the legacy setting",
+        [policy({}), policy({ policyname: "extra", permissive: "RESTRICTIVE", qual: WITH_BYPASS })],
+        /"extra" reads app\.bypass_rls/,
       ],
       [
         "when a second permissive policy admits every row",
@@ -245,15 +259,14 @@ describe("evaluatePolicies with the control role model of migration 032", () => 
   const control = (roles: string[]) =>
     policy({ policyname: "stratum_control_plane", qual: "true", with_check: "true", roles });
 
-  it("counts the legacy form of tenant_isolation as isolated", () => {
-    expect(evaluatePolicies([policy({ qual: LEGACY, with_check: LEGACY })], "public")).toEqual({
-      isolated: true,
-      issue: null,
-    });
+  it("refuses the legacy form of tenant_isolation", () => {
+    const verdict = evaluatePolicies([policy({ qual: LEGACY, with_check: LEGACY })], "public");
+    expect(verdict.isolated).toBe(false);
+    expect(verdict.issue).toContain("stratum_legacy_bypass()");
   });
 
   it("counts a table as isolated with stratum_control_plane for exactly the control role", () => {
-    expect(evaluatePolicies([policy({ qual: LEGACY }), control(["stratum_control"])], "public")).toEqual({
+    expect(evaluatePolicies([policy({}), control(["stratum_control"])], "public")).toEqual({
       isolated: true,
       issue: null,
     });

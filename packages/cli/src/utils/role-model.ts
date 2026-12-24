@@ -9,11 +9,11 @@ export interface RoleModelCheck {
 }
 
 /**
- * The checks of the role model of @stratum-hq/lib migration 032, from an
+ * The checks of the role model of @stratum-hq/lib, from an
  * inspectRoleModel() report. In `doctor` and `health` the application login
  * is the one of `--database-url` and the admin login the one of
- * `--admin-database-url`. In 1.x every problem is a warning: the hardening
- * is opt-in.
+ * `--admin-database-url`. Each problem is a warning here; `doctor` raises the
+ * severity of the ones that stop the setup from working.
  *
  * Before the control role is applied, only the hardening line is reported
  * (with the search path check, which does not depend on it); the other checks
@@ -32,7 +32,7 @@ export function roleModelChecks(report: RoleModelReport): RoleModelCheck[] {
     : [];
   if (!report.migrated) {
     return [
-      { status: "warn", label: "Control role", summary: "Migration 032 not applied; run the Stratum migrations" },
+      { status: "warn", label: "Control role", summary: "No control role model; run the Stratum migrations" },
       ...searchPath,
     ];
   }

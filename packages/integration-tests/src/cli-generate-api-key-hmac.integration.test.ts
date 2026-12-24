@@ -28,7 +28,7 @@ const SECRET = "cli-hmac-secret-0123456789-0123456789-0123456789";
 const NAME = `cli_hmac_${Date.now()}`;
 
 function generate(name: string, env: Record<string, string | undefined>): { code: number | null; out: string; key: string } {
-  const res = spawnSync(process.execPath, [CLI, "generate", "api-key", "--name", name, "--database-url", BASE_URL], {
+  const res = spawnSync(process.execPath, [CLI, "generate", "api-key", "--name", name, "--database-url", BASE_URL, "--admin-database-url", BASE_URL], {
     encoding: "utf8",
     env: { ...process.env, NODE_ENV: "test", ...env },
     timeout: 30000,

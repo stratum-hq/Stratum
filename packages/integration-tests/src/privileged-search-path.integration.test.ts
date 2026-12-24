@@ -226,7 +226,7 @@ describe("functions planted in a schema on the search path", () => {
 /** Runs the CLI and checks that it got as far as the output it should print. */
 function cli(args: string[], code: number | null, output: RegExp): () => Promise<void> {
   return async () => {
-    const res = runCli([...args, "--database-url", suUrl]);
+    const res = runCli([...args, "--database-url", suUrl, "--admin-database-url", suUrl]);
     expect(res.out).toMatch(output);
     if (code !== null) expect(res.code, res.out).toBe(code);
   };
@@ -309,7 +309,6 @@ const PRIVILEGED_PATHS: [string, () => Promise<void>][] = [
     "stratum db roles --apply",
     cli(["db", "roles", "--apply", "--admin-role", ADMIN, "--app-role", APP], 1, /did not create/),
   ],
-  ["stratum db lock", cli(["db", "lock", "--app-role", APP], 1, /no legacy switch/)],
   ["stratum doctor", cli(["doctor"], null, /Tenant parent cycles\s+None found/)],
   ["stratum health", cli(["health"], null, /RLS/)],
   ["stratum scan", cli(["scan"], 0, /sp_notes/)],

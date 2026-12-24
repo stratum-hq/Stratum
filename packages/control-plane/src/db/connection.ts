@@ -46,7 +46,7 @@ export class MissingAdminUrlError extends Error {
  * @throws MissingAdminUrlError - The variable is missing or empty.
  */
 export function getAdminPool(): pg.Pool {
-  const url = process.env.DATABASE_ADMIN_URL;
+  const url = process.env.DATABASE_ADMIN_URL?.trim();
   if (!url) throw new MissingAdminUrlError();
   if (!adminPool) adminPool = createPool(url);
   return adminPool;

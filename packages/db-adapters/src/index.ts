@@ -27,7 +27,6 @@ export {
 export type { CreatePolicyOptions } from "./rls/manager.js";
 export {
   tablePolicyIssues,
-  tablePolicyWarnings,
   permissivePolicyIssue,
   isControlPlanePolicy,
   DEFAULT_CONTROL_ROLE,
