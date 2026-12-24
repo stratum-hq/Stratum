@@ -14,7 +14,7 @@ deletes any client-sent copy of that header first. The header names are in
 
 ## Prerequisites
 
-- Node.js 20.9 or later (Next.js 16 needs it)
+- Node.js 22.12 or later
 - PostgreSQL 16+
 
 ## Setup

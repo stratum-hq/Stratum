@@ -1,5 +1,5 @@
-// The packages declare Node.js 20 or later, so CI runs the unit tests on each
-// major version. This test fails when ci.yml loses a version or stops running
+// The packages declare Node.js 22.12 or later, so CI runs the unit tests on
+// that release and on each later major version. This test fails when ci.yml loses a version or stops running
 // the tests in a job of the matrix.
 
 import { readFileSync } from "node:fs";
@@ -17,8 +17,8 @@ function step(firstLine) {
   return block;
 }
 
-it("installs, builds and tests on each of Node.js 20, 22, 24 and 26", () => {
-  expect(workflow).toContain('node-version: ["20", "22", "24", "26"]');
+it("installs, builds and tests on each of Node.js 22.12.0, 24 and 26", () => {
+  expect(workflow).toContain('node-version: ["22.12.0", "24", "26"]');
   expect(workflow).toContain("node-version: ${{ matrix.node-version }}");
   expect(workflow).toContain("name: Build & Test (Node.js ${{ matrix.node-version }})");
   for (const firstLine of ["run: npm ci", "name: Build packages", "name: Test"]) {
@@ -36,6 +36,6 @@ it("stops each job after 30 minutes", () => {
 
 it("runs the secret scan, lint and typecheck on one version only", () => {
   for (const name of ["Secret scan", "Lint", "Typecheck"]) {
-    expect(step(`name: ${name}`)).toContain("if: matrix.node-version == '20'");
+    expect(step(`name: ${name}`)).toContain("if: matrix.node-version == '24'");
   }
 });

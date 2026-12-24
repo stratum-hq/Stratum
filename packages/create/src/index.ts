@@ -158,17 +158,16 @@ function generatePackageJson(projectName: string, template: Template): string {
       scripts:
         template === "nextjs"
           ? { dev: "next dev", build: "next build", start: "next start" }
-          : // Node 20 cannot run a .ts file, so dev runs the source through tsx.
+          : // Node.js 22.12 cannot run a .ts file without a flag, so dev runs the source through tsx.
             { dev: "tsx watch --env-file=.env src/index.ts", build: "tsc", start: "node dist/index.js" },
       dependencies: deps,
       devDependencies: {
         typescript: "^5.3.0",
-        "@types/node": "^20.11.0",
+        "@types/node": "^22.12.0",
         ...(template === "nextjs" ? {} : { tsx: "^4.19.3", "@types/pg": "^8.11.0" }),
       },
       engines: {
-        // Next.js 16 needs Node.js 20.9 or later.
-        node: template === "nextjs" ? ">=20.9.0" : ">=20.0.0",
+        node: ">=22.12.0",
       },
     },
     null,

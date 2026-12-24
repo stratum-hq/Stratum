@@ -4,7 +4,7 @@ Thanks for your interest in contributing! This guide covers everything you need 
 
 ## Setting Up the Dev Environment
 
-**Prerequisites:** Node.js 20+, PostgreSQL 16+, Docker (optional but recommended)
+**Prerequisites:** Node.js 22.12+, PostgreSQL 16+, Docker (optional but recommended)
 
 ```bash
 # Clone and install dependencies
