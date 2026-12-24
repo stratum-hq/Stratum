@@ -150,7 +150,7 @@ await withTenantContext(appPool, acme.id, (client) => client.query("SELECT * FRO
 `createPglitePool(source?)` returns a `pg.Pool`-compatible object:
 
 - `source` is a PGlite instance or PGlite options. When you pass options, the pool creates the instance. `pool.end()` then closes the instance.
-- The pool loads no extension. Pass `extensions` for the ones your own SQL needs. A data directory that 1.x made needs two: see [Migrate to 2.0](https://docs.stratum-hq.org/guides/v2-migration/#pglite).
+- The pool loads no extension. Pass `extensions` for the ones your own SQL needs. A data directory that 1.x made needs two: see [Upgrade to 2.0](https://docs.stratum-hq.org/guides/v2-migration/#pglite).
 - `pool.end()` does not close an instance that you pass.
 - `pool.pglite` is the PGlite instance.
 
@@ -164,7 +164,7 @@ Limits:
 - **No concurrency.** Queries run one at a time. Do not use this adapter to test race conditions or lock contention.
 - **Superuser by default.** PGlite connects as the superuser `postgres`, and a superuser bypasses row-level security. Use `createRestrictedPool` when a test must prove isolation.
 - **Only part of `pg.Pool`.** The pool supports `query`, `connect`, `end` and `on`. Callbacks, cursors, `totalCount` and the other pool counters do not exist.
-- PGlite `^0.6.0` is the supported version. A data directory that PGlite 0.4 made does not open in 0.6: see [Migrate to 2.0](https://docs.stratum-hq.org/guides/v2-migration/#pglite).
+- PGlite `^0.6.0` is the supported version. A data directory that PGlite 0.4 made does not open in 0.6: see [Upgrade to 2.0](https://docs.stratum-hq.org/guides/v2-migration/#pglite).
 
 ## Security
 
