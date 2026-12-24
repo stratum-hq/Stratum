@@ -217,7 +217,12 @@ describe("PostgreSQL presets that provision as the superuser", () => {
     for (const script of ["stratum:migrate", "tenant:create -- acme", "stratum:doctor"]) {
       expect(files.get("README.md")).toContain(`npm run ${script}`);
     }
-    expect(files.get("scripts/stratum-doctor.mjs")).toContain("DATABASE_ADMIN_URL: adminUrl");
+    const doctor = files.get("scripts/stratum-doctor.mjs")!;
+    expect(doctor).toContain("DATABASE_ADMIN_URL: process.env.STRATUM_ADMIN_DATABASE_URL");
+    // Only the doctor of a preset with tables in app gets that schema on its search path.
+    const appSchema = preset.strategy === "rls" && (preset.orm === "prisma" || preset.orm === "drizzle");
+    expect(doctor.includes("-c search_path=public,app")).toBe(appSchema);
+    expect(files.get("README.md")!.includes("so the doctor does not check them")).toBe(preset.strategy !== "rls");
     expect(files.get("scripts/create-tenant.mjs")).toContain("createTenant({ name, slug })");
   });
 

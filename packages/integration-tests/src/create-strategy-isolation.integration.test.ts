@@ -136,14 +136,43 @@ function createTenants(dir: string, control: string, slugs: string[]): string[] 
   });
 }
 
-/** Runs the doctor command of the generated README and expects no failed check. */
-function expectDoctorToPass(dir: string, control: string): void {
+/** Runs the doctor command of the generated README. */
+function runDoctor(dir: string, control: string) {
   const command = fs.readFileSync(path.join(dir, "README.md"), "utf8").match(/^npm run stratum:doctor$/m)?.[0];
   expect(command).toBeDefined();
   const [cmd, ...args] = command!.split(" ");
-  const res = spawnSync(cmd, args, { cwd: dir, encoding: "utf8", env: { ...controlEnv(control), NO_COLOR: "1" } });
+  return spawnSync(cmd, args, { cwd: dir, encoding: "utf8", env: { ...controlEnv(control), NO_COLOR: "1" } });
+}
+
+/** Runs the doctor command of the generated README and expects no failed check. Returns its output. */
+function expectDoctorToPass(dir: string, control: string): string {
+  const res = runDoctor(dir, control);
   expect(res.status, res.stdout + res.stderr).toBe(0);
   expect(res.stdout).toContain("0 failed");
+  return res.stdout;
+}
+
+/**
+ * Expects the doctor to check the tables in the app schema: it fails while
+ * app.notes has no policy, and passes again after \`rlsFile\` runs.
+ */
+async function expectDoctorToCheckAppTables(dir: string, control: string, bootUrl: string, rlsFile: string): Promise<void> {
+  expect(expectDoctorToPass(dir, control)).toMatch(/Checked schemas\s+public, app\n/);
+  const c = new pg.Client({ connectionString: bootUrl });
+  await c.connect();
+  try {
+    await c.query("DROP POLICY tenant_isolation ON app.notes");
+    try {
+      const res = runDoctor(dir, control);
+      expect(res.status, res.stdout + res.stderr).not.toBe(0);
+      expect(res.stdout).toContain("app.notes:");
+    } finally {
+      await c.query(fs.readFileSync(path.join(dir, rlsFile), "utf8"));
+    }
+  } finally {
+    await c.end();
+  }
+  expectDoctorToPass(dir, control);
 }
 
 /** Writes the project's .env with the logins of the test server. Returns their URLs and role names. */
@@ -352,6 +381,11 @@ function isolationSuite(strategy: "rls" | "schema" | "database", orm: "prisma" |
 
     it("passes stratum doctor after the setup of its README", () => {
       expectDoctorToPass(dir, control);
+    }, 120_000);
+
+    it("has its tables in app checked by stratum doctor", async () => {
+      if (strategy !== "rls") return;
+      await expectDoctorToCheckAppTables(dir, control, urls.boot, "prisma/rls.sql");
     }, 120_000);
 
     it("shows the app login only the provisioned row of the tenant in context", async () => {
@@ -603,6 +637,10 @@ describe("generated postgres-rls-drizzle-none project", () => {
 
   it("passes stratum doctor after the setup of its README", () => {
     expectDoctorToPass(dir, control);
+  }, 120_000);
+
+  it("has its tables in app checked by stratum doctor", async () => {
+    await expectDoctorToCheckAppTables(dir, control, setup.urls.boot, "sql/rls.sql");
   }, 120_000);
 
   it("lets each tenant read and write only its own rows", () => {

@@ -151,7 +151,7 @@ function getDoctorNote(preset: StackPreset): string {
 \`\`\`bash
 npm run stratum:doctor
 \`\`\`
-`;
+${isolated ? "\nThe tenant tables have no tenant column and no row-level security, so the doctor does not check them: it checks Stratum's tables, `provisioned_tenants` and the roles.\n" : ""}`;
 }
 
 /** Setup steps of the PostgreSQL schema and database presets. */

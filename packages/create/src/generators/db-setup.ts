@@ -11,7 +11,9 @@ export function generateDbSetup(preset: StackPreset): DbSetupFile[] {
   if (preset.database === "postgres") {
     files.push({ filename: "scripts/stratum-migrate.mjs", content: STRATUM_MIGRATE });
     files.push({ filename: "scripts/create-tenant.mjs", content: CREATE_TENANT });
-    files.push({ filename: "scripts/stratum-doctor.mjs", content: STRATUM_DOCTOR });
+    // The Prisma and Drizzle rls presets keep their tables outside public.
+    const appSchema = preset.strategy === "rls" && (preset.orm === "prisma" || preset.orm === "drizzle");
+    files.push({ filename: "scripts/stratum-doctor.mjs", content: stratumDoctorScript(appSchema) });
   }
   if (preset.framework !== "nextjs") return files;
   // The bundler of Next.js does not resolve a `.js` specifier to a `.ts` file.
@@ -250,20 +252,38 @@ try {
 }
 `;
 
-const STRATUM_DOCTOR = `// Runs stratum doctor with the two logins of .env: npm run stratum:doctor
+/** scripts/stratum-doctor.mjs. With \`appSchema\`, the doctor also checks the tables in that schema. */
+function stratumDoctorScript(appSchema: boolean): string {
+  const searchPath = appSchema
+    ? `
+// stratum doctor checks the schemas on the search path of the app login. Your
+// tables are in the ${PRISMA_APP_SCHEMA} schema, so the doctor, and only the doctor, gets it
+// on its search path.
+const databaseUrl = new URL(process.env.DATABASE_URL);
+const options = databaseUrl.searchParams.get("options") ?? process.env.PGOPTIONS;
+databaseUrl.searchParams.set("options", [options, "-c search_path=public,${PRISMA_APP_SCHEMA}"].filter(Boolean).join(" "));
+`
+    : "";
+  return `// Runs stratum doctor with the two logins of .env: npm run stratum:doctor
 //
 // The CLI reads the admin login from DATABASE_ADMIN_URL.
 import { spawnSync } from "node:child_process";
 
-const adminUrl = process.env.STRATUM_ADMIN_DATABASE_URL;
-if (!adminUrl) throw new Error("STRATUM_ADMIN_DATABASE_URL must be set (see .env.example)");
-
+for (const key of ["DATABASE_URL", "STRATUM_ADMIN_DATABASE_URL"]) {
+  if (!process.env[key]) throw new Error(\`\${key} must be set (see .env.example)\`);
+}
+${searchPath}
 const result = spawnSync("npx", ["stratum", "doctor"], {
   stdio: "inherit",
-  env: { ...process.env, DATABASE_ADMIN_URL: adminUrl },
+  env: {
+    ...process.env,${appSchema ? `
+    DATABASE_URL: databaseUrl.toString(),` : ""}
+    DATABASE_ADMIN_URL: process.env.STRATUM_ADMIN_DATABASE_URL,
+  },
 });
 process.exitCode = result.status ?? 1;
 `;
+}
 
 const DRIZZLE_RLS_SQL = `-- Row-level security for the tenant-scoped tables of src/schema.ts.
 -- npm run db:push applies this file as the superuser after drizzle-kit push.
