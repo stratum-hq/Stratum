@@ -58,6 +58,8 @@ stratum migrate --all       # migrate all unmigrated tables interactively
 stratum migrate orders --tenant <tenant-uuid>   # assign existing rows to one tenant
 ```
 
+Run `migrate` as the login that owns your tables: `--database-url "$DATABASE_SUPERUSER_URL"` in the setups that Stratum generates. The application login of these setups owns no table, so PostgreSQL refuses its change.
+
 Each migration adds a `tenant_id UUID NOT NULL` column, enables `FORCE ROW LEVEL SECURITY`, creates a `tenant_isolation` policy, and indexes `tenant_id`. When a `tenants` table exists, the migration also adds a foreign key from `tenant_id` to `tenants(id)`, which needs the `REFERENCES` privilege on `tenants`; the command names the grant when it is missing.
 
 If the table already has rows, each row needs a tenant. Give that tenant with `--tenant <uuid>`, and the migration assigns every existing row to it. The tenant must exist in the `tenants` table, and the command reads it on the admin login (`--admin-database-url` or `DATABASE_ADMIN_URL`). Without `--tenant`, the migration stops and changes nothing. With `--all`, the same `--tenant` applies to every table that has rows.

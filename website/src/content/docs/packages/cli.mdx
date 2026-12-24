@@ -242,6 +242,8 @@ stratum migrate --all
 stratum migrate orders --tenant <tenant-uuid>
 ```
 
+Run `migrate` as the login that owns your tables: `--database-url "$DATABASE_SUPERUSER_URL"` in the setups that Stratum generates. The application login of these setups owns no table, so PostgreSQL refuses its change.
+
 For each table, migration:
 
 1. Adds `tenant_id UUID NOT NULL` column
@@ -250,7 +252,7 @@ For each table, migration:
 4. Creates index on `tenant_id`
 5. Adds foreign key to `tenants` table (if it exists)
 
-The foreign key needs the `REFERENCES` privilege on `tenants`. The role model does not give it to the application login, so after `stratum db roles` the migration stops, changes nothing, and names the grant (`GRANT REFERENCES (id) ON tenants TO <login>`). Granting it is opt-in: run it yourself, or `stratum db roles --apply --grant-references`.
+The foreign key needs the `REFERENCES` privilege on `tenants`. A superuser has it. For another login, the migration stops, changes nothing, and names the grant (`GRANT REFERENCES (id) ON tenants TO <login>`). See [Your own tables](/guides/hardening-roles/#your-own-tables).
 
 If the table already has rows, each row needs a tenant. Give that tenant with `--tenant <uuid>`, and the migration assigns every existing row to it. The tenant must exist in the `tenants` table; the command looks it up on the admin login. Without `--tenant`, the migration stops and changes nothing. With `--all`, the same `--tenant` applies to every table that has rows.
 

@@ -123,7 +123,7 @@ The check never repairs anything itself: you decide what each object is. The err
 
 2. **Remove what does not belong on Stratum's tables.** For example `DROP TRIGGER <name> ON <table>;`, `DROP RULE <name> ON <table>;`, or `ALTER TABLE <table> ALTER COLUMN <column> DROP DEFAULT;`. If you still need the behavior, move it to your own tables. A column whose type is not from `pg_catalog` or an extension has to be changed back to the type the migrations create.
 
-3. **Move functions and operators out of the Stratum schema.** For each function or operator the check names in the schema, drop it (`DROP FUNCTION <schema>.<name>(<argument types>);`, `DROP OPERATOR <schema>.<name> (<left type>, <right type>);`), or, if your application needs it, re-create it in a schema of your own (for example the application login's schema, below) and use it from there. Then make sure no login other than the admin login has `CREATE` on the Stratum schema: `REVOKE CREATE ON SCHEMA <schema> FROM <login>;`.
+3. **Move functions and operators out of the Stratum schema.** For each function or operator the check names in the schema, drop it (`DROP FUNCTION <schema>.<name>(<argument types>);`, `DROP OPERATOR <schema>.<name> (<left type>, <right type>);`), or, if your application needs it, re-create it in a schema of your own and use it from there. Then make sure no login other than the admin login has `CREATE` on the Stratum schema: `REVOKE CREATE ON SCHEMA <schema> FROM <login>;`.
 
 4. **Restore a changed Stratum function.** Run its `CREATE OR REPLACE FUNCTION` statement again as the owner of the Stratum tables (or a superuser). `node_modules/@stratum-hq/lib/dist/baseline.sql` contains the statements of `update_updated_at_column` (there it starts with `CREATE FUNCTION`, so add `OR REPLACE`) and `stratum_apply_control_role`. The control role re-creates the other Stratum functions itself when it is applied. If you defined a function of the same name for your own tables, give yours another name.
 
@@ -239,14 +239,15 @@ Rotate or revoke them. `stratum generate api-key` stores an HMAC hash whenever `
 
 ## Your own tables
 
-The role model changes nothing about your tables: the application login keeps owning them, and `createPolicy` and `stratum migrate` add the same tenant policy as before. One thing to know: a foreign key from your table to `tenants(id)` needs the `REFERENCES` privilege on `tenants`, which the read list does not include. `stratum migrate` stops and names the grant when it is missing. Granting it is opt-in, with `--grant-references`:
+A login that is not the application login creates and owns your tables. Run your migrations, `createPolicy` and `stratum migrate` with it, and give the application login only `SELECT`, `INSERT`, `UPDATE` and `DELETE`. See [The role model](#the-role-model).
 
-```bash
-stratum db roles --apply --grant-references --admin-role stratum_admin --app-role stratum_app \
-  --database-url postgres://postgres:...@host:5432/mydb
+A foreign key from your table to `tenants(id)` needs the `REFERENCES` privilege on `tenants`. A superuser has it. Another login does not have it: `stratum migrate` then stops, changes nothing, and names the grant. Run the grant as the owner of the Stratum tables or as a superuser:
+
+```sql
+GRANT REFERENCES (id) ON tenants TO <the login that owns your tables>;
 ```
 
-That adds `GRANT REFERENCES (id) ON tenants TO stratum_app` to the setup SQL. With it, the application login can also create foreign keys that make deleting a tenant fail while rows reference it, so grant it only when your tables need the foreign key.
+A login with this privilege can create a foreign key that makes the deletion of a tenant fail while rows refer to it. If your application login still owns your tables, `stratum db roles --apply --grant-references` gives the privilege to that login.
 
 ## Check the setup
 

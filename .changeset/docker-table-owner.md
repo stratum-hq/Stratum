@@ -1,5 +1,5 @@
 ---
-"@stratum-hq/cli": major
+"@stratum-hq/cli": minor
 ---
 
 `stratum scaffold docker`: the application login `stratum_app` no longer creates or owns tables.
