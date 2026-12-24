@@ -6,6 +6,7 @@ import {
   schemaIntegrityProblems,
   STRATUM_TABLES as ALL_STRATUM_TABLES,
   type PolicyDifference,
+  type RoleModelReport,
 } from "@stratum-hq/lib";
 import {
   connectDb,
@@ -329,7 +330,7 @@ export async function setupChecks(options: {
     ? await onStratumSchema(adminPool, getAdminConnectionString(flags) as string, stratumSchema)
     : undefined;
   try {
-    results.push(...(await checkRoleModel(appOnSchema, adminOnSchema, controlRole)));
+    results.push(...(await checkRoleModel(pool, appOnSchema, adminOnSchema, controlRole)));
     const objects = await ownerRightsObjects(catalog, appOnSchema, control, schema, schemas);
     if (objects.length > 0) {
       results.push({
@@ -376,17 +377,43 @@ async function checkLegacyKeyHashes(pool: pg.PoolClient, schema: string): Promis
  * that cannot is a failure: no cross-tenant work of the library runs on it.
  */
 async function checkRoleModel(
+  loginPool: pg.Pool,
   pool: pg.Pool,
   adminPool: pg.Pool | undefined,
   controlRole: string | undefined,
 ): Promise<CheckResult[]> {
   try {
-    const checks = roleModelChecks(await inspectRoleModel({ appPool: pool, adminPool, controlRole }));
+    const checks = roleModelChecks(await inspectApplication(loginPool, pool, adminPool, controlRole));
     return checks.map((c) => (c.label === "Admin role" && c.status === "warn" ? { ...c, status: "fail" } : c));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return [{ status: "fail", label: "Control role", summary: "Could not check the role model", details: [msg] }];
   }
+}
+
+/**
+ * The inspectRoleModel() report of the application connection. A `role` setting
+ * makes the statements run as another role than the login that opened the
+ * session, which can take its own rights again. The report then has the
+ * problems of both. `loginPool` has the settings of --database-url, which a new
+ * pool of `pool` can replace.
+ */
+async function inspectApplication(
+  loginPool: pg.Pool,
+  pool: pg.Pool,
+  adminPool: pg.Pool | undefined,
+  controlRole: string | undefined,
+): Promise<RoleModelReport> {
+  const options = { appPool: pool, adminPool, controlRole };
+  const { rows } = await pinnedQuery<{ login: string; role: string }>(
+    loginPool,
+    "SELECT session_user::text AS login, current_user::text AS role",
+  );
+  const { login, role } = rows[0];
+  if (login === role) return inspectRoleModel(options);
+  const ofLogin = await inspectRoleModel({ ...options, appRole: login });
+  const ofRole = await inspectRoleModel({ ...options, appRole: role });
+  return { ...ofRole, appIssues: [...(ofLogin.appIssues ?? []), ...(ofRole.appIssues ?? [])] };
 }
 
 /**

@@ -92,7 +92,9 @@ Checks:
   - it does not have the rights of `pg_read_server_files`, `pg_write_server_files` or `pg_execute_server_program`;
   - it is not a member of the control role, and is not the admin login;
   - it owns no Stratum object and not the Stratum schema, and cannot create objects in that schema;
-  - it writes no Stratum table or column, reads no credential table or column, and has no `TRIGGER` privilege on a Stratum table
+  - it writes no Stratum table or column, reads no credential table or column, and has no `TRIGGER` privilege on a Stratum table.
+
+  A `role` setting can make a connection run as another role than its login. `doctor` and `health` then check both, and name the one with the problem
 - Owner rights: views and functions that run with the rights of their owner (a warning, see [Owner rights](#owner-rights))
 - Admin role: the login of `--admin-database-url` can act as the control plane
 - Stratum policies: how RLS and the policies of the Stratum tables differ from the canonical set of `@stratum-hq/lib` (`stratum db roles --apply` restores it)

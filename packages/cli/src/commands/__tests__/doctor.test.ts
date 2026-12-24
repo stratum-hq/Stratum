@@ -63,6 +63,9 @@ const STRATUM_TABLES = [
 function makeFakePool(schemaTables: string[], maxDepth = 3, versionNum = 170012, schema1x = false, version = "16.9") {
   const pool = {
     query: vi.fn((sql: string) => {
+      if (sql.includes("session_user")) {
+        return Promise.resolve({ rows: [{ login: "app", role: "app" }] });
+      }
       if (sql.includes("ancestry_ltree")) {
         return Promise.resolve({ rows: [{ found: schema1x }] });
       }
@@ -311,6 +314,25 @@ describe("doctor", () => {
       await expect(doctor({})).rejects.toMatchObject({ code: 1 });
 
       expect(line("App role")).toContain("✗");
+    });
+
+    it("checks the login and the role of a session that runs as another role", async () => {
+      const pool = makeFakePool(STRATUM_TABLES);
+      const answer = pool.query.getMockImplementation()!;
+      pool.query.mockImplementation((sql: string) =>
+        sql.includes("session_user") ? Promise.resolve({ rows: [{ login: "owner", role: "app" }] }) : answer(sql),
+      );
+      useDatabase(pool);
+      (inspectRoleModel as Mock).mockImplementation(({ appRole }: { appRole: string }) =>
+        Promise.resolve(roleReport({ appIssues: [`problem of ${appRole}`] })),
+      );
+
+      await expect(doctor({})).rejects.toMatchObject({ code: 1 });
+
+      expect(line("App role")).toContain("2 problem(s)");
+      const printed = logSpy.mock.calls.flat().join("\n");
+      expect(printed).toContain("problem of owner");
+      expect(printed).toContain("problem of app");
     });
 
     it("keeps wider attributes of the control role a warning", async () => {
