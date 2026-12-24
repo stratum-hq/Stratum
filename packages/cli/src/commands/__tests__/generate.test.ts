@@ -68,3 +68,17 @@ describe("generate api-key without an admin login", () => {
     await expect(generateApiKey({ name: "svc" })).rejects.toThrow("DATABASE_ADMIN_URL");
   });
 });
+
+describe("generate api-key and an unknown option", () => {
+  it.each([
+    ["a value after a space", "admin-database-url postgres://u:secret@host/db"],
+    ["a value after =", "admin-url=postgres://u:secret@host/db"],
+  ])("prints only the name of an option with %s", async (_name, flag) => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = await generateApiKey({ [flag]: true }).then(
+      () => "",
+      (err: Error) => err.message,
+    );
+    expect(error).toBe(`Unknown option for generate api-key: --${flag.split(/[= ]/)[0]}`);
+  });
+});

@@ -48,7 +48,9 @@ export async function generateApiKey(flags: Record<string, string | boolean>): P
   // --tenant must stop the command, not widen the key.
   const unknown = Object.keys(flags).find((flag) => !API_KEY_FLAGS.has(flag));
   if (unknown !== undefined) {
-    throw new Error(`Unknown option for generate api-key: ${unknown.length === 1 ? "-" : "--"}${unknown}`);
+    // One quoted argument can hold a value, and a value can be a secret.
+    const name = unknown.split(/[= ]/)[0];
+    throw new Error(`Unknown option for generate api-key: ${name.length === 1 ? "-" : "--"}${name}`);
   }
   const tenantId = parseTenantFlag(flags) ?? null;
 

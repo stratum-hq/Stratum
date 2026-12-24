@@ -258,3 +258,54 @@ describe("the control role model of migration 032", () => {
     );
   });
 });
+
+describe("quoted identifiers", () => {
+  /** A tenant_isolation policy next to a subtree policy that calls the function in the schema `qualifier`. */
+  const subtree = (qualifier: string): PolicyRow[] => [
+    policy({}),
+    policy({
+      policyname: "tenant_subtree_read",
+      cmd: "SELECT",
+      qual: SUBTREE_READ.replace("SELECT stratum_", () => `SELECT ${qualifier}.stratum_`),
+    }),
+  ];
+
+  it.each([
+    ["a space", "my strat", '"my strat"'],
+    ["a capital letter", "Stratum", '"Stratum"'],
+    ["a dash", "my-strat", '"my-strat"'],
+    ["a parenthesis", "a)b(", '"a)b("'],
+    ["a quote", 'a"b', '"a""b"'],
+    ["a single quote", "a'b", '"a\'b"'],
+    ["the text of an OR", "x) or (y", '"x) or (y"'],
+    ["the text of a cast", "a::text", '"a::text"'],
+    ["a dollar sign", "a$b", '"a$b"'],
+    ["a reserved word", "user", '"user"'],
+  ])("accepts the subtree policy in a schema with %s", (_name, schema, qualifier) => {
+    expect(tablePolicyIssues(subtree(qualifier), schema)).toEqual([]);
+  });
+
+  it.each([
+    ["Stratum", "stratum"],
+    ["stratum", '"Stratum"'],
+    ["my strat", '"My Strat"'],
+    ["my strat", '"mystrat"'],
+    ["mystrat", '"my strat"'],
+    ["x", '"x) or (y"'],
+  ])("refuses a function of another schema than %j, such as %s", (schema, qualifier) => {
+    expect(tablePolicyIssues(subtree(qualifier), schema)).toHaveLength(1);
+  });
+
+  it.each(['"tenant_id "', '"Tenant_Id"', '"tenant_id)"', '"x) OR (tenant_id"'])(
+    "refuses a policy that compares the column %s with the tenant",
+    (column) => {
+      const qual = GENERATED.replace("tenant_id =", () => `${column} =`);
+      expect(tablePolicyIssues([policy({ qual })])).toHaveLength(1);
+    },
+  );
+
+  it("refuses a setting value that only looks like subtree after a change of the literal", () => {
+    const qual = SUBTREE_READ.replace("'subtree'", "'(subtree)'");
+    expect(tablePolicyIssues([policy({}), policy({ policyname: "s", cmd: "SELECT", qual })], "public")).toHaveLength(1);
+  });
+});

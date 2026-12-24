@@ -184,7 +184,12 @@ export async function findStratumSchema(
   flags: Record<string, string | boolean>,
   adminPool?: pg.Pool,
 ): Promise<string | null> {
-  const named = roleFlag(flags, "schema");
+  // Each name that the catalog lists is valid here: it reaches SQL only as a
+  // parameter or through quoteIdent.
+  const named = flags.schema;
+  if (named !== undefined && (typeof named !== "string" || named === "")) {
+    throw new Error("--schema needs a value: --schema <schema>");
+  }
   const schemas = await stratumSchemas(pool);
   if (schemas.length === 0) return null;
   const found = schemas.join(", ");

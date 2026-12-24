@@ -29,6 +29,7 @@ let su: pg.Client;
 let suPool: pg.Pool;
 let tenantId: string;
 let tenantIdB: string;
+let tenantIdSpaced: string;
 
 function runCli(args: string[]): { code: number | null; out: string } {
   const res = spawnSync(process.execPath, [CLI, ...args, "--database-url", appUrl], {
@@ -49,23 +50,26 @@ function line(out: string, label: string): string {
 
 /** Installs Stratum in the schema `schema` of the scratch database. */
 async function install(schema: string): Promise<void> {
-  await suPool.query(`CREATE SCHEMA ${schema}`);
+  const quoted = `"${schema}"`;
+  await suPool.query(`CREATE SCHEMA ${quoted}`);
   const pool = new pg.Pool({
     connectionString: urlFor({ database: DB }),
     max: 2,
-    options: `-c search_path=${schema}`,
+    // A space in the value of an option needs a backslash.
+    options: `-c search_path=${quoted.replace(/ /g, "\\ ")}`,
   });
   try {
     await migrate({ pool, controlRole: CONTROL });
     const stratum = new Stratum({ pool, adminPool: pool, controlRole: CONTROL, logger: noopLogger });
-    const slug = `cli_${schema}`;
+    const slug = `cli_${schema.replace(/ /g, "_")}`;
     const { id } = await stratum.createTenant({ name: slug, slug });
     if (schema === "tenancy") tenantId = id;
-    else tenantIdB = id;
+    else if (schema === "tenancy_b") tenantIdB = id;
+    else tenantIdSpaced = id;
   } finally {
     await pool.end();
   }
-  await suPool.query(`GRANT USAGE ON SCHEMA ${schema} TO "${APP}", "${ADMIN}"`);
+  await suPool.query(`GRANT USAGE ON SCHEMA ${quoted} TO "${APP}", "${ADMIN}"`);
 }
 
 beforeAll(async () => {
@@ -213,5 +217,43 @@ describe("Stratum tables in two schemas", () => {
       );
       expect(fk.rows).toEqual([{ target: "tenancy_b.tenants" }]);
     });
+  });
+});
+
+describe("Stratum tables in a schema whose name has a space", () => {
+  const SCHEMA = "my strat";
+  const named = (args: string[]) => withAdmin([...args, "--schema", SCHEMA]);
+
+  beforeAll(async () => {
+    await install(SCHEMA);
+    await suPool.query(`GRANT REFERENCES (id) ON "${SCHEMA}".tenants TO "${APP}"`);
+    await suPool.query(`CREATE TABLE public.cli_schema_spaced (id int)`);
+    await suPool.query(`INSERT INTO public.cli_schema_spaced VALUES (1)`);
+    await suPool.query(`ALTER TABLE public.cli_schema_spaced OWNER TO "${APP}"`);
+  }, 120_000);
+
+  it("doctor passes, with the subtree policies of that schema", () => {
+    const { code, out } = named(["doctor"]);
+    expect(code, out).toBe(0);
+    expect(line(out, "Schema tables")).toContain("7/7");
+    expect(line(out, "RLS policies")).toContain("filter by tenant");
+    expect(line(out, "Stratum policies")).toContain("match");
+    expect(line(out, "Control role")).toContain("Hardening active");
+  });
+
+  it("generate api-key writes the key into that schema", async () => {
+    const { code, out } = named(["generate", "api-key", "--name", "cli_schema_spaced", "--tenant", tenantIdSpaced]);
+    expect(code, out).toBe(0);
+    const res = await suPool.query(`SELECT 1 FROM "${SCHEMA}".api_keys WHERE name = 'cli_schema_spaced'`);
+    expect(res.rows).toHaveLength(1);
+  });
+
+  it("migrate --tenant finds the tenant in that schema and adds the foreign key", async () => {
+    const { code, out } = named(["migrate", "cli_schema_spaced", "--tenant", tenantIdSpaced]);
+    expect(code, out).toBe(0);
+    const fk = await suPool.query(
+      "SELECT confrelid::regclass::text AS target FROM pg_constraint WHERE conname = 'fk_cli_schema_spaced_tenant_id'",
+    );
+    expect(fk.rows).toEqual([{ target: `"${SCHEMA}".tenants` }]);
   });
 });

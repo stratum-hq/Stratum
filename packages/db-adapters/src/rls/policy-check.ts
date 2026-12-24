@@ -66,22 +66,43 @@ const CONTROL_POLICY = "stratum_control_plane";
 /** The default control role of migration 032. */
 export const DEFAULT_CONTROL_ROLE = "stratum_control";
 
-/** Drops whitespace and casts, lower-cases, and keeps string literals intact. */
+/**
+ * Index of the quote that closes the one at `open`, or -1. A doubled quote ends
+ * here and opens again at once, so its text stays quoted.
+ */
+function closingQuote(expr: string, open: number): number {
+  return expr.indexOf(expr[open], open + 1);
+}
+
+/** A string literal or a double-quoted identifier starts here. */
+const isQuote = (ch: string) => ch === "'" || ch === '"';
+
+/**
+ * Drops whitespace and casts and lower-cases, but keeps string literals and
+ * quoted identifiers as they are: a change there changes what they name.
+ */
 function normalize(expr: string): string {
   let out = "";
+  let code = "";
+  // Casts such as ::text, ::uuid and ::character varying (spaces already gone).
+  const flush = () => {
+    out += code.replace(/::[a-z_]+(?:\[\])?/g, "");
+    code = "";
+  };
   for (let i = 0; i < expr.length; i++) {
     const ch = expr[i];
-    if (ch === "'") {
-      const end = expr.indexOf("'", i + 1);
+    if (isQuote(ch)) {
+      const end = closingQuote(expr, i);
       const stop = end === -1 ? expr.length : end + 1;
+      flush();
       out += expr.slice(i, stop);
       i = stop - 1;
     } else if (!/\s/.test(ch)) {
-      out += ch.toLowerCase();
+      code += ch.toLowerCase();
     }
   }
-  // Casts such as ::text, ::uuid and ::character varying (spaces already gone).
-  return out.replace(/::[a-z_]+(?:\[\])?/g, "");
+  flush();
+  return out;
 }
 
 /** Index of the parenthesis that closes the one at `open`. */
@@ -89,8 +110,8 @@ function closingParen(expr: string, open: number): number {
   let depth = 0;
   for (let i = open; i < expr.length; i++) {
     const ch = expr[i];
-    if (ch === "'") {
-      const end = expr.indexOf("'", i + 1);
+    if (isQuote(ch)) {
+      const end = closingQuote(expr, i);
       if (end === -1) return -1;
       i = end;
     } else if (ch === "(") {
@@ -123,8 +144,8 @@ function splitTopLevel(expr: string, op: "and" | "or"): string[] {
   let start = 0;
   for (let i = 0; i < expr.length; i++) {
     const ch = expr[i];
-    if (ch === "'") {
-      const end = expr.indexOf("'", i + 1);
+    if (isQuote(ch)) {
+      const end = closingQuote(expr, i);
       if (end === -1) break;
       i = end;
     } else if (ch === "(") {
@@ -141,9 +162,9 @@ function splitTopLevel(expr: string, op: "and" | "or"): string[] {
   return parts.map(stripOuterParens);
 }
 
-/** Removes every parenthesis; only safe on an operand with no AND / OR in it. */
+/** Removes every parenthesis outside quotes; only safe on an operand with no AND / OR in it. */
 function flatten(expr: string): string {
-  return expr.replace(/[()]/g, "");
+  return expr.replace(/'[^']*'|"[^"]*"|[()]/g, (m) => (m === "(" || m === ")" ? "" : m));
 }
 
 const SETTING_READ = `current_setting'${TENANT_SETTING.replace(".", "\\.")}'(?:,(?:true|false))?`;
@@ -162,18 +183,19 @@ const SCOPE_MATCH = new RegExp(
  * could return any ids.
  */
 function subtreeMatch(functionSchema: string | undefined): RegExp {
-  const qualifier =
-    functionSchema === undefined ? "" : `(?:${escapeRegExp(quoteIdent(functionSchema).toLowerCase())}\\.)?`;
+  let qualifier = "";
+  if (functionSchema !== undefined) {
+    // PostgreSQL quotes a name when it must, which includes reserved words. The
+    // quoted form is exact for every name; the bare form only for a plain one.
+    const forms = [`"${functionSchema.replace(/"/g, '""')}"`];
+    if (/^[a-z_][a-z0-9_]*$/.test(functionSchema)) forms.push(functionSchema);
+    qualifier = `(?:(?:${forms.map(escapeRegExp).join("|")})\\.)?`;
+  }
   return new RegExp(`^tenant_id=anyselect${qualifier}${SUBTREE_FUNCTION}(?:as${SUBTREE_FUNCTION})?$`);
 }
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** The identifier as PostgreSQL prints it: quoted unless it is a plain lowercase name. */
-function quoteIdent(name: string): string {
-  return /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replace(/"/g, '""')}"`;
 }
 
 /**

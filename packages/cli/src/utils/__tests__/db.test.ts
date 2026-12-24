@@ -249,6 +249,14 @@ describe("findStratumSchema", () => {
     await expect(findStratumSchema(pool(["a", "b"], "a"), { schema: "b" })).resolves.toBe("b");
   });
 
+  it.each(["My Strat", "my-strat", "Stratum"])("takes %j from --schema", async (schema) => {
+    await expect(findStratumSchema(pool([schema, "b"]), { schema })).resolves.toBe(schema);
+  });
+
+  it.each([true, ""])("refuses --schema %j", async (schema) => {
+    await expect(findStratumSchema(pool(["a"]), { schema })).rejects.toThrow("--schema needs a value");
+  });
+
   it("refuses a --schema that has no Stratum tables", async () => {
     await expect(findStratumSchema(pool(["a"]), { schema: "b" })).rejects.toThrow(/"b".*a/);
   });
