@@ -198,7 +198,9 @@ function lockCommand(schema: string): Failure {
   }
   return {
     check: "Legacy switch",
-    action: "Run with DATABASE_ADMIN_URL set to the URL of the admin login:",
+    action:
+      "Run with DATABASE_ADMIN_URL set to the URL of the admin login, and with DATABASE_URL unset " +
+      "or set to the URL of the application login:",
     items: [`${CLI_1X} db lock --schema ${schema}`],
   };
 }
@@ -229,12 +231,11 @@ async function controlRoleFailures(client: pg.ClientBase, schema: string, logins
     return failures;
   }
   const tables = [...new Set((await policyProblems(client, schema, logins.control)).map((d) => d.table))].sort();
-  const problems = [...(tables.length > 0 ? [`differs: ${tables.join(", ")}`] : [])].concat(
-    await controlRoleProblems(client, schema, logins.control),
-  );
+  const problems = await controlRoleProblems(client, schema, logins.control);
+  if (tables.length > 0) problems.unshift(`row-level security differs: ${tables.join(", ")}`);
   if (problems.length > 0) {
     const apply = applyCommand(schema, logins);
-    failures.push({ ...apply, items: [...(apply.items ?? []), ...problems] });
+    failures.push({ ...apply, items: [...(apply.items ?? []), "It repairs:", ...problems.map((p) => `  ${p}`)] });
   }
   return failures;
 }
