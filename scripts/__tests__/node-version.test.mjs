@@ -32,30 +32,74 @@ describe("engine ranges", () => {
   });
 });
 
-/** Return the tag of each Node.js image that a Dockerfile or a Compose file in `text` starts from. */
+/**
+ * Return the tag of each Node.js image that `text`, a Dockerfile or a Compose
+ * file, starts from. The image can have flags of `FROM` and a registry prefix.
+ */
 function nodeImageTags(text) {
-  return [...text.matchAll(/(?:\bFROM|\bimage:)\s+node:([\w.-]+)/g)].map((match) => match[1]);
+  const image = /(?:\bFROM(?:\s+--\S+)*|\bimage:)\s+["']?(?:[\w.:-]+\/)*node:([\w.-]+)/g;
+  return [...text.matchAll(image)].map((match) => match[1]);
 }
 
-/** Report whether an image tag such as `24-alpine` names Node.js 22.12 or later. */
+/** Return each version that a `node-version` key of a workflow names. */
+function workflowVersions(text) {
+  return [...text.matchAll(/^\s*node-version:(.*)$/gm)]
+    .map((match) => match[1].trim())
+    // A matrix expression repeats the versions of the `node-version` list.
+    .filter((value) => !value.startsWith("${{"))
+    .flatMap((value) => value.match(/[\w.]+/g) ?? [value]);
+}
+
+/** Report whether a version such as `24-alpine` names Node.js 22.12 or later. */
 function isSupported(tag) {
   const [major, minor] = tag.split("-")[0].split(".").map(Number);
   // A bare `22` is the newest release of that line, which is later than 22.12.
   return major > 22 || (major === 22 && (minor === undefined || minor >= 12));
 }
 
+describe("nodeImageTags", () => {
+  it.each([
+    ["FROM node:20-alpine AS builder", ["20-alpine"]],
+    ["FROM --platform=$BUILDPLATFORM node:20", ["20"]],
+    ["FROM docker.io/library/node:20", ["20"]],
+    ["FROM --platform=linux/amd64 registry.example:5000/node:22.11", ["22.11"]],
+    ['    image: "node:24-alpine"', ["24-alpine"]],
+    ["FROM nginx:alpine AS runner", []],
+    ["    image: postgres:16-alpine", []],
+  ])("reads %s", (text, tags) => {
+    expect(nodeImageTags(text)).toEqual(tags);
+  });
+});
+
 describe("Node.js images", () => {
-  const dockerfiles = tracked(":(glob)**/Dockerfile*");
+  const files = tracked(
+    ":(glob)**/Dockerfile*",
+    ":(glob)**/*.Dockerfile",
+    ":(glob)**/*compose*.yml",
+    ":(glob)**/*compose*.yaml",
+  );
   // The generators hold the text of the Docker files that they write.
   const generators = tracked("packages/create/src", "packages/cli/src/commands").filter(
     (file) => !file.includes("__tests__"),
   );
 
   it("finds the images of the repository", () => {
-    expect(dockerfiles.flatMap((file) => nodeImageTags(read(file))).length).toBeGreaterThan(0);
+    expect(files.flatMap((file) => nodeImageTags(read(file))).length).toBeGreaterThan(0);
   });
 
-  it.each([...dockerfiles, ...generators])("%s starts from no Node.js older than 22.12", (file) => {
+  it.each([...files, ...generators])("%s starts from no Node.js older than 22.12", (file) => {
     expect(nodeImageTags(read(file)).filter((tag) => !isSupported(tag))).toEqual([]);
+  });
+});
+
+describe("workflows", () => {
+  const workflows = tracked(".github/workflows");
+
+  it("name a Node.js version", () => {
+    expect(workflows.flatMap((file) => workflowVersions(read(file))).length).toBeGreaterThan(0);
+  });
+
+  it.each(workflows)("%s runs no Node.js older than 22.12", (file) => {
+    expect(workflowVersions(read(file)).filter((version) => !isSupported(version))).toEqual([]);
   });
 });

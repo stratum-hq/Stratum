@@ -18,3 +18,7 @@
 The package requires Node.js 22.12 or later. Releases before 22.12
 are not supported. Upgrade Node.js before you upgrade the package. Projects that
 `@stratum-hq/create` generates require Node.js 22.12 or later too.
+
+On an older Node.js release, `@stratum-hq/lib`, the control plane and the CLI
+still start. They emit one `STRATUM_NODE_VERSION` warning, now of the type
+`Warning`, so `--no-deprecation` does not hide it.
