@@ -30,7 +30,7 @@ export const POSTGRES_APP_PASSWORD = "dev_app_password";
 /**
  * Name of the login Stratum itself connects as: the library's adminPool,
  * which runs the Stratum migrations. It is a member of the control role of
- * @stratum-hq/lib migration 032, not a superuser.
+ * @stratum-hq/lib, not a superuser.
  */
 export function postgresStratumRole(dbName: string): string {
   return `${dbName}_stratum`;
@@ -72,7 +72,7 @@ ALTER ROLE CURRENT_USER IN DATABASE "${dbName}" SET search_path = public;
     strategyGrant += provisionedTenantsSql(role, strategy);
   }
   return `
--- Stratum's control role (migration 032 of @stratum-hq/lib). Every Stratum
+-- Stratum's control role (see @stratum-hq/lib). Every Stratum
 -- table gets a policy for it, and only its members reach rows across
 -- tenants.
 CREATE ROLE stratum_control NOLOGIN NOSUPERUSER NOBYPASSRLS;

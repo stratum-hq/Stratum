@@ -4,21 +4,8 @@ import '../styles/global.css';
 import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
 import { Code } from 'astro:components';
+import { quickstart } from '../data/quickstart';
 import { screen, logo, logoCols, earthBand, rowsToHtml } from '../../../assets/ansi/ansi';
-
-const setupCode = `import { Pool } from "pg";
-import { Stratum } from "@stratum-hq/lib";
-
-const stratum = new Stratum({ pool: new Pool(), autoMigrate: true });
-await stratum.initialize();
-
-// Create a hierarchy
-const root = await stratum.createTenant({ name: "AcmeSec", slug: "acmesec" });
-const msp  = await stratum.createTenant({ name: "NorthStar", slug: "northstar", parent_id: root.id });
-
-// Config resolves up the ancestry chain
-await stratum.setConfig(root.id, "max_users", { value: 1000, locked: false });
-const config = await stratum.resolveConfig(msp.id);`;
 
 // Published, installable packages under @stratum-hq/*. The private demo and
 // integration-tests packages are not on npm, and @stratum-hq/stratum is an empty
@@ -190,12 +177,12 @@ const menu = [
 <pre class="earth" data-earth="1" data-cols="150" aria-hidden="true" set:html={band(1)} />
 
 <section class="bbs-sec" aria-labelledby="code-title">
-  <h2 class="bbs-h" id="code-title"><span class="sr-only">Eight lines</span><span class="h-art" style={`--cols:${headingCols('EIGHT LINES')}`} aria-hidden="true" set:html={heading('EIGHT LINES')} /></h2>
-  <p class="bbs-sub">Eight lines to a working hierarchy. Connect a Postgres pool, create tenants with parent references, and config resolves automatically up the tree. No migrations to hand-write, no join tables to manage.</p>
+  <h2 class="bbs-h" id="code-title"><span class="sr-only">Quick start</span><span class="h-art" style={`--cols:${headingCols('QUICK START')}`} aria-hidden="true" set:html={heading('QUICK START')} /></h2>
+  <p class="bbs-sub">One program to a working hierarchy. Connect an admin pool and an application pool, create tenants with parent references, and config resolves automatically up the tree. No migrations to hand-write, no join tables to manage.</p>
   <figure class="frame code">
-    <figcaption class="frame-title">SETUP.TS</figcaption>
-    <Code code={setupCode} lang="ts" theme="css-variables" />
-    <p class="code-out"><span class="a-vein">→</span> config.max_users = &#123; value: <b>1000</b>, inherited: true, source_tenant_id: root.id &#125; <span class="a-silt">resolved from d0</span></p>
+    <figcaption class="frame-title">QUICKSTART.MJS</figcaption>
+    <Code code={quickstart} lang="js" theme="css-variables" />
+    <p class="code-out"><span class="a-vein">→</span> config.max_seats = &#123; value: <b>500</b>, inherited: true, source_tenant_id: msp.id &#125; <span class="a-silt">resolved from d0</span></p>
   </figure>
 </section>
 

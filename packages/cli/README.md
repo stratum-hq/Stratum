@@ -69,7 +69,8 @@ A table counts as isolated only when RLS is enabled and forced and its policies 
 ### `stratum generate api-key`
 
 ```bash
-stratum generate api-key --name "web-app" --tenant <tenant-uuid>
+stratum generate api-key --name "web-app" --tenant <tenant-uuid> \
+  --admin-database-url postgres://stratum_admin:pass@host:5432/mydb
 ```
 
 The plaintext key is printed once and never stored. With `STRATUM_API_KEY_HMAC_SECRET` set, the key is stored with an HMAC hash, as `@stratum-hq/lib` stores it. The command needs the admin login (`--admin-database-url` or `DATABASE_ADMIN_URL`).

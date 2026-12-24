@@ -59,7 +59,7 @@ const TENANT_ID_TABLES = [
   "usage_events",
 ];
 
-/** Tables without the subtree read of migration 031: only their own tenant reads their rows. */
+/** Tables without the subtree read: only their own tenant reads their rows. */
 const EXACT_TENANT_TABLES = ["webhooks", "api_keys", "tenant_domains"];
 const SUBTREE_TENANT_ID_TABLES = TENANT_ID_TABLES.filter((t) => !EXACT_TENANT_TABLES.includes(t));
 

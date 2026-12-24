@@ -10,10 +10,10 @@ async function currentLogin(pool: pg.Pool): Promise<string> {
 async function migrate(): Promise<void> {
   const adminPool = getAdminPool();
   console.log("Running migrations...");
-  // The control role of lib migration 032 (see config.controlRole). Unset:
+  // The control role (see config.controlRole). Unset:
   // the database's, else stratum_control.
   const controlRole = process.env.STRATUM_CONTROL_ROLE ? { controlRole: process.env.STRATUM_CONTROL_ROLE } : {};
-  // Migration 032 grants the control role to the admin login, so it must not
+  // The migration grants the control role to the admin login, so it must not
   // be the application's login.
   const admin = await currentLogin(adminPool);
   if (admin === (await currentLogin(getPool()))) {

@@ -79,7 +79,7 @@ try {
 
 The check recognizes the form Stratum generates, with the operands in either order, with casts, or ANDed with other conditions. A policy that isolates correctly but is written in another form is also refused; replace it with the generated form. This is a breaking change for callers that relied on the old skip, shipped in a minor release.
 
-A permissive policy named `stratum_control_plane` is accepted only when it applies to exactly the control role of migration 032 (`stratum_control` by default; pass `{ controlRole }` to `createPolicy` for another name). `createPolicy`, `createIsolationPolicy` and `migrateTable` refuse a table with a policy that reads `app.bypass_rls` or calls `stratum_legacy_bypass()`, the legacy path of 1.x. Stratum does not change the policy.
+A permissive policy named `stratum_control_plane` is accepted only when it applies to exactly the control role (`stratum_control` by default; pass `{ controlRole }` to `createPolicy` for another name). `createPolicy`, `createIsolationPolicy` and `migrateTable` refuse a table with a policy that reads `app.bypass_rls` or calls `stratum_legacy_bypass()`, the legacy path of 1.x. Stratum does not change the policy.
 
 `isRLSEnabled` reports on the table that the name resolves to through the `search_path`, not on a table with the same name in another schema.
 

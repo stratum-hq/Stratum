@@ -1,30 +1,43 @@
 /**
- * Stratum Quickstart: tenant hierarchy + config in ~15 lines.
- * Install: npm install @stratum-hq/lib pg
+ * Stratum quick start: a tenant hierarchy and config inheritance.
+ *
+ * compose.yaml in this directory starts PostgreSQL with the two logins.
+ * See README.md.
  */
-import pg from "pg";
+import { Pool } from "pg";
 import { Stratum } from "@stratum-hq/lib";
 
 async function main() {
-  // 1. Create a PostgreSQL connection pool.
-  const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  // The admin login: only Stratum uses it.
+  const adminPool = new Pool({ connectionString: process.env.DATABASE_ADMIN_URL });
+  // The application login: your queries use it, under row-level security.
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
-  // 2. Create the Stratum instance. autoMigrate runs schema migrations on initialize().
-  const stratum = new Stratum({ pool, autoMigrate: true });
+  // autoMigrate creates the Stratum tables on the first run.
+  const stratum = new Stratum({ adminPool, pool, autoMigrate: true });
   await stratum.initialize();
 
-  // 3. Create a root tenant (MSP) and a child tenant (its customer).
-  const msp = await stratum.createTenant({ name: "NorthStar MSP", slug: "northstar_msp", parent_id: null });
-  const customer = await stratum.createTenant({ name: "Acme Corp", slug: "acme_corp", parent_id: msp.id });
+  // Create a parent tenant and a child tenant. A second run finds both.
+  const msp = await stratum.getTenantBySlug("northstar").catch(() =>
+    stratum.createTenant({ name: "NorthStar MSP", slug: "northstar" }),
+  );
+  const client = await stratum.getTenantBySlug("client_alpha").catch(() =>
+    stratum.createTenant({
+      name: "Client Alpha",
+      slug: "client_alpha",
+      parent_id: msp.id,
+    }),
+  );
 
-  // 4. Set a config value on the MSP; child tenants inherit it automatically.
+  // Set a value on the parent. The child inherits it.
   await stratum.setConfig(msp.id, "max_seats", { value: 500 });
+  const config = await stratum.resolveConfig(client.id);
+  console.log(config.max_seats.value); // 500
 
-  // 5. Resolve config for the child: inherited values are merged from ancestors.
-  const config = await stratum.resolveConfig(customer.id);
-  console.log("Acme Corp max_seats:", config["max_seats"]?.value); // 500 (inherited)
-
-  await pool.end();
+  await Promise.all([pool.end(), adminPool.end()]);
 }
 
-main().catch((err) => { console.error(err); process.exit(1); });
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -81,7 +81,7 @@ export const config = {
   // The admin login (member of the control role). The server does not start
   // without it: see getAdminPool() in db/connection.ts.
   databaseAdminUrl: process.env.DATABASE_ADMIN_URL || undefined,
-  // The control role of migration 032. Unset: the database's, else stratum_control.
+  // The control role. Unset: the database's, else stratum_control.
   controlRole: process.env.STRATUM_CONTROL_ROLE || undefined,
   allowLegacyKeyHashes: parseAllowLegacyKeyHashes(process.env.STRATUM_ALLOW_LEGACY_KEY_HASHES),
   nodeEnv,

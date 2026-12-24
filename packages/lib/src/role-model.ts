@@ -5,7 +5,7 @@ import { STRATUM_CONTROL_ROLE, assertRoleName } from "./migration-sql.js";
 import { pinnedQuery, quoteIdentifier, schemaOfTable } from "./pinned-query.js";
 
 /**
- * The role model of migration 032.
+ * The role model of the control role.
  *
  * - The control role (default stratum_control) is NOLOGIN. Every Stratum
  *   table has a stratum_control_plane policy for it, and it owns the
@@ -189,7 +189,7 @@ END $$;`,
   }
 
   parts.push(
-    `-- Apply the control role to the Stratum objects (migration 032), when they exist.
+    `-- Apply the control role to the Stratum objects, when they exist.
 DO $$ BEGIN
   IF to_regprocedure('${quote(schema)}.stratum_apply_control_role(text, text)') IS NOT NULL THEN
     PERFORM ${quote(schema)}.stratum_apply_control_role(${literal(control)}, ${literal(schema)});
@@ -399,7 +399,7 @@ END $$;`;
 
 /**
  * The control role the database uses: the role of its stratum_control_plane
- * policies, or null before migration 032.
+ * policies, or null before the control role is applied.
  */
 async function databaseControlRole(pool: pg.Pool): Promise<string | null> {
   const res = await pinnedQuery<{ role: string }>(
@@ -421,7 +421,7 @@ interface RoleSubject {
 
 /**
  * Why the admin login cannot act as the control plane. Empty when it can.
- * BYPASSRLS is not enough: the triggers of migration 032 let only a member of
+ * BYPASSRLS is not enough: the Stratum triggers let only a member of
  * the control role change the tree columns.
  */
 async function adminRoleIssues(subject: RoleSubject, control: string): Promise<string[]> {
@@ -649,7 +649,7 @@ async function hardeningInactive(pool: pg.Pool): Promise<boolean> {
 
 /**
  * Whether the schema of `tenants` has stratum_apply_control_role(), which
- * migration 032 and the 2.0 schema create. The catalog is readable by each login.
+ * each schema with the control role model has. The catalog is readable by each login.
  */
 async function hasControlRoleModel(pool: pg.Pool): Promise<boolean> {
   const schema = await schemaOfTable(pool);
@@ -684,7 +684,7 @@ export interface RoleModelCheckOptions {
 }
 
 /**
- * Reports whether the control-role hardening of migration 032 is active, and
+ * Reports whether the hardening of the control role is active, and
  * checks the admin and application logins against the role model, warning
  * about each problem. With `strict`, a misconfigured application login throws
  * instead. It also reports an application login that can create objects in the
@@ -728,7 +728,7 @@ export async function checkRoleModel(options: RoleModelCheckOptions): Promise<vo
 
 /** What {@link inspectRoleModel} found. */
 export interface RoleModelReport {
-  /** Whether the schema has the control role model: migration 032 or the 2.0 schema. */
+  /** Whether the schema has the control role model. */
   migrated: boolean;
   /** Whether the control role is applied: stratum_control_plane policies exist. */
   hardeningActive: boolean;
@@ -773,7 +773,7 @@ export interface InspectRoleModelOptions {
 }
 
 /**
- * Checks the logins of a database against the role model of migration 032,
+ * Checks the logins of a database against the role model of the control role,
  * without logging or throwing. `stratum health`, `stratum doctor` and
  * `stratum db roles` use it; Stratum.initialize() applies the same checks.
  */

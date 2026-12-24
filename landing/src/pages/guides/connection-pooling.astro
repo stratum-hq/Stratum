@@ -93,7 +93,7 @@ min_pool_size = 5
       </div>
 
       <h3>Stratum configuration</h3>
-      <p>Point your <code>pg.Pool</code> at PgBouncer instead of PostgreSQL directly:</p>
+      <p>Point the two pools at PgBouncer instead of PostgreSQL directly. List both logins in <code>userlist.txt</code>:</p>
 
       <div class="code-block">
         <div class="code-block-header">
@@ -103,14 +103,26 @@ min_pool_size = 5
 <span class="kw">import</span> { Stratum } <span class="kw">from</span> <span class="str">"@stratum-hq/lib"</span>;
 
 <span class="cm">// Connect through PgBouncer</span>
-<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>({
+<span class="kw">const</span> server = {
   host: <span class="str">"127.0.0.1"</span>,
   port: <span class="num">6432</span>,        <span class="cm">// PgBouncer port, not 5432</span>
   database: <span class="str">"myapp"</span>,
   max: <span class="num">20</span>,             <span class="cm">// Match PgBouncer's default_pool_size</span>
+};
+
+<span class="cm">// The admin login for Stratum, the application login for you</span>
+<span class="kw">const</span> adminPool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  ...server,
+  user: <span class="str">"stratum_admin"</span>,
+  password: process.env.ADMIN_PASSWORD,
+});
+<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  ...server,
+  user: <span class="str">"stratum_app"</span>,
+  password: process.env.APP_PASSWORD,
 });
 
-<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ pool });
+<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ adminPool, pool });
 <span class="kw">await</span> stratum.<span class="fn">initialize</span>();`} />
       </div>
     </section>
@@ -152,14 +164,26 @@ min_pool_size = 5
 <span class="kw">import</span> { Stratum } <span class="kw">from</span> <span class="str">"@stratum-hq/lib"</span>;
 
 <span class="cm">// Connect through Supavisor</span>
-<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>({
+<span class="kw">const</span> server = {
   host: <span class="str">"127.0.0.1"</span>,
   port: <span class="num">6543</span>,        <span class="cm">// Supavisor port</span>
   database: <span class="str">"myapp"</span>,
   max: <span class="num">20</span>,
+};
+
+<span class="cm">// The admin login for Stratum, the application login for you</span>
+<span class="kw">const</span> adminPool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  ...server,
+  user: <span class="str">"stratum_admin"</span>,
+  password: process.env.ADMIN_PASSWORD,
+});
+<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  ...server,
+  user: <span class="str">"stratum_app"</span>,
+  password: process.env.APP_PASSWORD,
 });
 
-<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ pool });
+<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ adminPool, pool });
 <span class="kw">await</span> stratum.<span class="fn">initialize</span>();`} />
       </div>
 

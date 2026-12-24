@@ -34,7 +34,7 @@ What it does:
 4. If React is detected, generates provider, tenant guard components, and custom hooks
 5. Prints the next steps, with the packages to install. For Next.js with the direct library, one step gives the [`serverExternalPackages` setting](/packages/lib/#nextjs) to add to your `next.config` file. `init` does not change that file.
 
-With the direct library, the generated code makes `Stratum` with an `adminPool` from `DATABASE_ADMIN_URL` and with `allowLegacyKeyHashes: false`. It stops at start when `DATABASE_ADMIN_URL` is not set. The login in that variable must be a member of the control role (see [Hardening: separate admin and app roles](/guides/hardening-roles/)).
+With the direct library, the generated code makes `Stratum` with an `adminPool` from `DATABASE_ADMIN_URL`. It stops at start when `DATABASE_ADMIN_URL` is not set. The login in that variable must be a member of the control role (see [Hardening: separate admin and app roles](/guides/hardening-roles/)).
 
 Every question has a default, shown in brackets: press Enter to accept it. When nothing is detected, the defaults are "Other / None" for the framework, the direct library, and `pg`. You can also pipe the answers in, one per line. If stdin closes before every question is answered, the command exits with code 1 and writes nothing.
 
@@ -66,7 +66,8 @@ Check a database that already runs Stratum for configuration problems and damage
 
 ```bash
 stratum doctor                  # DATABASE_URL and DATABASE_ADMIN_URL
-stratum doctor --database-url postgres://user:pass@host:5432/mydb
+stratum doctor --database-url postgres://stratum_app:pass@host:5432/mydb \
+  --admin-database-url postgres://stratum_admin:pass@host:5432/mydb
 stratum doctor --depth-warning 30
 stratum doctor --admin-database-url postgres://stratum_admin:pass@host:5432/mydb
 ```
@@ -244,8 +245,10 @@ A table counts as isolated only when RLS is enabled and forced and its policies 
 Generate an API key from the command line:
 
 ```bash
+# DATABASE_ADMIN_URL: the admin login
 stratum generate api-key --name "my-service"
-stratum generate api-key --name "admin" --tenant <tenant-uuid>
+stratum generate api-key --name "admin" --tenant <tenant-uuid> \
+  --admin-database-url postgres://stratum_admin:pass@host:5432/mydb
 ```
 
 The plaintext key is displayed once and never stored. When `STRATUM_API_KEY_HMAC_SECRET` is set, the key is stored with an HMAC hash, as the library stores it; otherwise with SHA-256. The key is written on the admin login, so the command needs `--admin-database-url` or `DATABASE_ADMIN_URL`. Without it, or with an empty value, the command exits with code 1 and writes no key.
@@ -417,5 +420,6 @@ npx @stratum-hq/cli migrate orders
 npx @stratum-hq/cli scaffold react --out src/components
 
 # Generate a tenant-scoped API key
-npx @stratum-hq/cli generate api-key --name "web-app" --tenant abc123
+npx @stratum-hq/cli generate api-key --name "web-app" --tenant abc123 \
+  --admin-database-url postgres://stratum_admin:pass@localhost/mydb
 ```

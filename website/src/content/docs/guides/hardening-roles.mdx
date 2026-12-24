@@ -1,19 +1,19 @@
 ---
 title: "Hardening: separate admin and app roles"
-description: Give Stratum its own database login, limit the application login to its share, and close the legacy app.bypass_rls path.
+description: Give Stratum its own database login and limit the application login to its share.
 ---
 
 import { Aside, Steps } from "@astrojs/starlight/components";
 
-Stratum 1.8 adds an opt-in role model for the database. With it, the application's database login can no longer reach other tenants' rows in Stratum's own tables, read API keys, or change Stratum's tables and policies, whatever SQL it runs. Stratum's own cross-tenant work moves to a separate admin login. Without it, Stratum 1.8 behaves as 1.7 did.
+Stratum 2.0 uses two database logins. The application's login cannot reach other tenants' rows in Stratum's own tables, read API keys, or change Stratum's tables and policies. Stratum's own cross-tenant work runs on a separate admin login. `adminPool` is required.
 
-This guide explains the model, sets it up step by step, and lists what changes for the library, the control plane, the CLI and PGlite.
+This guide explains the model, sets it up step by step, and lists what changes for the library, the control plane, the CLI and PGlite. To upgrade a 1.x database, see [Upgrade a 1.x database](#upgrade-a-1x-database).
 
 ## Why
 
-Row-level security on Stratum's tables isolates tenants by the session setting `app.current_tenant_id`. Stratum also needs to work across tenants: listing tenants, moving a subtree, validating an API key. Up to 1.7 it did that with a second session setting, `app.bypass_rls`, which Stratum's policies admit. The application usually connects with the same login, and that login often ran the migrations, so it also owns the tables.
+Row-level security on Stratum's tables isolates tenants by the session setting `app.current_tenant_id`. Stratum also needs to work across tenants: it lists tenants, moves a subtree and validates an API key. The role model gives that work its own login.
 
-The role model moves both decisions into PostgreSQL's role system. Whether a session reaches rows across tenants depends on membership in a role, which a session cannot change, and the application login owns nothing of Stratum's, so the tables, their policies and Stratum's functions stay as the migrations define them. Isolation on Stratum's tables then no longer depends on which queries the application connection runs.
+The role model puts both decisions in PostgreSQL's role system. Only a member of the control role reaches rows across tenants, and a session cannot make itself a member. The application login owns nothing of Stratum's, so the tables, their policies and Stratum's functions stay as the migrations define them. Isolation on Stratum's tables then does not depend on which queries the application connection runs.
 
 ## The role model
 
@@ -29,9 +29,9 @@ The control role's name is configurable per database, because roles are cluster-
 
 ### What the model covers, and its limit
 
-With the role model applied (on a 1.x schema, also with the legacy switch off), SQL that runs as the application login:
+With the role model applied, SQL that runs as the application login:
 
-- reaches no other tenant's rows in the Stratum tables through `app.bypass_rls`;
+- reaches no other tenant's rows in the Stratum tables through a session setting other than the tenant context;
 - reads no row of `api_keys`, `tenant_domains`, `webhooks` or `regions`;
 - inserts, updates and deletes no row of a Stratum table;
 - cannot change the Stratum tables, their policies or Stratum's functions, and cannot join `stratum_control`.
@@ -40,66 +40,48 @@ With the role model applied (on a 1.x schema, also with the legacy switch off), 
 The current tenant is the session setting `app.current_tenant_id`, which your application sets for each request. The role model decides access across tenants and to credentials. It does not authenticate the tenant context itself: the application login sees the read-list rows, and the rows of your own tables with a `tenant_id` policy, of the tenant its session names. Set the tenant context only from authenticated request data. A signed tenant context is under consideration after 2.0.
 </Aside>
 
-## Upgrade order
-
-<Aside type="caution" title="2.0 has no legacy path">
-The steps below are for the releases 1.8 through 1.11. Do them before you upgrade to 2.0. The 2.0 migration removes the legacy switch and the table `stratum_security`. On a 2.0 schema, `app.bypass_rls` gives no access, and only members of the control role reach the rows of all tenants. The 2.0 migration refuses a database that does not have the control role applied.
-</Aside>
-
-<Steps>
-
-1. **Upgrade and migrate.** Upgrade the Stratum packages to 1.8 and run the migrations as you do today. Migration 032 adds the legacy switch. It applies the control role in the same run only when that is safe without knowing your logins: the migrating login is a superuser or already a member of the control role, or the migration runs with the control-role opt-in, which `autoMigrate` with `adminPool`, `migrate({ applyControlRole: true })` and the control plane with `DATABASE_ADMIN_URL` set. Otherwise it completes with a warning that prints the SQL to run, and your database keeps the 1.7 behavior. In particular, a single login that runs both the migrations and the application is never made a member of the control role. Either way nothing changes for running clients yet.
-
-2. **Create the admin login and apply the control role.** See [Set up the roles](#set-up-the-roles). Run `stratum db roles --apply` with `--admin-role`, but without `--app-role`, and let the admin login read the migration records:
-
-   ```bash
-   stratum db roles --apply --admin-role stratum_admin \
-     --database-url postgres://postgres:...@host:5432/mydb
-   ```
-
-   ```sql
-   GRANT SELECT ON _migrations TO stratum_admin;
-   ```
-
-   Running clients continue to work. Do not name the application login yet: from then on it cannot write the Stratum tables, so each client without the admin login fails.
-
-3. **Deploy with the admin login.** Give the library `adminPool` and the control plane `DATABASE_ADMIN_URL`. See [Use the admin login](#use-the-admin-login). Leave `enforceRls` off in this deployment, because `initialize()` with `enforceRls: true` refuses an application login that still owns the Stratum tables.
-
-4. **Limit the application login.** When every client uses the admin login, run `stratum db roles --apply` again with `--admin-role` and `--app-role`. This moves the Stratum tables to the admin login and limits the application login to the read list. If the application login owns the database, also give the database to the admin login: `ALTER DATABASE mydb OWNER TO stratum_admin;`.
-
-5. **Close the legacy path.** Run `stratum db lock`.
-
-6. **Check.** Run `stratum doctor --admin-database-url <admin url>`. Every role-model line should pass. Then set `enforceRls: true`.
-
-</Steps>
-
-Clients that still use the legacy path stop reaching rows across tenants at step 5: a `Stratum` without `adminPool`, the CLI without an admin connection, and `withRlsBypass` from `@stratum-hq/db-adapters`. `stratum db unlock` reopens the path if you need to roll back.
-
 ## Set up the roles
 
-Create the two logins first, with your own passwords. Stratum creates the control role, never the logins.
+For a new database, follow this section. For a database of 1.x, follow [Upgrade a 1.x database](#upgrade-a-1x-database).
+
+Create the two logins first, with your own passwords. Stratum creates the control role, never the logins. The [quick start](/getting-started/quick-start/) has a `compose.yaml` that does this for a local database.
 
 ```sql
 CREATE ROLE stratum_admin LOGIN PASSWORD '...' NOSUPERUSER NOBYPASSRLS;
 CREATE ROLE stratum_app   LOGIN PASSWORD '...' NOSUPERUSER NOBYPASSRLS;
+GRANT CREATE ON SCHEMA public TO stratum_admin;
 ```
 
 The admin login also needs what the migrations and tenant provisioning do: `CREATE` on the schema of the Stratum tables, `CREATE` on the database for schema-per-tenant isolation, and `CREATEDB` for database-per-tenant isolation.
 
-On a database that has no running clients, do both parts in one step, as below. For a database in use, follow the [upgrade order](#upgrade-order), which names the application login only after the deployment.
+Then set up the database in three steps.
 
-Print the setup SQL and read it:
+<Steps>
 
-```bash
-stratum db roles --admin-role stratum_admin --app-role stratum_app
-```
+1. As a superuser, create the control role and make the admin login a member:
 
-When it looks right, apply it as a superuser, or as the admin login itself when it has `CREATEROLE` and owns the Stratum tables. Applying makes the login that runs it a member of the control role, so `--apply` refuses any other login that is not a superuser; name the admin login with `--admin-role`:
+   ```sql
+   CREATE ROLE stratum_control NOLOGIN NOSUPERUSER NOBYPASSRLS;
+   GRANT USAGE, CREATE ON SCHEMA public TO stratum_control;
+   GRANT stratum_control TO stratum_admin;
+   ```
 
-```bash
-stratum db roles --apply --admin-role stratum_admin --app-role stratum_app \
-  --database-url postgres://postgres:...@host:5432/mydb
-```
+2. Run the migrations on the admin login, with `migrate({ pool: adminPool, applyControlRole: true })` or with `autoMigrate`. See [Fresh installs](#fresh-installs-with-a-createrole-migrator).
+
+3. Limit the application login. Print the setup SQL and read it:
+
+   ```bash
+   stratum db roles --admin-role stratum_admin --app-role stratum_app
+   ```
+
+   When it looks right, apply it as a superuser, or as the admin login itself when it has `CREATEROLE` and owns the Stratum tables. Applying makes the login that runs it a member of the control role, so `--apply` refuses any other login that is not a superuser; name the admin login with `--admin-role`:
+
+   ```bash
+   stratum db roles --apply --admin-role stratum_admin --app-role stratum_app \
+     --database-url postgres://postgres:...@host:5432/mydb
+   ```
+
+</Steps>
 
 The SQL is the output of `bootstrapRolesSql()` from `@stratum-hq/lib`, so you can also run it with `psql` or a migration tool. It is idempotent. It:
 
@@ -110,7 +92,7 @@ The SQL is the output of `bootstrapRolesSql()` from `@stratum-hq/lib`, so you ca
 - applies the control role through `stratum_apply_control_role()`. This also resets row-level security on every Stratum table: it drops every policy on them, enables and forces RLS, and creates the canonical Stratum policies again, so a policy that a former owner changed, dropped or added is restored;
 - removes the application login from the control role, revokes its privileges on the Stratum tables, and grants `SELECT` on the read list.
 
-On a 2.0 release, `migrate()` runs the same integrity check before it applies the control role. When the check finds something, `migrate()` throws with the list and changes nothing.
+`migrate()` runs the same integrity check before it applies the control role. When the check finds something, `migrate()` throws with the list and changes nothing.
 
 `--apply` then reports the resulting role model. Policies of your own on Stratum's tables do not survive the reset; keep your policies on your own tables. Run it again after an upgrade whose migrations add a Stratum table. For a `migrateAllSchemas` install, run it once per tenant schema with `--schema <name>`.
 
@@ -173,7 +155,7 @@ const stratum = new Stratum({ adminPool, pool, autoMigrate: true, enforceRls: tr
 await stratum.initialize(); // migrates on adminPool, then checks both logins
 ```
 
-Then run `stratum db roles --apply` once, as above, to limit the application login.
+Then run `stratum db roles --apply` once, as in [Set up the roles](#set-up-the-roles), to limit the application login.
 
 ## Use the admin login
 
@@ -190,7 +172,7 @@ const stratum = new Stratum({ adminPool, pool, enforceRls: true });
 await stratum.initialize();
 ```
 
-Every library query and `autoMigrate` run on `adminPool`, and the library sets no `app.bypass_rls` there. Your application keeps using `pool` for its own queries, with the tenant context. `initialize()` checks both logins against the role model and warns about each problem; with `enforceRls: true`, a problem with the application login throws. In 1.8 the role-model checks of the control plane and of `stratum doctor` only warn; refusing to start in production when the role model is not in place is planned for 1.9 or 2.0. Without `adminPool`, Stratum emits one `STRATUM_NO_ADMIN_POOL` [deprecation warning](/guides/deprecations/) per process and keeps the legacy path. `adminPool` becomes required in 2.0.
+Every library query and `autoMigrate` run on `adminPool`. Your application keeps using `pool` for its own queries, with the tenant context. `new Stratum()` without `adminPool` throws an error. `initialize()` checks both logins against the role model and warns about each problem. With `enforceRls: true`, a problem with the application login throws.
 
 `inspectRoleModel({ appPool, adminPool })` returns the same checks as data, without logging, for your own health checks.
 
@@ -199,11 +181,11 @@ Every library query and `autoMigrate` run on `adminPool`, and the library sets n
 | Variable | Description |
 |---|---|
 | `DATABASE_URL` | The application login. |
-| `DATABASE_ADMIN_URL` | The admin login. When set, the control plane runs the migrations, the library and tenant schema and database provisioning on it, checks both logins at startup (in 1.8 it logs each problem and starts anyway), and `/api/v1/health` reports `admin_db`. When unset, everything runs on `DATABASE_URL` as before. |
+| `DATABASE_ADMIN_URL` | Required. The admin login. The control plane runs the migrations, the library and tenant schema and database provisioning on it, checks both logins at startup, and `/api/v1/health` reports `admin_db`. Without it, the control plane does not start. |
 | `STRATUM_CONTROL_ROLE` | The control role name, when it is not the default. |
-| `STRATUM_ALLOW_LEGACY_KEY_HASHES` | `false` to accept only HMAC API key hashes (see [API key hashes](#api-key-hashes)). |
+| `STRATUM_ALLOW_LEGACY_KEY_HASHES` | `false` by default. `true` accepts API keys with a legacy hash (see [API key hashes](#api-key-hashes)). |
 
-The repository's `docker-compose.yml` runs the control plane this way: `docker/init-db.sql` creates `stratum_control`, a `stratum_admin` login that is a member of it, and a `stratum_app` login with no privilege on the Stratum tables. `init-db.sql` runs only when the database volume is created, so a volume from before 1.8 has no `stratum_admin`, and the control plane cannot connect with it. Recreate the volume, which deletes the data in it:
+The repository's `docker-compose.yml` runs the control plane this way: `docker/init-db.sql` creates `stratum_control`, a `stratum_admin` login that is a member of it, and a `stratum_app` login with no privilege on the Stratum tables. `init-db.sql` runs only when the database volume is created. If your volume has no `stratum_admin` login, the control plane cannot connect. Recreate the volume, which deletes the data in it:
 
 ```bash
 docker compose down -v
@@ -212,7 +194,7 @@ docker compose up -d
 
 ### CLI
 
-`stratum doctor`, `stratum generate api-key` and `stratum migrate --tenant` read or write Stratum's tables across tenants. Give them the admin login with `--admin-database-url` or `DATABASE_ADMIN_URL`. Without it they fall back to the legacy `app.bypass_rls` path with a warning; on a 2.0 schema, or after `stratum db lock`, that path is closed, and they report that they could not run the check instead of reporting a pass.
+`stratum doctor`, `stratum generate api-key` and `stratum migrate --tenant` read or write Stratum's tables across tenants. Give them the admin login with `--admin-database-url` or `DATABASE_ADMIN_URL`. Without it, they exit with code 1.
 
 ### PGlite
 
@@ -231,36 +213,17 @@ await adminPool.query(bootstrapRolesSql({ appRole: "stratum_app" }));
 
 The restricted pool switches roles with `SET ROLE`, so it is a convenience for tests and demos, not a security boundary.
 
-## The legacy switch of 1.x
-
-Releases 1.8 through 1.11 keep the `app.bypass_rls` path working behind a switch, `stratum_security.legacy_guc_bypass`, which is on by default. While it is on, a session that sets `app.bypass_rls` still passes the tenant policies on Stratum's tables, so existing clients keep working during the upgrade. A 2.0 schema has no switch: `stratum db lock` and `stratum db unlock` fail on it.
-
-```bash
-stratum db lock   --admin-database-url postgres://stratum_admin:...@host/mydb   # turn it off
-stratum db unlock --admin-database-url postgres://stratum_admin:...@host/mydb   # turn it back on
-```
-
-- Only a member of the control role (or a superuser) can change the switch. Use the admin login: a command that changes nothing fails instead of reporting success.
-- `db lock` refuses while the control role is not applied, because the library would then have no path to its own tables.
-- `db lock` also refuses while the application login is a member of the control role, because the switch would not limit it. It checks the login of `--database-url` (or `DATABASE_URL`) when an admin connection is given, or the login named with `--app-role`. In single-pool mode, `initialize()` warns about such a pool login, and throws with `enforceRls`.
-- The switch applies to every client of the database (one switch per schema of Stratum tables), not to one deployment.
-
-2.0 removes the switch and the legacy path. The upgrade order above stays the order for 2.0: roles first, then the admin login, then the migration.
-
 ## API key hashes
 
-When `STRATUM_API_KEY_HMAC_SECRET` is set, new API keys are stored as HMAC hashes. Keys stored earlier with the unkeyed SHA-256 hash still authenticate in 1.x (`allowLegacyKeyHashes` defaults to `true`), and each one is re-hashed with HMAC when it is used, with a one-time warning.
+When `STRATUM_API_KEY_HMAC_SECRET` is set, new API keys are stored as HMAC hashes. `allowLegacyKeyHashes` defaults to `false`: a key with the unkeyed SHA-256 hash does not authenticate. To accept such a key during a change of keys, set `allowLegacyKeyHashes: true` (`STRATUM_ALLOW_LEGACY_KEY_HASHES=true` for the control plane). Stratum then stores an HMAC hash when the key authenticates.
 
-To close that window:
+To find the keys that still have a legacy hash, run this as the admin login:
 
-1. Run with the HMAC secret set until the keys in use have authenticated once.
-2. List the keys that still have a legacy hash:
-   ```sql
-   SELECT id, name, tenant_id FROM api_keys WHERE hash_version = 1 AND revoked_at IS NULL;
-   ```
-3. Rotate or revoke them, then set `allowLegacyKeyHashes: false` (`STRATUM_ALLOW_LEGACY_KEY_HASHES=false` for the control plane).
+```sql
+SELECT id, name, tenant_id FROM api_keys WHERE hash_version = 1 AND revoked_at IS NULL;
+```
 
-2.0 makes `false` the default. `stratum generate api-key` stores an HMAC hash whenever `STRATUM_API_KEY_HMAC_SECRET` is set in its environment.
+Rotate or revoke them. `stratum generate api-key` stores an HMAC hash whenever `STRATUM_API_KEY_HMAC_SECRET` is set in its environment.
 
 ## Your own tables
 
@@ -280,4 +243,54 @@ stratum doctor --database-url "$DATABASE_URL" --admin-database-url "$DATABASE_AD
 stratum health --database-url "$DATABASE_URL"
 ```
 
-`doctor` reports whether the control role is applied, whether the application login is limited as above, whether the admin login can act as the control plane, any policy that admits `app.bypass_rls` directly, and how the RLS flags and policies of the Stratum tables differ from the canonical set. These are warnings, so `doctor` keeps its exit code.
+`doctor` reports whether the control role is applied, whether the application login is limited as above, and whether the admin login can act as the control plane. It also reports policies that read `app.bypass_rls`, and differences in the RLS flags and policies of the Stratum tables. It exits with code 1 when the setup does not work or does not isolate tenants. See [stratum doctor](/packages/cli/#stratum-doctor).
+
+## Upgrade a 1.x database
+
+This section is for a database of Stratum 1.8 through 1.11. Do these steps before you upgrade to 2.0. For a new database, use [Set up the roles](#set-up-the-roles). After these steps, follow [Migrate to 2.0](/guides/v2-migration/).
+
+1.x has a second path across tenants: the session setting `app.bypass_rls`. A switch, `stratum_security.legacy_guc_bypass`, is on by default, so existing clients keep working during the upgrade. 2.0 removes the path, the switch and the table `stratum_security`. The 2.0 migration refuses a database that does not have the control role applied.
+
+The command line steps need the 1.11 CLI, `@stratum-hq/cli@0.12`. `stratum db lock` and `stratum db unlock` exist only in that release.
+
+<Steps>
+
+1. **Upgrade and migrate.** Upgrade the Stratum packages to the last 1.11 release and run the migrations as you do today. Migration 032 adds the legacy switch. It applies the control role in the same run only when that is safe without knowing your logins: the migrating login is a superuser or already a member of the control role, or the migration runs with the control-role opt-in, which `autoMigrate` with `adminPool`, `migrate({ applyControlRole: true })` and the control plane with `DATABASE_ADMIN_URL` set. Otherwise it completes with a warning that prints the SQL to run, and your database keeps the 1.7 behavior. In particular, a single login that runs both the migrations and the application is never made a member of the control role. Either way nothing changes for running clients yet.
+
+2. **Create the admin login and apply the control role.** Create the two logins as in [Set up the roles](#set-up-the-roles). Run `db roles --apply` with `--admin-role`, but without `--app-role`, and let the admin login read the migration records:
+
+   ```bash
+   npx @stratum-hq/cli@0.12 db roles --apply --admin-role stratum_admin \
+     --database-url postgres://postgres:...@host:5432/mydb
+   ```
+
+   ```sql
+   GRANT SELECT ON _migrations TO stratum_admin;
+   ```
+
+   Running clients continue to work. Do not name the application login yet: from then on it cannot write the Stratum tables, so each client without the admin login fails.
+
+3. **Deploy with the admin login.** Give the library `adminPool` and the control plane `DATABASE_ADMIN_URL`. The calls are the same as in [Use the admin login](#use-the-admin-login). Leave `enforceRls` off in this deployment, because `initialize()` with `enforceRls: true` refuses an application login that still owns the Stratum tables.
+
+4. **Limit the application login.** When every client uses the admin login, run `npx @stratum-hq/cli@0.12 db roles --apply` again with `--admin-role` and `--app-role`. This moves the Stratum tables to the admin login and limits the application login to the read list. If the application login owns the database, also give the database to the admin login: `ALTER DATABASE mydb OWNER TO stratum_admin;`.
+
+5. **Close the legacy path.** Run this command:
+
+   ```bash
+   npx @stratum-hq/cli@0.12 db lock --admin-database-url postgres://stratum_admin:...@host:5432/mydb
+   ```
+
+6. **Check.** Run `npx @stratum-hq/cli@0.12 doctor --database-url <application url> --admin-database-url <admin url>`. Every role-model line should pass. Then set `enforceRls: true`.
+
+</Steps>
+
+Clients that still use the legacy path stop reaching rows across tenants at step 5: a `Stratum` without `adminPool`, the CLI without an admin connection, and `withRlsBypass` from `@stratum-hq/db-adapters`. `npx @stratum-hq/cli@0.12 db unlock` reopens the path if you need to roll back.
+
+The rules of `db lock`:
+
+- Only a member of the control role (or a superuser) can change the switch. Use the admin login: a command that changes nothing fails instead of reporting success.
+- `db lock` refuses while the control role is not applied, because the library would then have no path to its own tables.
+- `db lock` also refuses while the application login is a member of the control role, because the switch would not limit it. It checks the login of `--database-url` (or `DATABASE_URL`) when an admin connection is given, or the login named with `--app-role`. In single-pool mode, `initialize()` warns about such a pool login, and throws with `enforceRls`.
+- The switch applies to every client of the database (one switch per schema of Stratum tables), not to one deployment.
+
+In 1.x, `allowLegacyKeyHashes` defaults to `true`. Before you upgrade to 2.0, rotate the keys that have a legacy hash (see [API key hashes](#api-key-hashes)).

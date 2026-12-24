@@ -55,7 +55,7 @@ import CodeBlock from '../../components/CodeBlock.astro';
 <CodeBlock filename="example.ts">
 
 ```ts
-const stratum = new Stratum({ pool });
+const stratum = new Stratum({ adminPool, pool });
 ```
 
 </CodeBlock>

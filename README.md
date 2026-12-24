@@ -63,33 +63,54 @@ To start a new project instead, `npx @stratum-hq/create my-app` scaffolds one wi
 
 ## Quick start
 
-```typescript
+Stratum uses two PostgreSQL logins. The **admin login** is for Stratum only: it creates the Stratum tables and reads them across tenants. The **application login** is for your own queries: row-level security applies to it, and it cannot write the Stratum tables. The [quick start in the docs](https://docs.stratum-hq.org/getting-started/quick-start/) has a `compose.yaml` that starts PostgreSQL and creates both logins with one command. For your own database, see [Set up the roles](https://docs.stratum-hq.org/guides/hardening-roles/#set-up-the-roles).
+
+```js
 import { Pool } from "pg";
 import { Stratum } from "@stratum-hq/lib";
 
-const stratum = new Stratum({
-  pool: new Pool({ connectionString: process.env.DATABASE_URL }),
-  autoMigrate: true,
-});
+// The admin login: only Stratum uses it.
+const adminPool = new Pool({ connectionString: process.env.DATABASE_ADMIN_URL });
+// The application login: your queries use it, under row-level security.
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+// autoMigrate creates the Stratum tables on the first run.
+const stratum = new Stratum({ adminPool, pool, autoMigrate: true });
 await stratum.initialize();
 
-const org = await stratum.createOrganization({ name: "Acme Corp", slug: "acme" });
-await stratum.setConfig(org.id, "seat_limit", { value: 25 });
+// Create a parent tenant and a child tenant. A second run finds both.
+const msp = await stratum.getTenantBySlug("northstar").catch(() =>
+  stratum.createTenant({ name: "NorthStar MSP", slug: "northstar" }),
+);
+const client = await stratum.getTenantBySlug("client_alpha").catch(() =>
+  stratum.createTenant({
+    name: "Client Alpha",
+    slug: "client_alpha",
+    parent_id: msp.id,
+  }),
+);
 
-const config = await stratum.resolveConfig(org.id);
-console.log(config.seat_limit.value); // 25
+// Set a value on the parent. The child inherits it.
+await stratum.setConfig(msp.id, "max_seats", { value: 500 });
+const config = await stratum.resolveConfig(client.id);
+console.log(config.max_seats.value); // 500
+
+await Promise.all([pool.end(), adminPool.end()]);
 ```
 
-`autoMigrate: true` creates Stratum's tables on the first `initialize()`. There's no CLI step and no Docker requirement, only a PostgreSQL connection string. Pass it as `connectionString`: a bare `new Pool()` reads only the `PG*` variables (`PGHOST`, `PGUSER`, `PGDATABASE`, and so on), not `DATABASE_URL`.
+Save the program as `quickstart.mjs`, set the two connection strings, and run it:
 
-The first run logs a warning that Stratum was created without `adminPool` and has no legacy `app.bypass_rls` path. With one pool, a login that row-level security limits has no access across tenants. `adminPool` becomes required in 2.0, and [Hardening: separate admin and app roles](https://docs.stratum-hq.org/guides/hardening-roles/) shows how to set it up. Outside `NODE_ENV=development` or `test`, Stratum also refuses to start without `STRATUM_ENCRYPTION_KEY` and `STRATUM_HKDF_SALT`; see [environment variables](https://docs.stratum-hq.org/getting-started/installation/#environment-variables).
+```bash
+export DATABASE_ADMIN_URL=postgres://stratum_admin:admin_dev@localhost:5432/app
+export DATABASE_URL=postgres://stratum_app:app_dev@localhost:5432/app
+node quickstart.mjs
+```
 
-When you're ready for parent and child tenants:
+`autoMigrate: true` creates Stratum's tables on the first `initialize()`. Pass each connection string as `connectionString`: a bare `new Pool()` reads only the `PG*` variables (`PGHOST`, `PGUSER`, `PGDATABASE`, and so on), not `DATABASE_URL`. `new Stratum()` throws an error without `adminPool`. Outside `NODE_ENV=development` or `test`, Stratum also refuses to start without `STRATUM_ENCRYPTION_KEY` and `STRATUM_HKDF_SALT`; see [environment variables](https://docs.stratum-hq.org/getting-started/installation/#environment-variables).
+
+A parent can also lock a key:
 
 ```typescript
-const msp = await stratum.createTenant({ name: "NorthStar MSP", slug: "northstar" });
-const client = await stratum.createTenant({ name: "Client Alpha", slug: "client_alpha", parent_id: msp.id });
-
 await stratum.setConfig(msp.id, "max_seats", { value: 500, locked: true });
 const resolved = await stratum.resolveConfig(client.id);
 // resolved.max_seats → { value: 500, inherited: true, locked: true, source_tenant_id: msp.id }

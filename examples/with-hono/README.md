@@ -14,16 +14,20 @@ Hono's typed `Context` variable bag and consumed by route handlers.
 
 ## Setup
 
+The example needs two database logins. [`../compose.yaml`](../compose.yaml) starts PostgreSQL and creates both:
+
 ```bash
+docker compose -f ../compose.yaml up -d --wait
 npm install
 ```
 
-Create a `.env` file (or export these vars):
+Export these variables. The example does not read a `.env` file.
 
 ```env
-DATABASE_URL=postgres://user:pass@localhost:5432/mydb
-# A login that is a member of the Stratum control role (adminPool)
-DATABASE_ADMIN_URL=postgres://admin:pass@localhost:5432/mydb
+# The application login: row-level security applies to it.
+DATABASE_URL=postgres://stratum_app:app_dev@localhost:5432/app
+# The admin login: a member of the Stratum control role, for Stratum only.
+DATABASE_ADMIN_URL=postgres://stratum_admin:admin_dev@localhost:5432/app
 JWT_SECRET=<output of: openssl rand -hex 32>
 PORT=3000
 ```
