@@ -46,17 +46,30 @@ The current tenant is the session setting `app.current_tenant_id`, which your ap
 
 1. **Upgrade and migrate.** Upgrade the Stratum packages to 1.8 and run the migrations as you do today. Migration 032 adds the legacy switch. It applies the control role in the same run only when that is safe without knowing your logins: the migrating login is a superuser or already a member of the control role, or the migration runs with the control-role opt-in, which `autoMigrate` with `adminPool`, `migrate({ applyControlRole: true })` and the control plane with `DATABASE_ADMIN_URL` set. Otherwise it completes with a warning that prints the SQL to run, and your database keeps the 1.7 behavior. In particular, a single login that runs both the migrations and the application is never made a member of the control role. Either way nothing changes for running clients yet.
 
-2. **Create the admin login and run `stratum db roles`.** See [Set up the roles](#set-up-the-roles). This moves Stratum's objects to the admin login, applies the control role, and limits the application login to the read list.
+2. **Create the admin login and apply the control role.** See [Set up the roles](#set-up-the-roles). Run `stratum db roles --apply` with `--admin-role`, but without `--app-role`, and let the admin login read the migration records:
 
-3. **Deploy with the admin login.** Give the library `adminPool` and the control plane `DATABASE_ADMIN_URL`. See [Use the admin login](#use-the-admin-login).
+   ```bash
+   stratum db roles --apply --admin-role stratum_admin \
+     --database-url postgres://postgres:...@host:5432/mydb
+   ```
 
-4. **Close the legacy path.** Once every client of the database uses the admin login, run `stratum db lock`.
+   ```sql
+   GRANT SELECT ON _migrations TO stratum_admin;
+   ```
 
-5. **Check.** Run `stratum doctor --admin-database-url <admin url>`. Every role-model line should pass.
+   Running clients continue to work. Do not name the application login yet: from then on it cannot write the Stratum tables, so each client without the admin login fails.
+
+3. **Deploy with the admin login.** Give the library `adminPool` and the control plane `DATABASE_ADMIN_URL`. See [Use the admin login](#use-the-admin-login). Leave `enforceRls` off in this deployment, because `initialize()` with `enforceRls: true` refuses an application login that still owns the Stratum tables.
+
+4. **Limit the application login.** When every client uses the admin login, run `stratum db roles --apply` again with `--admin-role` and `--app-role`. This moves the Stratum tables to the admin login and limits the application login to the read list. If the application login owns the database, also give the database to the admin login: `ALTER DATABASE mydb OWNER TO stratum_admin;`.
+
+5. **Close the legacy path.** Run `stratum db lock`.
+
+6. **Check.** Run `stratum doctor --admin-database-url <admin url>`. Every role-model line should pass. Then set `enforceRls: true`.
 
 </Steps>
 
-Clients that still use the legacy path stop reaching rows across tenants at step 4: a `Stratum` without `adminPool`, the CLI without an admin connection, and `withRlsBypass` from `@stratum-hq/db-adapters`. `stratum db unlock` reopens the path if you need to roll back.
+Clients that still use the legacy path stop reaching rows across tenants at step 5: a `Stratum` without `adminPool`, the CLI without an admin connection, and `withRlsBypass` from `@stratum-hq/db-adapters`. `stratum db unlock` reopens the path if you need to roll back.
 
 ## Set up the roles
 
@@ -69,7 +82,9 @@ CREATE ROLE stratum_app   LOGIN PASSWORD '...' NOSUPERUSER NOBYPASSRLS;
 
 The admin login also needs what the migrations and tenant provisioning do: `CREATE` on the schema of the Stratum tables, `CREATE` on the database for schema-per-tenant isolation, and `CREATEDB` for database-per-tenant isolation.
 
-Then print the setup SQL and read it:
+On a database that has no running clients, do both parts in one step, as below. For a database in use, follow the [upgrade order](#upgrade-order), which names the application login only after the deployment.
+
+Print the setup SQL and read it:
 
 ```bash
 stratum db roles --admin-role stratum_admin --app-role stratum_app
