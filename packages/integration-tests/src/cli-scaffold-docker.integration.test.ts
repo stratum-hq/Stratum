@@ -17,10 +17,10 @@ import {
 } from "./helpers/role-model.js";
 
 /**
- * Runs the init SQL of both Docker setups against real PostgreSQL, the way the
+ * Runs the init SQL of each Docker setup against real PostgreSQL, the way the
  * postgres image runs it: once, as the bootstrap superuser. The files are
- * docker/init-db.sql and the stratum-init-db.sql that `stratum scaffold docker`
- * writes. Roles are cluster-wide, so the test renames the roles and the
+ * docker/init-db.sql, examples/compose.yaml (the compose file of the quick
+ * start) and the stratum-init-db.sql that `stratum scaffold docker` writes. Roles are cluster-wide, so the test renames the roles and the
  * database before it applies a file. It then migrates as the admin login, as the
  * control plane does with DATABASE_ADMIN_URL, and creates a table of the
  * application as the superuser, as a migration with DATABASE_SUPERUSER_URL does.
@@ -55,17 +55,26 @@ function repositorySql(): string {
   return fs.readFileSync(path.resolve(__dirname, "../../../docker/init-db.sql"), "utf8").replace(/^\\c .*$/m, "");
 }
 
+/** The SQL of examples/compose.yaml: the indented text below `content: |`. */
+function examplesSql(): string {
+  const compose = fs.readFileSync(path.resolve(__dirname, "../../../examples/compose.yaml"), "utf8");
+  return compose.split(/^ {4}content: \|\n/m)[1].replace(/^ {6}/gm, "");
+}
+
+const DOCKER = { admin: "stratum_dev", app: "stratum_dev" };
+
 describe.each([
-  { source: "stratum scaffold docker: stratum-init-db.sql", key: "dk", read: scaffoldedSql },
-  { source: "docker/init-db.sql", key: "rp", read: repositorySql },
-])("$source", ({ key, read }) => {
+  { source: "stratum scaffold docker: stratum-init-db.sql", key: "dk", read: scaffoldedSql, passwords: DOCKER },
+  { source: "docker/init-db.sql", key: "rp", read: repositorySql, passwords: DOCKER },
+  { source: "examples/compose.yaml", key: "ex", read: examplesSql, passwords: { admin: "admin_dev", app: "app_dev" } },
+])("$source", ({ key, read, passwords }) => {
   const DB = scratchDatabase(`cli_scaffold_docker_${key}`);
   const CONTROL = `${ROLE_PREFIX}${key}_control`;
   const ADMIN = `${ROLE_PREFIX}${key}_admin`;
   const APP = `${ROLE_PREFIX}${key}_app`;
   const suUrl = urlFor({ database: DB });
-  const adminUrl = urlFor({ user: ADMIN, password: "stratum_dev", database: DB });
-  const appUrl = urlFor({ user: APP, password: "stratum_dev", database: DB });
+  const adminUrl = urlFor({ user: ADMIN, password: passwords.admin, database: DB });
+  const appUrl = urlFor({ user: APP, password: passwords.app, database: DB });
 
   let su: pg.Client;
   let suPool: pg.Pool;
@@ -81,7 +90,7 @@ describe.each([
       .replace(/\bstratum_admin\b/g, ADMIN)
       .replace(/\bstratum_app\b/g, APP)
       .replace(/ON DATABASE stratum\b/g, `ON DATABASE "${DB}"`)
-      .replace(/FOR ROLE stratum\b/g, `FOR ROLE "${superuser}"`);
+      .replace(/FOR ROLE (stratum|postgres)\b/g, `FOR ROLE "${superuser}"`);
     await su.query(`DROP DATABASE IF EXISTS "${DB}"`);
     for (const role of [APP, ADMIN, CONTROL]) await dropTestRole(su, role);
     await su.query(`CREATE DATABASE "${DB}"`);

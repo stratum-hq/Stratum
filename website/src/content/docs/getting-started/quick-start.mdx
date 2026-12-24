@@ -50,8 +50,10 @@ configs:
       GRANT CREATE ON SCHEMA public TO stratum_admin;
       -- The application login, for your own queries.
       CREATE ROLE stratum_app LOGIN PASSWORD 'app_dev';
-      -- Your own tables go here. The schema is first on the search path of stratum_app.
-      CREATE SCHEMA stratum_app AUTHORIZATION stratum_app;
+      -- Create your own tables as postgres, not as stratum_app, which then reads and writes their rows:
+      -- DATABASE_SUPERUSER_URL=postgres://postgres:postgres_dev@localhost:5432/app
+      ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO stratum_app;
+      ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO stratum_app;
 ```
 
 This command starts PostgreSQL, creates both logins, and waits until the database is ready:
@@ -125,6 +127,8 @@ The last line of the output is `500`: the child tenant inherits the value of its
 
   `npx @stratum-hq/cli migrate` is a different command. It adds `tenant_id` and
   row-level security to your own tables, and it does not create Stratum's tables.
+  Run it as the login that owns your tables: pass `DATABASE_SUPERUSER_URL` as
+  `--database-url`.
 </Aside>
 
 ## What's next

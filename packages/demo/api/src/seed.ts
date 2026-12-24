@@ -188,6 +188,7 @@ async function seed() {
     )
   `);
 
+  await ownerPool.query(`CREATE INDEX IF NOT EXISTS security_events_tenant_id_idx ON security_events (tenant_id)`);
   await ownerPool.query(`ALTER TABLE security_events ENABLE ROW LEVEL SECURITY`);
   await ownerPool.query(`ALTER TABLE security_events FORCE ROW LEVEL SECURITY`);
   await ownerPool.query(`

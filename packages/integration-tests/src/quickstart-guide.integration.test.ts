@@ -80,7 +80,9 @@ describe("quick start of the docs", () => {
     const setup = new pg.Client({ connectionString: urlFor({ database: DB_NAME }) });
     await setup.connect();
     try {
-      await setup.query(sql);
+      // The superuser of compose.yaml is postgres. Here it is the superuser of this run.
+      const superuser = (await setup.query("SELECT current_user AS me")).rows[0].me as string;
+      await setup.query(sql.replace(/FOR ROLE postgres\b/g, `FOR ROLE "${superuser}"`));
     } finally {
       await setup.end();
     }
@@ -103,16 +105,11 @@ describe("quick start of the docs", () => {
       expect(output.trim().split("\n").at(-1), `run ${attempt}`).toBe("500");
     }
 
-    // The application login has a place for its own tables, outside public.
+    // The application login creates no table. cli-scaffold-docker checks what it can do.
     const app = new pg.Client({ connectionString: env.DATABASE_URL });
     await app.connect();
     try {
-      await app.query("CREATE TABLE projects (id int)");
-      const { rows } = await app.query(
-        "SELECT schemaname FROM pg_tables WHERE tablename = 'projects'",
-      );
-      expect(rows).toEqual([{ schemaname: ROLES.stratum_app }]);
-      await expect(app.query("CREATE TABLE public.projects (id int)")).rejects.toThrow("permission denied");
+      await expect(app.query("CREATE TABLE projects (id int)")).rejects.toThrow("permission denied");
     } finally {
       await app.end();
     }
