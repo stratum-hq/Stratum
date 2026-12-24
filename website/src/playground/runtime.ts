@@ -10,7 +10,8 @@ export { createPolicy, enableRLS, withTenantContext } from "@stratum-hq/db-adapt
 
 // migrate() in @stratum-hq/lib reads the schema files with node:fs, which a
 // browser does not have. The build embeds the same files instead.
-const MIGRATIONS = import.meta.glob("../../../packages/lib/src/migrations/*.sql");
+// Only the file names are used. The query keeps the build from reading a .sql file as JavaScript.
+const MIGRATIONS = import.meta.glob("../../../packages/lib/src/migrations/*.sql", { query: "?raw" });
 
 export interface PlaygroundRuntime {
   /** The library, connected as the PostgreSQL superuser. */
