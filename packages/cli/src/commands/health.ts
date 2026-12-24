@@ -6,6 +6,7 @@ import {
   findStratumSchema,
   getAdminConnectionString,
   getConnectionString,
+  loginSchemaWarning,
   onStratumSchema,
   controlRoleFlag,
   checkBypassRLS,
@@ -70,7 +71,9 @@ export async function health(flags: Record<string, string | boolean>): Promise<v
     }
 
     // 4. Stratum tables
-    const stratumSchema = await findStratumSchema(pool, flags);
+    const stratumSchema = await findStratumSchema(pool, flags, adminPool);
+    const schemaWarning = adminPool ? await loginSchemaWarning(pool, adminPool) : null;
+    if (schemaWarning) log.warn(schemaWarning);
     const hasStratumTables = await checkStratumTables(pool, stratumSchema ?? "public");
     if (hasStratumTables) {
       log.success("Stratum schema tables found (tenants, config_entries, permission_policies, api_keys)");

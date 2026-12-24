@@ -28,6 +28,7 @@ const adminUrl = urlFor({ user: ADMIN, password: PASSWORD, database: DB });
 let su: pg.Client;
 let suPool: pg.Pool;
 let tenantId: string;
+let tenantIdB: string;
 
 function runCli(args: string[]): { code: number | null; out: string } {
   const res = spawnSync(process.execPath, [CLI, ...args, "--database-url", appUrl], {
@@ -56,10 +57,11 @@ async function install(schema: string): Promise<void> {
   });
   try {
     await migrate({ pool, controlRole: CONTROL });
-    if (schema === "tenancy") {
-      const stratum = new Stratum({ pool, adminPool: pool, controlRole: CONTROL, logger: noopLogger });
-      tenantId = (await stratum.createTenant({ name: "Schema A", slug: "cli_schema_a" })).id;
-    }
+    const stratum = new Stratum({ pool, adminPool: pool, controlRole: CONTROL, logger: noopLogger });
+    const slug = `cli_${schema}`;
+    const { id } = await stratum.createTenant({ name: slug, slug });
+    if (schema === "tenancy") tenantId = id;
+    else tenantIdB = id;
   } finally {
     await pool.end();
   }
@@ -150,5 +152,66 @@ describe("Stratum tables in two schemas", () => {
     expect(code, out).toBe(0);
     const res = await suPool.query("SELECT 1 FROM tenancy_b.api_keys WHERE name = 'cli_schema_b'");
     expect(res.rows).toHaveLength(1);
+  });
+
+  describe("when the two logins have different search paths", () => {
+    const searchPath = (role: string, path: string | null) =>
+      suPool.query(
+        `ALTER ROLE "${role}" IN DATABASE "${DB}" ${path === null ? "RESET search_path" : `SET search_path = ${path}`}`,
+      );
+
+    beforeAll(async () => {
+      await searchPath(APP, "tenancy, public");
+      await searchPath(ADMIN, "tenancy_b");
+      await suPool.query(`GRANT REFERENCES (id) ON tenancy_b.tenants TO "${APP}"`);
+      await suPool.query(`CREATE TABLE public.cli_schema_other (id int)`);
+      await suPool.query(`INSERT INTO public.cli_schema_other VALUES (1)`);
+      await suPool.query(`ALTER TABLE public.cli_schema_other OWNER TO "${APP}"`);
+    });
+
+    afterAll(async () => {
+      await searchPath(APP, null);
+      await searchPath(ADMIN, null);
+    });
+
+    it.each(["doctor", "health"])("%s warns and names both schemas", (command) => {
+      const { code, out } = withAdmin([command]);
+      expect(code, out).toBe(0);
+      expect(out).toMatch(/finds the Stratum tables in "tenancy".*admin login in "tenancy_b"/);
+    });
+
+    it("doctor checks the tables of the schema of the admin login", async () => {
+      await suPool.query("ALTER TABLE tenancy_b.tenants NO FORCE ROW LEVEL SECURITY");
+      try {
+        const { code, out } = withAdmin(["doctor"]);
+        expect(code, out).toBe(1);
+        expect(line(out, "Stratum policies")).toContain("✗");
+      } finally {
+        await suPool.query("ALTER TABLE tenancy_b.tenants FORCE ROW LEVEL SECURITY");
+      }
+    });
+
+    it("generate api-key writes into the schema of the admin login", async () => {
+      const { code, out } = withAdmin(["generate", "api-key", "--name", "cli_schema_paths"]);
+      expect(code, out).toBe(0);
+      const rows = await suPool.query(
+        `SELECT 'tenancy' AS schema FROM tenancy.api_keys WHERE name = 'cli_schema_paths'
+          UNION ALL SELECT 'tenancy_b' FROM tenancy_b.api_keys WHERE name = 'cli_schema_paths'`,
+      );
+      expect(rows.rows).toEqual([{ schema: "tenancy_b" }]);
+    });
+
+    it("migrate --tenant looks the tenant up in the schema of the admin login", async () => {
+      const other = withAdmin(["migrate", "cli_schema_other", "--tenant", tenantId]);
+      expect(other.code, other.out).toBe(1);
+      expect(other.out).toContain(`Tenant "${tenantId}" does not exist`);
+
+      const done = withAdmin(["migrate", "cli_schema_other", "--tenant", tenantIdB]);
+      expect(done.code, done.out).toBe(0);
+      const fk = await suPool.query(
+        "SELECT confrelid::regclass::text AS target FROM pg_constraint WHERE conname = 'fk_cli_schema_other_tenant_id'",
+      );
+      expect(fk.rows).toEqual([{ target: "tenancy_b.tenants" }]);
+    });
   });
 });

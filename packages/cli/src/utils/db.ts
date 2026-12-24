@@ -138,19 +138,8 @@ async function inTransaction<T>(pool: pg.Pool, fn: CrossTenantFn<T>, stratumSche
 /** The tables whose presence makes a schema the Stratum schema. */
 const CORE_TABLES = ["tenants", "config_entries", "permission_policies", "api_keys"];
 
-/**
- * Return the schema of the Stratum tables: the schema that has all of
- * CORE_TABLES, or null when no schema has them. With more than one such
- * schema, `--schema` names it, else the search path of `pool` finds it.
- *
- * @throws Error - `--schema` names a schema without the tables, or the
- *   search path finds none of the schemas that have them.
- */
-export async function findStratumSchema(
-  pool: pg.Pool,
-  flags: Record<string, string | boolean>,
-): Promise<string | null> {
-  const named = roleFlag(flags, "schema");
+/** Return each schema that has all of CORE_TABLES. */
+async function stratumSchemas(pool: pg.Pool): Promise<string[]> {
   const res = await pinnedQuery<{ nsp: string }>(
     pool,
     `SELECT n.nspname::text AS nsp
@@ -161,7 +150,42 @@ export async function findStratumSchema(
       ORDER BY 1`,
     [CORE_TABLES],
   );
-  const schemas = res.rows.map((r) => r.nsp);
+  return res.rows.map((r) => r.nsp);
+}
+
+/**
+ * Return a warning when the search paths of the two logins find the Stratum
+ * tables in different schemas, else null.
+ */
+export async function loginSchemaWarning(pool: pg.Pool, adminPool: pg.Pool): Promise<string | null> {
+  const app = await schemaOfTable(pool);
+  const admin = await schemaOfTable(adminPool);
+  if (app === null || admin === null || app === admin) return null;
+  const schemas = await stratumSchemas(pool);
+  if (!schemas.includes(app) || !schemas.includes(admin)) return null;
+  return (
+    `The search path of the --database-url login finds the Stratum tables in "${app}", ` +
+    `and the search path of the admin login in "${admin}"`
+  );
+}
+
+/**
+ * Return the schema of the Stratum tables: the schema that has all of
+ * CORE_TABLES, or null when no schema has them. With more than one such
+ * schema, `--schema` names it. Else the search path of `adminPool` finds it,
+ * because the library runs on that login. Without an admin pool, the search
+ * path of `pool` finds it.
+ *
+ * @throws Error - `--schema` names a schema without the tables, or the
+ *   search path finds none of the schemas that have them.
+ */
+export async function findStratumSchema(
+  pool: pg.Pool,
+  flags: Record<string, string | boolean>,
+  adminPool?: pg.Pool,
+): Promise<string | null> {
+  const named = roleFlag(flags, "schema");
+  const schemas = await stratumSchemas(pool);
   if (schemas.length === 0) return null;
   const found = schemas.join(", ");
   if (named !== undefined) {
@@ -169,7 +193,7 @@ export async function findStratumSchema(
     throw new Error(`Schema "${named}" has no Stratum tables. They are in: ${found}.`);
   }
   if (schemas.length === 1) return schemas[0];
-  const onPath = await schemaOfTable(pool);
+  const onPath = await schemaOfTable(adminPool ?? pool);
   if (onPath !== null && schemas.includes(onPath)) return onPath;
   throw new Error(`Stratum tables are in more than one schema: ${found}. Pass --schema <schema>.`);
 }

@@ -9,6 +9,7 @@ import {
   findStratumSchema,
   getAdminConnectionString,
   getConnectionString,
+  loginSchemaWarning,
   onStratumSchema,
   has1xSchema,
   type CrossTenantRunner,
@@ -771,7 +772,6 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
   };
   const pool = await connectDb(flags).catch(connectionFailed);
   let adminPool: pg.Pool;
-  let stratumSchema: string | null;
   try {
     // The checks below read the 2.x schema. Each login can see a 1.x schema,
     // so its user gets the upgrade command also without an admin login.
@@ -780,12 +780,17 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
       process.exit(1);
     }
     requireAdminConnectionString(flags);
-    stratumSchema = await findStratumSchema(pool, flags);
     adminPool = await requireAdminDb(flags).catch(connectionFailed);
   } catch (err) {
     await pool.end();
     throw err;
   }
+
+  const stratumSchema = await findStratumSchema(pool, flags, adminPool).catch(async (err: unknown) => {
+    await pool.end();
+    await adminPool.end();
+    throw err;
+  });
 
   const results: CheckResult[] = [];
 
@@ -799,6 +804,8 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
     const schema = stratumSchema ?? "public";
     // The tables of the user are in public, and can be in the Stratum schema.
     const schemas = [...new Set(["public", schema])];
+    const schemaWarning = await loginSchemaWarning(pool, adminPool);
+    if (schemaWarning) results.push({ status: "warn", label: "Stratum schema", summary: schemaWarning });
     const schemaResult = await checkSchema(pool, schema);
     results.push(schemaResult);
 

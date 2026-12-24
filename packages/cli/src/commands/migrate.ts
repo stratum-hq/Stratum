@@ -262,7 +262,7 @@ export async function migrate(
   };
 
   try {
-    stratumSchema = await findStratumSchema(pool, flags);
+    stratumSchema = await findStratumSchema(pool, flags, adminPool);
     const schema = stratumSchema ?? "public";
     // --tenant makes the command read Stratum's tenants table. Refuse before
     // the first prompt or change.

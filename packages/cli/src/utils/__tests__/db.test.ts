@@ -5,6 +5,7 @@ import {
   controlRoleFlag,
   crossTenantRunner,
   findStratumSchema,
+  loginSchemaWarning,
   getAdminConnectionString,
   getConnectionString,
   requireAdminConnectionString,
@@ -232,6 +233,16 @@ describe("findStratumSchema", () => {
 
   it("names the schemas and --schema when the search path finds none of them", async () => {
     await expect(findStratumSchema(pool(["a", "b"], "other"), {})).rejects.toThrow(/a, b.*--schema/);
+  });
+
+  it("takes the schema of the admin login's search path when there is an admin pool", async () => {
+    await expect(findStratumSchema(pool(["a", "b"], "a"), {}, pool(["a", "b"], "b"))).resolves.toBe("b");
+  });
+
+  it("warns only when the two logins find different Stratum schemas", async () => {
+    await expect(loginSchemaWarning(pool(["a", "b"], "a"), pool(["a", "b"], "b"))).resolves.toMatch(/"a".*"b"/);
+    await expect(loginSchemaWarning(pool(["a", "b"], "a"), pool(["a", "b"], "a"))).resolves.toBeNull();
+    await expect(loginSchemaWarning(pool(["a"], "own"), pool(["a"], "a"))).resolves.toBeNull();
   });
 
   it("takes the schema that --schema names", async () => {

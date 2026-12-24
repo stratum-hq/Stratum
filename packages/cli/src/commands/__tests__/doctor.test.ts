@@ -16,6 +16,7 @@ vi.mock("@stratum-hq/lib", async (importOriginal) => ({
 vi.mock("../../utils/db.js", async (importOriginal) => ({
   connectDb: vi.fn(),
   requireAdminDb: vi.fn(),
+  loginSchemaWarning: vi.fn(() => Promise.resolve(null)),
   findStratumSchema: vi.fn(() => Promise.resolve("public")),
   getConnectionString: vi.fn(() => "postgres://app@localhost/db"),
   getAdminConnectionString: vi.fn(() => "postgres://admin@localhost/db"),

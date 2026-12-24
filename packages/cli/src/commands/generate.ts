@@ -61,7 +61,7 @@ export async function generateApiKey(flags: Record<string, string | boolean>): P
   });
 
   try {
-    const stratumSchema = await findStratumSchema(pool, flags);
+    const stratumSchema = await findStratumSchema(pool, flags, adminPool);
     const hasSchema = await checkStratumTables(pool, stratumSchema ?? "public");
     if (!hasSchema) {
       log.fail("Stratum schema not found. Run the control plane first to create tables.");

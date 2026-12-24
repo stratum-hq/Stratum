@@ -110,7 +110,7 @@ The lists of tables come from `pg_catalog`, so they also hold a table that the l
 
 #### The Stratum schema
 
-`doctor`, `health`, `generate api-key`, `migrate` and `scan` take as the Stratum schema the schema that has the `tenants`, `config_entries`, `permission_policies` and `api_keys` tables. If more than one schema has them, the command takes the one that the search path of `--database-url` finds. If the search path finds none of them, the command exits with code 1 and names the schemas; pass `--schema <schema>`. If no schema has them, the command looks in `public`.
+`doctor`, `health`, `generate api-key`, `migrate` and `scan` take as the Stratum schema the schema that has the `tenants`, `config_entries`, `permission_policies` and `api_keys` tables. If more than one schema has them and the command has the admin login, it takes the one that the search path of the admin login finds, because the library runs on that login. Without the admin login, the search path of `--database-url` decides. When the two search paths find different schemas, `doctor` and `health` warn and name both. If the deciding search path finds none of them, the command exits with code 1 and names the schemas; pass `--schema <schema>`. If no schema has them, the command looks in `public`.
 
 Without `--control-role`, the control role is the `stratum.control_role` setting of the connection, else the role of the `stratum_control_plane` policy on `tenants`, else `stratum_control`.
 
