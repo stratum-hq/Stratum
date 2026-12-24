@@ -52,7 +52,7 @@ const tenantPrisma = prismaWithTenant(prisma, () => currentTenantId, pool);
 const orders = await tenantPrisma.order.findMany(); // Only this tenant's orders
 ```
 
-The adapter supports Prisma 7. A client without `$extends` gets an error before any query.
+The adapter supports Prisma 7. A client without `$extends` gets an error before any query. For Prisma 8, use the [recipe](#prisma-8).
 
 That is the entire integration. Three arguments: your Prisma client, a function that returns the current tenant ID, and a `pg` connection pool. Every query that runs through `tenantPrisma` is automatically tenant-scoped at the database level.
 

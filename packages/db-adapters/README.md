@@ -42,7 +42,7 @@ const tenantPrisma = prismaWithTenant(prisma, () => getTenantContext().tenant_id
 const orders = await tenantPrisma.order.findMany();
 ```
 
-The Prisma helpers support Prisma 7 only. Name the major version when you install, for example `npm install @prisma/client@7 @prisma/adapter-pg@7` and `npm install -D prisma@7`. Give `SchemaPrismaAdapter` and `DatabasePrismaAdapter` a driver adapter class:
+The Prisma helpers support Prisma 7 only. For Prisma 8, use the [recipe](https://docs.stratum-hq.org/guides/prisma-rls/#prisma-8). Name the major version when you install, for example `npm install @prisma/client@7 @prisma/adapter-pg@7` and `npm install -D prisma@7`. Give `SchemaPrismaAdapter` and `DatabasePrismaAdapter` a driver adapter class:
 
 ```typescript
 import { PrismaPg } from "@prisma/adapter-pg";

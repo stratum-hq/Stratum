@@ -78,7 +78,7 @@ const orders = await tenantPrisma.order.findMany();
 
 ### Supported Prisma versions
 
-The Prisma helpers support Prisma 7 only: `prismaWithTenant`, `PrismaAdapter`, `SchemaPrismaAdapter` and `DatabasePrismaAdapter`. A client without `$extends` gets an error before any query. From Prisma 5 or 6, [upgrade to Prisma 7](/guides/v2-migration/#prisma) first.
+The Prisma helpers support Prisma 7 only: `prismaWithTenant`, `PrismaAdapter`, `SchemaPrismaAdapter` and `DatabasePrismaAdapter`. A client without `$extends` gets an error before any query. From Prisma 5 or 6, [upgrade to Prisma 7](/guides/v2-migration/#prisma) first. For Prisma 8, use the [recipe](/guides/prisma-rls/#prisma-8).
 
 ### Schema-per-tenant and database-per-tenant
 

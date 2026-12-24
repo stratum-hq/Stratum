@@ -59,6 +59,7 @@ Hono 4 and Hono 5 both work with `@stratum-hq/hono`. Hono 5 and NestJS 12 are ES
 |---|---|
 | Prisma 5 or 6 | Upgrade to Prisma 7 before you upgrade Stratum, or stay on Stratum 1.x. See the vendor guides to [Prisma 6](https://www.prisma.io/docs/guides/upgrade-prisma-orm/v6) and [Prisma 7](https://www.prisma.io/docs/guides/upgrade-prisma-orm/v7). |
 | Prisma 7 | Give `SchemaPrismaAdapter` and `DatabasePrismaAdapter` the `driverAdapter` option, if you do not give it now. |
+| Prisma 8 | The adapters refuse its client. Use the [Prisma 8 recipe](/guides/prisma-rls/#prisma-8). |
 
 The third argument of the two adapters is now an options object. Replace `new SchemaPrismaAdapter(PrismaClient, url, 20)` with `new SchemaPrismaAdapter(PrismaClient, url, { driverAdapter: PrismaPg, maxClients: 20 })`. The type check reports the old form, and the constructor throws an error.
 
