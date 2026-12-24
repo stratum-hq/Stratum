@@ -3,7 +3,6 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type pg from "pg";
 
@@ -77,9 +76,6 @@ export async function publishedCli1x(): Promise<string> {
   return path.join(root, typeof bin === "string" ? bin : Object.values(bin)[0]);
 }
 
-// The published CLI warns about a Node.js release that 2.0 does not support.
-const PRELOAD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "node-version.cjs");
-
 /**
  * Run the published 0.12 CLI at `script`, which publishedCli1x() returns. The
  * database URLs come from `env` or `args` only, never from the environment of
@@ -88,7 +84,7 @@ const PRELOAD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "node
  * @returns The exit code, and stdout followed by stderr.
  */
 export function runCli1x(script: string, args: string[], env: Record<string, string>): { code: number | null; out: string } {
-  const res = spawnSync(process.execPath, ["--require", PRELOAD, script, ...args], {
+  const res = spawnSync(process.execPath, [script, ...args], {
     encoding: "utf8",
     cwd: os.tmpdir(),
     env: { ...process.env, NO_COLOR: "1", DATABASE_URL: "", DATABASE_ADMIN_URL: "", ...env },
