@@ -81,6 +81,7 @@ const STRATUM_TABLES = [
   "webhook_events",
   "audit_logs",
 ];
+import { serverVersionFailure } from "../utils/server-version.js";
 
 // Stratum accepts a tenant tree of any depth. Config resolution reads every
 // ancestor, so a deep tree makes it slower: doctor warns above this depth as a
@@ -827,19 +828,24 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
 
   const controlRole = controlRoleFlag(flags);
 
-  // 1. Attempt database connection
-  const connectionFailed = (err: unknown): never => {
-    const msg = err instanceof Error ? err.message : String(err);
-    printResult({
-      status: "fail",
-      label: "Database connectivity",
-      summary: `Connection failed: ${msg}`,
-    });
+  /** Print `result` as the only result, and exit with code 1. */
+  const stopAt = (result: CheckResult): never => {
+    printResult(result);
     console.log();
     console.log(`  ${separator}`);
     console.log(`  ${RED}${BOLD}0 passed, 1 failed, 0 warnings${RESET}`);
     console.log();
     process.exit(1);
+  };
+
+  // 1. Attempt database connection
+  const connectionFailed = (err: unknown): never => {
+    const msg = err instanceof Error ? err.message : String(err);
+    return stopAt({
+      status: "fail",
+      label: "Database connectivity",
+      summary: `Connection failed: ${msg}`,
+    });
   };
   const pool = await connectDb(flags).catch(connectionFailed);
   let adminPool: pg.Pool;
@@ -850,6 +856,10 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
       console.error(SCHEMA_1X_MESSAGE);
       process.exit(1);
     }
+    // The checks below use what an older server does not have.
+    const version = await pool.query("SHOW server_version;");
+    const oldServer = serverVersionFailure(version.rows[0].server_version);
+    if (oldServer) stopAt({ status: "fail", label: "PostgreSQL version", summary: oldServer });
     requireAdminConnectionString(flags);
     adminPool = await requireAdminDb(flags).catch(connectionFailed);
   } catch (err) {

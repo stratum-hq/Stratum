@@ -58,10 +58,9 @@ beforeAll(async () => {
   }
   await admin.query(`CREATE SCHEMA "${truncatedSchema}"`);
 
-  appPool = new pg.Pool({ connectionString: URL, max: 2 });
-  appPool.on("connect", (c) => {
-    c.query(`SET ROLE ${APP_ROLE}`).catch(() => {});
-  });
+  // The connection starts with the role. A query in a "connect" handler runs
+  // while pg-pool sends the first query of the caller, which pg deprecates.
+  appPool = new pg.Pool({ connectionString: URL, max: 2, options: `-c role=${APP_ROLE}` });
 });
 
 afterAll(async () => {
