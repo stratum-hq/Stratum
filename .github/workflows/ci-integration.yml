@@ -84,6 +84,13 @@ jobs:
           docker run -d --name pgbouncer --network host stratum-pgbouncer
           timeout 30 sh -c 'until docker exec pgbouncer pg_isready -q -h 127.0.0.1 -p 6432; do sleep 1; done'
           docker exec pgbouncer pgbouncer --version
+      # migrate() refuses PostgreSQL 15. Only the test of that refusal uses this server.
+      - name: Start PostgreSQL 15
+        if: matrix.postgres == '16'
+        run: |
+          docker run -d --name postgres15 -p 5434:5432 -e POSTGRES_USER=stratum_test -e POSTGRES_PASSWORD=stratum_test -e POSTGRES_DB=stratum_test postgres:15-alpine
+          timeout 60 sh -c 'until docker exec postgres15 pg_isready -q -h 127.0.0.1 -U stratum_test; do sleep 1; done'
+          echo "PG15_DATABASE_URL=postgresql://stratum_test:stratum_test@localhost:5434/stratum_test" >> "$GITHUB_ENV"
       - name: Run integration tests
         # Only this run gets the MySQL, MongoDB and PgBouncer URLs. The second
         # run skips those suites, so the job stays shorter.

@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { MIGRATIONS_1X, is20Schema, migrate, migrateAllSchemas } from "@stratum-hq/lib";
-import { publishedLib1x } from "./helpers/published-1x.js";
+import { lockLegacySwitch, publishedLib1x } from "./helpers/published-1x.js";
 import { readSchema } from "./helpers/schema-catalog.js";
 import { BASE_URL, scratchDatabase, urlFor } from "./helpers/role-model.js";
 
@@ -148,6 +148,7 @@ describe("a _migrations table that also has names of the application", () => {
   it("gets the 2.0 migration from migrate() in a 1.x database", async () => {
     const pool = await createDatabase("guard_app_names_1x");
     await (await publishedLib1x()).migrate({ pool });
+    await lockLegacySwitch(pool);
     await addNames(pool, "public");
 
     await migrate({ pool });

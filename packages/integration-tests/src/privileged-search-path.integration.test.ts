@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { inspectRoleModel, migrate, migrateAllSchemas, noopLogger, Stratum, stratumPolicyDrift } from "@stratum-hq/lib";
 import { createPolicy, isRLSEnabled, listTenantSchemas } from "@stratum-hq/db-adapters";
-import { publishedLib1x } from "./helpers/published-1x.js";
+import { lockLegacySwitch, publishedLib1x } from "./helpers/published-1x.js";
 import { BASE_URL, ROLE_PREFIX, controlRoleName, dropTestRole, scratchDatabase, urlFor } from "./helpers/role-model.js";
 
 /**
@@ -295,6 +295,7 @@ const PRIVILEGED_PATHS: [string, () => Promise<void>][] = [
       const pool = new pg.Pool({ connectionString: suUrl, max: 2, options: "-c search_path=sp_old,public" });
       try {
         await (await publishedLib1x()).migrate({ pool, controlRole: control });
+        await lockLegacySwitch(pool, "sp_old");
         // The planted functions count for the 2.0 migration only.
         await suPool.query("TRUNCATE public.sp_hits");
         baseline = await callCounts();

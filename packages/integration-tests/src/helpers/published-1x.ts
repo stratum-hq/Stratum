@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import type pg from "pg";
 
 /**
  * The last published 1.x packages, for tests that start from a 1.x database or
@@ -55,6 +56,14 @@ export function installPublished1x(): Promise<string> {
 export async function publishedLib1x(): Promise<typeof import("@stratum-hq/lib")> {
   const folder = await installPublished1x();
   return createRequire(path.join(folder, "package.json"))("@stratum-hq/lib") as typeof import("@stratum-hq/lib");
+}
+
+/**
+ * Turn the legacy switch of `schema` off, as `stratum db lock` of 1.11 does.
+ * The 2.0 migration refuses a switch that is on.
+ */
+export async function lockLegacySwitch(db: pg.Pool | pg.Client, schema = "public"): Promise<void> {
+  await db.query(`UPDATE "${schema}".stratum_security SET legacy_guc_bypass = false`);
 }
 
 /** Return the path of the script of the published 0.12 CLI, to run with `node`. */

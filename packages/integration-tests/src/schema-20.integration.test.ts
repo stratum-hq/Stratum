@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import pg from "pg";
 import { migrate } from "@stratum-hq/lib";
-import { publishedLib1x } from "./helpers/published-1x.js";
+import { lockLegacySwitch, publishedLib1x } from "./helpers/published-1x.js";
 import { readSchema } from "./helpers/schema-catalog.js";
 import { APP_READ_TABLES, BASE_URL, ROLE_PREFIX, controlRoleName, dropTestRole, scratchDatabase, urlFor } from "./helpers/role-model.js";
 
@@ -65,7 +65,10 @@ async function schemaOf(database: string): Promise<string[]> {
 /** A database that the published 1.11 library migrated, with the control role applied. */
 async function database1x(suffix: string): Promise<string> {
   const database = await createDatabase(suffix);
-  await withPool(database, (pool) => lib1x.migrate({ pool }));
+  await withPool(database, async (pool) => {
+    await lib1x.migrate({ pool });
+    await lockLegacySwitch(pool);
+  });
   return database;
 }
 
@@ -134,6 +137,7 @@ describe("one schema from the baseline file and from the 2.0 migration", () => {
     const fresh = await build("new_other", (pool) => migrate({ pool, controlRole: role }));
     const upgraded = await build("upgraded_other", async (pool) => {
       await lib1x.migrate({ pool, controlRole: role });
+      await lockLegacySwitch(pool, "Tenancy");
       await migrate({ pool });
     });
 
@@ -256,16 +260,15 @@ describe("a 1.x database", () => {
   it("does not change when the migration fails at its last write", async () => {
     const db = await connect(database);
     try {
-      await db.query(`CREATE FUNCTION public.s20_fail() RETURNS trigger LANGUAGE plpgsql
-        AS $$ BEGIN IF NEW.name = '100_schema_20.sql' THEN RAISE EXCEPTION 's20 failure'; END IF; RETURN NEW; END $$`);
-      await db.query("CREATE TRIGGER s20_fail BEFORE INSERT ON _migrations FOR EACH ROW EXECUTE FUNCTION public.s20_fail()");
+      // A trigger would fail the integrity check of the preconditions.
+      await db.query("ALTER TABLE _migrations ADD CONSTRAINT s20_fail CHECK (name <> '100_schema_20.sql')");
       const before = await snapshot();
 
-      await expect(withPool(database, (pool) => migrate({ pool }))).rejects.toThrow("s20 failure");
+      await expect(withPool(database, (pool) => migrate({ pool }))).rejects.toThrow("s20_fail");
 
       expect(await snapshot()).toEqual(before);
     } finally {
-      await db.query("DROP TRIGGER IF EXISTS s20_fail ON _migrations; DROP FUNCTION IF EXISTS public.s20_fail()");
+      await db.query("ALTER TABLE _migrations DROP CONSTRAINT IF EXISTS s20_fail");
       await db.end();
     }
   });

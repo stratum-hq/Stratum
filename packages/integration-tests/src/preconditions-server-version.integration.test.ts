@@ -1,0 +1,59 @@
+import { describe, it, expect } from "vitest";
+import pg from "pg";
+import { migrate } from "@stratum-hq/lib";
+import { publishedLib1x } from "./helpers/published-1x.js";
+import { readSchema } from "./helpers/schema-catalog.js";
+
+/**
+ * migrate() refuses PostgreSQL 15. PG15_DATABASE_URL names a superuser of a
+ * server of that version, which one CI job starts for this test.
+ */
+
+const URL_15 = process.env.PG15_DATABASE_URL;
+
+describe.skipIf(!URL_15)("migrate() on PostgreSQL 15", () => {
+  it("fails and creates no table in a new database", async () => {
+    const pool = new pg.Pool({ connectionString: URL_15 });
+    const relations = async () =>
+      (await pool.query("SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace")).rows;
+    try {
+      const { rows } = await pool.query<{ server_version_num: string }>("SHOW server_version_num");
+      expect(Math.floor(Number(rows[0].server_version_num) / 10000)).toBe(15);
+      expect(await relations()).toEqual([]);
+
+      await expect(migrate({ pool })).rejects.toThrow(
+        /^\[stratum\] The 2\.0 migration changed nothing: the server is PostgreSQL 15\.\d+\. Upgrade the server/,
+      );
+
+      expect(await relations()).toEqual([]);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it("fails and changes nothing in a 1.11 database", async () => {
+    const pool = new pg.Pool({ connectionString: URL_15, max: 1 });
+    const state = async () => {
+      const client = await pool.connect();
+      try {
+        const rows = await client.query("SELECT name, applied_at::text FROM pre_15._migrations ORDER BY name");
+        return [...(await readSchema(client)), ...rows.rows.map((r) => JSON.stringify(r))];
+      } finally {
+        client.release();
+      }
+    };
+    try {
+      await pool.query(`CREATE EXTENSION IF NOT EXISTS ltree; CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+        CREATE SCHEMA pre_15; SET search_path = pre_15, public`);
+      await (await publishedLib1x()).migrate({ pool });
+      const before = await state();
+
+      await expect(migrate({ pool })).rejects.toThrow("Upgrade the server to PostgreSQL 16 or later");
+
+      expect(await state()).toEqual(before);
+    } finally {
+      await pool.query("RESET search_path; DROP SCHEMA IF EXISTS pre_15 CASCADE");
+      await pool.end();
+    }
+  }, 300_000);
+});

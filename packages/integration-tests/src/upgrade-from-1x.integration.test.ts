@@ -3,7 +3,7 @@ import pg from "pg";
 import { migrate } from "@stratum-hq/lib";
 import { STARTING_POINTS, restoreStoredDatabase } from "./helpers/upgrade-fixtures.js";
 import { readSchema } from "./helpers/schema-catalog.js";
-import { publishedLib1x } from "./helpers/published-1x.js";
+import { lockLegacySwitch, publishedLib1x } from "./helpers/published-1x.js";
 import { BASE_URL, scratchDatabase, urlFor } from "./helpers/role-model.js";
 
 /** A stored database goes through the published 1.11 release, then to 2.0. */
@@ -35,6 +35,7 @@ async function migrateTo111(database: string): Promise<void> {
   const pool = new pg.Pool({ connectionString: urlFor({ database }) });
   try {
     await (await publishedLib1x()).migrate({ pool });
+    await lockLegacySwitch(pool);
   } finally {
     await pool.end();
   }
