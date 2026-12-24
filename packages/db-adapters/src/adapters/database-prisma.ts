@@ -2,6 +2,7 @@ import { DatabasePoolManager } from "../database/pool-manager.js";
 import { getDatabaseName } from "../database/manager.js";
 import {
   newDatasourceClient,
+  withSearchPath,
   type PrismaDatasourceClientClass,
   type PrismaDriverAdapterClientClass,
   type PrismaDriverAdapterOptions,
@@ -26,6 +27,9 @@ interface PrismaClientLike {
  * adapter passes it the tenant database URL:
  *   import { PrismaPg } from '@prisma/adapter-pg';
  *   const adapter = new DatabasePrismaAdapter(poolManager, PrismaClient, baseUrl, { driverAdapter: PrismaPg });
+ *
+ * With `driverAdapter` and a `schema` parameter in the URL, each statement runs
+ * with `search_path` set to that schema only, so raw SQL uses it.
  *
  * Then, with either form:
  *   const prisma = adapter.getClient('acme_corp');
@@ -65,7 +69,10 @@ export class DatabasePrismaAdapter<C extends PrismaClientLike = PrismaClientLike
       // Prisma 5 and 6 read the schema from the `schema` URL parameter. A driver
       // adapter ignores that parameter and takes the schema as an option.
       const schema = new URL(baseDatasourceUrl).searchParams.get("schema") ?? undefined;
-      this.createClient = (url) => new Client({ adapter: new DriverAdapter({ connectionString: url }, { schema }) });
+      this.createClient = (url) => {
+        const adapter = new DriverAdapter({ connectionString: url }, { schema });
+        return new Client({ adapter: schema ? withSearchPath(adapter, schema) : adapter });
+      };
     }
   }
 

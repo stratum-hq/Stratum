@@ -49,3 +49,186 @@ export function newDatasourceClient<C>(PrismaClient: PrismaDatasourceClientClass
     throw err;
   }
 }
+
+/** The statement methods of a driver connection and of its transactions. */
+interface Statements {
+  queryRaw(query: unknown): Promise<unknown>;
+  executeRaw(query: unknown): Promise<unknown>;
+}
+
+/** The members of a driver transaction, as `@prisma/driver-adapter-utils` defines them. */
+interface DriverTransaction extends Statements {
+  options?: { usePhantomQuery?: boolean };
+  commit(): Promise<void>;
+  rollback(): Promise<void>;
+}
+
+interface DriverConnection extends Statements {
+  startTransaction(isolationLevel?: unknown): Promise<DriverTransaction>;
+  dispose?(): Promise<void>;
+}
+
+interface DriverFactory {
+  connect?(): Promise<DriverConnection | undefined>;
+}
+
+const noArgs = (sql: string) => ({ sql, args: [], argTypes: [] });
+
+/**
+ * Commits or rolls back. The connection goes back to its pool only when the
+ * transaction ended.
+ */
+async function endTransaction(tx: DriverTransaction, sql: "COMMIT" | "ROLLBACK"): Promise<void> {
+  // With a phantom query, the driver sends the statement itself.
+  if (!tx.options?.usePhantomQuery) {
+    try {
+      await tx.executeRaw(noArgs(sql));
+    } catch (err) {
+      await discard(tx);
+      throw err;
+    }
+  }
+  await (sql === "COMMIT" ? tx.commit() : tx.rollback());
+}
+
+/**
+ * Closes the connection of a transaction whose end failed. The transaction can
+ * still be open, and the next statement on the connection would commit its work.
+ */
+async function discard(tx: DriverTransaction): Promise<void> {
+  // A transaction of PrismaPg holds its pg client, and release(true) closes it.
+  const { client } = tx as { client?: { release?(destroy: boolean): void } };
+  if (typeof client?.release === "function") return client.release(true);
+  // No other driver adapter has a way to close the connection here. So it goes
+  // back only after a ROLLBACK that succeeds. Without one, it stays out of its
+  // pool, and the pool has one connection fewer.
+  await tx
+    .executeRaw(noArgs("ROLLBACK"))
+    .then(() => tx.rollback())
+    .catch(() => {});
+}
+
+const ignoreError = () => {};
+const ignoreErrorsOf = (client: { on(event: "error", listener: () => void): void }) => {
+  client.on("error", ignoreError);
+};
+
+/**
+ * Keeps a lost connection from stopping the process. PrismaPg listens for the
+ * errors of a new pg client only after some time. The statement on a lost
+ * connection still fails with its error.
+ */
+function listenToNewClients(connection: object): void {
+  // A connection of PrismaPg holds its pg pool.
+  const { client: pool } = connection as {
+    client?: {
+      on?(event: "connect", listener: typeof ignoreErrorsOf): void;
+      listeners?(event: "connect"): unknown[];
+    };
+  };
+  if (pool?.on && pool.listeners && !pool.listeners("connect").includes(ignoreErrorsOf)) {
+    pool.on("connect", ignoreErrorsOf);
+  }
+}
+
+/**
+ * Returns the object with some members replaced. Each other member runs with
+ * the original object as `this`, so it can read its #private fields.
+ */
+function replaceMembers(original: object, members: Record<string, unknown>): object {
+  return new Proxy(original, {
+    get(target, key) {
+      if (Object.hasOwn(members, key)) return members[key as string];
+      const value: unknown = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+/**
+ * Returns the driver adapter with `search_path` set to the schema for each
+ * statement. Prisma qualifies the tables of model queries itself, but not the
+ * names in raw SQL, in triggers or in functions.
+ *
+ * The wrapper works on the connection of the driver adapter, below the client
+ * of Prisma. So the extensions of the application do not see its statements,
+ * and the time limits of Prisma transactions do not apply to it:
+ *
+ *   - Each transaction of Prisma starts with `SET LOCAL search_path`.
+ *   - Each statement outside a transaction runs in a transaction of the driver
+ *     with the same `SET LOCAL`.
+ *
+ * PostgreSQL removes the value at the end of the transaction. So it has
+ * precedence over the settings of the URL, the role and PGOPTIONS, and it stays
+ * with its statement through a pooler in transaction mode.
+ *
+ * The other members of the driver adapter do not change. The first statement or
+ * connection fails when the driver adapter has not the members that the wrapper
+ * needs.
+ */
+export function withSearchPath<A>(driverAdapter: A, schema: string): A {
+  const factory = driverAdapter as unknown as DriverFactory;
+  const setSearchPath = noArgs(`SET LOCAL search_path TO "${schema.replace(/"/g, '""')}"`);
+  const unsupported =
+    "The driverAdapter class cannot set search_path: it needs connect(), which returns " +
+    "queryRaw, executeRaw and startTransaction, as PrismaPg from @prisma/adapter-pg 6.6.0 or later does.";
+  // Prisma 5, and 6 before 6.6.0, call the statement methods of a driver adapter
+  // without connect() itself. Refuse them, so no statement runs without the schema.
+  if (typeof factory.connect !== "function") {
+    const refuse = async () => {
+      throw new Error(unsupported);
+    };
+    return replaceMembers(factory as object, {
+      connect: refuse,
+      queryRaw: refuse,
+      executeRaw: refuse,
+      transactionContext: refuse,
+    }) as A;
+  }
+
+  async function connect(): Promise<DriverConnection> {
+    const connection = await factory.connect?.();
+    if (
+      typeof connection?.queryRaw !== "function" ||
+      typeof connection.executeRaw !== "function" ||
+      typeof connection.startTransaction !== "function"
+    ) {
+      await connection?.dispose?.();
+      throw new Error(unsupported);
+    }
+    listenToNewClients(connection);
+
+    const begin = async (isolationLevel?: unknown): Promise<DriverTransaction> => {
+      const tx = await connection.startTransaction(isolationLevel);
+      try {
+        await tx.executeRaw(setSearchPath);
+      } catch (err) {
+        // The caller needs the error of SET, not an error of ROLLBACK.
+        await endTransaction(tx, "ROLLBACK").catch(() => {});
+        throw err;
+      }
+      return tx;
+    };
+
+    const inTransaction = async <T>(statement: (tx: DriverTransaction) => Promise<T>): Promise<T> => {
+      const tx = await begin();
+      let result: T;
+      try {
+        result = await statement(tx);
+      } catch (err) {
+        await endTransaction(tx, "ROLLBACK").catch(() => {});
+        throw err;
+      }
+      await endTransaction(tx, "COMMIT");
+      return result;
+    };
+
+    return replaceMembers(connection, {
+      queryRaw: (query: unknown) => inTransaction((tx) => tx.queryRaw(query)),
+      executeRaw: (query: unknown) => inTransaction((tx) => tx.executeRaw(query)),
+      startTransaction: begin,
+    }) as DriverConnection;
+  }
+
+  return replaceMembers(factory as object, { connect }) as A;
+}
