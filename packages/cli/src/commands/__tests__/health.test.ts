@@ -63,7 +63,7 @@ describe("health exit code", () => {
   });
 
   it("returns normally when there are only warnings", async () => {
-    (connectDb as Mock).mockResolvedValue(fakePool("15.6"));
+    (connectDb as Mock).mockResolvedValue(fakePool());
     (checkStratumTables as Mock).mockResolvedValue(false);
     (scanTables as Mock).mockResolvedValue([
       { table_name: "orders", has_tenant_id: false, rls_enabled: false, rls_forced: false, has_policy: false },
@@ -82,8 +82,8 @@ describe("health exit code", () => {
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
-  it("exits 1 when PostgreSQL is older than 14", async () => {
-    (connectDb as Mock).mockResolvedValue(fakePool("13.2"));
+  it("exits 1 when PostgreSQL is older than 16", async () => {
+    (connectDb as Mock).mockResolvedValue(fakePool("15.6"));
 
     await expect(health({})).rejects.toBeInstanceOf(ExitError);
     expect(exitSpy).toHaveBeenCalledWith(1);
