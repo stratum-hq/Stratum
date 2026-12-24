@@ -151,7 +151,9 @@ For production, you should also set:
 
 <Tabs>
   <TabItem label="Direct library">
-    ```typescript
+    Save this program as `verify.mjs`:
+
+    ```js title="verify.mjs"
     import { Pool } from "pg";
     import { Stratum } from "@stratum-hq/lib";
 
@@ -163,6 +165,14 @@ For production, you should also set:
     // If this resolves without error, you're connected
     const tenants = await stratum.listTenants({ limit: 1 });
     console.log("Connected! Tenants:", tenants.data.length);
+
+    await Promise.all([pool.end(), adminPool.end()]);
+    ```
+
+    Then run it, with the two variables of [Environment variables](#environment-variables):
+
+    ```bash
+    node verify.mjs
     ```
   </TabItem>
   <TabItem label="Control plane">

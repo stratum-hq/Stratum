@@ -280,7 +280,7 @@ The command line steps need the 1.11 CLI, `@stratum-hq/cli@0.12`. `stratum db lo
    npx @stratum-hq/cli@0.12 db lock --admin-database-url postgres://stratum_admin:...@host:5432/mydb
    ```
 
-6. **Check.** Run `npx @stratum-hq/cli@0.12 doctor --admin-database-url <admin url>`. Every role-model line should pass. Then set `enforceRls: true`.
+6. **Check.** Run `npx @stratum-hq/cli@0.12 doctor --database-url <application url> --admin-database-url <admin url>`. Every role-model line should pass. Then set `enforceRls: true`.
 
 </Steps>
 

@@ -55,7 +55,7 @@ function hasAdminPool(literal) {
     if (depth <= 1) own += char;
     if (char === "{" || char === "(" || char === "[") depth += 1;
   }
-  return /[{,]\s*adminPool\s*[,:}]/.test(own);
+  return /[{,]\s*adminPool\s*(?:[,}]|:(?!\s*(?:undefined|null)\b))/.test(own);
 }
 
 /** Report whether the options of a construction, as written, contain `adminPool`. */
@@ -71,6 +71,13 @@ function passes(args, code) {
 }
 
 /**
+ * A string on one line, or a comment. The search reads strings only to step
+ * over them, so that `'src/*'` does not start a comment.
+ */
+const STRING_OR_COMMENT =
+  /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\\n])*`)|\/\*[\s\S]*?\*\/|(?<![:\\])\/\/.*/g;
+
+/**
  * Find each construction of `Stratum` in one piece of code.
  *
  * @param source - The code.
@@ -80,21 +87,19 @@ function passes(args, code) {
  */
 function constructions(source, mention = false) {
   // Comments go, so that a commented word cannot satisfy the check.
-  const code = source
-    .replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "))
-    .replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
+  const code = source.replace(STRING_OR_COMMENT, (match, string) => string ?? match.replace(/[^\n]/g, " "));
   const names = ["Stratum", ...[...code.matchAll(/\bStratum\s+as\s+([A-Za-z_$][\w$]*)/g)].map((m) => m[1])];
   const found = [];
   const add = (index, ok) => found.push({ line: code.slice(0, index).split("\n").length, ok });
 
-  const call = new RegExp(`\\bnew\\s+(?:[\\w$]+\\.)?(?:${names.join("|")})\\s*\\(`, "g");
+  const call = new RegExp(`\\bnew\\s+(?:[\\w$]+\\.)?(?:${names.join("|")})\\s*(?:<[^()]*>\\s*)?\\(`, "g");
   for (const match of code.matchAll(call)) {
     const args = argumentsAt(code, match.index + match[0].length);
     if (mention && args.trim() === "") continue;
     add(match.index, passes(args, code));
   }
 
-  const subclass = new RegExp(`\\bclass\\s+[\\w$]+[^{;]*?\\bextends\\s+(?:[\\w$]+\\.)?(?:${names.join("|")})\\b`, "g");
+  const subclass = new RegExp(`\\bclass\\s+(?:[\\w$]+\\s*(?:<[^{;()]*>\\s*)?)?extends\\s+(?:[\\w$]+\\.)?(?:${names.join("|")})\\b`, "g");
   for (const match of code.matchAll(subclass)) {
     const own = /\bsuper\s*\(/g;
     own.lastIndex = match.index;
@@ -104,32 +109,45 @@ function constructions(source, mention = false) {
   return found;
 }
 
+/** The named HTML entities that stand for a character of code. */
+const ENTITIES = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'", lbrace: "{", rbrace: "}", lcub: "{", rcub: "}" };
+
 /** Remove the markup of a highlighted sample, so that the code reads as written. */
 function plainText(markup) {
   return markup
     .replace(/<\/?(?:span|b|i|em|strong|pre|code)\b[^>]*>/g, "")
-    .replace(/&#123;/g, "{")
-    .replace(/&#125;/g, "}")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&");
+    .replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (entity, hex, decimal, name) => {
+      if (name) return ENTITIES[name] ?? entity;
+      return String.fromCodePoint(parseInt(hex ?? decimal, hex ? 16 : 10));
+    });
 }
 
-/** Find each construction in one file, with the line in the file. */
-function constructionsInFile(name, text) {
-  if (/\.(astro|html)$/.test(name)) return constructions(plainText(text));
+/**
+ * Find each construction in one file, with the line in the file. Every file is
+ * read without markup, because a .ts file can hold a highlighted sample.
+ */
+function constructionsInFile(name, source) {
+  const text = plainText(source);
   if (!/\.mdx?$/.test(name)) return constructions(text);
 
   const found = [];
+  const add = (code, linesBefore, mention) => {
+    for (const hit of constructions(code, mention)) found.push({ ...hit, line: linesBefore + hit.line });
+  };
+  const lineOf = (within, index) => within.slice(0, index).split("\n").length;
+  const unquoted = text.replace(/^[ \t]*(?:>[ \t]?)+/gm, "");
   const fence = /^[ \t]*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^[ \t]*\1[`~]*[ \t]*$/gm;
-  const prose = text.replace(fence, (block, _marks, code, index) => {
-    const first = text.slice(0, index).split("\n").length;
-    for (const hit of constructions(plainText(code))) found.push({ ...hit, line: first + hit.line });
+  const prose = unquoted.replace(fence, (block, _marks, code, index) => {
+    add(code, lineOf(unquoted, index));
     return block.replace(/[^\n]/g, "");
   });
-  for (const span of prose.matchAll(/`([^`\n]+)`/g)) {
-    const line = prose.slice(0, span.index).split("\n").length;
-    for (const hit of constructions(span[1], true)) found.push({ ...hit, line });
+  const rest = prose.replace(/`([^`\n]+)`/g, (span, code, index) => {
+    add(code, lineOf(prose, index) - 1, true);
+    return "";
+  });
+  // An indented code block: lines with four spaces or a tab, and blank lines.
+  for (const block of rest.matchAll(/(?:^(?: {4}|\t).*\n?|^[ \t]*\n)+/gm)) {
+    add(block[0], lineOf(rest, block.index) - 1, true);
   }
   return found;
 }
@@ -165,6 +183,12 @@ describe("the search for a construction of Stratum", () => {
     ["a subclass", "class App extends Stratum {\n  constructor(pool) { super({ pool }); }\n}"],
     ["a comment that names adminPool", "new Stratum({ pool /* adminPool */ })"],
     ["adminPool as a value only", "new Stratum({ pool: adminPool })"],
+    ["adminPool set to undefined", "new Stratum({ adminPool: undefined, pool })"],
+    ["adminPool set to null", "new Stratum({ adminPool: null, pool })"],
+    ["a construction with type arguments", "new Stratum<Map<string, number>>({ pool })"],
+    ["a class expression", "const App = class extends Stratum {\n  constructor(pool) { super({ pool }); }\n};"],
+    ["a construction after a string with //", "const a = 'see //'; new Stratum({ pool });"],
+    ["a construction after a string with /*", "const a = 'src/*';\nnew Stratum({ pool });\n/* end */"],
   ])("reports %s without adminPool", (_label, code) => {
     expect(constructions(code).map((hit) => hit.ok)).toEqual([false]);
   });
@@ -181,6 +205,18 @@ describe("the search for a construction of Stratum", () => {
   it("reads a highlighted sample as code", () => {
     const sample = '<span class="kw">new</span> <span class="fn">Stratum</span>(&#123; pool &#125;);';
     expect(constructionsInFile("a.astro", sample).map((hit) => hit.ok)).toEqual([false]);
+  });
+
+  it("reads a highlighted sample in a TypeScript file", () => {
+    const sample = 'const data = { code: `<span class="kw">new</span> <span class="fn">Stratum</span>(&#x7b; pool &#125;);` };';
+    expect(constructionsInFile("a.ts", sample).map((hit) => hit.ok)).toEqual([false]);
+  });
+
+  it.each([
+    ["a code block in a blockquote", "> ```ts\n> const s = new Stratum({\n>   pool,\n> });\n> ```\n"],
+    ["an indented code block", "Text.\n\n    const s = new Stratum({\n      pool,\n    });\n"],
+  ])("reads %s", (_label, doc) => {
+    expect(constructionsInFile("a.md", doc)).toEqual([{ line: 2 + Number(doc.startsWith("Text")), ok: false }]);
   });
 
   it("reads fenced code and inline code of a document, and skips a name in prose", () => {

@@ -32,13 +32,22 @@ export const prisma: ORMComparison = {
   codeExample: {
     filename: "prisma-with-stratum.ts",
     code: `<span class="kw">import</span> { PrismaClient } <span class="kw">from</span> <span class="str">"@prisma/client"</span>;
+<span class="kw">import</span> { Pool } <span class="kw">from</span> <span class="str">"pg"</span>;
 <span class="kw">import</span> { Stratum } <span class="kw">from</span> <span class="str">"@stratum-hq/lib"</span>;
 
 <span class="cm">// Prisma handles your app schema</span>
 <span class="kw">const</span> prisma = <span class="kw">new</span> <span class="fn">PrismaClient</span>();
 
 <span class="cm">// Stratum handles tenancy on the same database</span>
-<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ pool, autoMigrate: <span class="num">true</span> });
+<span class="cm">// The admin login: only Stratum uses it</span>
+<span class="kw">const</span> adminPool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  connectionString: process.env.DATABASE_ADMIN_URL,
+});
+<span class="cm">// The application login, for your own queries</span>
+<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  connectionString: process.env.DATABASE_URL,
+});
+<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ adminPool, pool, autoMigrate: <span class="num">true</span> });
 <span class="kw">await</span> stratum.<span class="fn">initialize</span>();
 
 <span class="cm">// Create tenant hierarchy</span>
@@ -78,14 +87,19 @@ export const drizzle: ORMComparison = {
 <span class="kw">import</span> { Pool } <span class="kw">from</span> <span class="str">"pg"</span>;
 <span class="kw">import</span> { Stratum } <span class="kw">from</span> <span class="str">"@stratum-hq/lib"</span>;
 
-<span class="cm">// Shared connection pool</span>
-<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>();
+<span class="cm">// The application login, shared with Drizzle</span>
+<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  connectionString: process.env.DATABASE_URL,
+});
 
 <span class="cm">// Drizzle for app queries</span>
 <span class="kw">const</span> db = <span class="fn">drizzle</span>(pool);
 
-<span class="cm">// Stratum for tenancy, same pool</span>
-<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ pool });
+<span class="cm">// Stratum for tenancy. Its admin login is for Stratum only.</span>
+<span class="kw">const</span> adminPool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  connectionString: process.env.DATABASE_ADMIN_URL,
+});
+<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ adminPool, pool });
 <span class="kw">await</span> stratum.<span class="fn">initialize</span>();
 
 <span class="cm">// Both use the same PostgreSQL connection</span>
@@ -125,8 +139,15 @@ export const sequelize: ORMComparison = {
 <span class="kw">const</span> sequelize = <span class="kw">new</span> <span class="fn">Sequelize</span>(process.env.DATABASE_URL);
 
 <span class="cm">// Stratum for tenancy</span>
-<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>();
-<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ pool });
+<span class="cm">// The admin login: only Stratum uses it</span>
+<span class="kw">const</span> adminPool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  connectionString: process.env.DATABASE_ADMIN_URL,
+});
+<span class="cm">// The application login, for your own queries</span>
+<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  connectionString: process.env.DATABASE_URL,
+});
+<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ adminPool, pool });
 <span class="kw">await</span> stratum.<span class="fn">initialize</span>();
 
 <span class="cm">// Tenant hierarchy + config, independent of Sequelize</span>
@@ -173,8 +194,15 @@ export const knex: ORMComparison = {
 });
 
 <span class="cm">// Stratum for tenancy</span>
-<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>();
-<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ pool });
+<span class="cm">// The admin login: only Stratum uses it</span>
+<span class="kw">const</span> adminPool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  connectionString: process.env.DATABASE_ADMIN_URL,
+});
+<span class="cm">// The application login, for your own queries</span>
+<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  connectionString: process.env.DATABASE_URL,
+});
+<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ adminPool, pool });
 <span class="kw">await</span> stratum.<span class="fn">initialize</span>();
 
 <span class="cm">// Use Knex for app queries</span>
@@ -208,12 +236,21 @@ export const mongodb: ORMComparison = {
   codeExample: {
     filename: "mongodb-with-stratum.ts",
     code: `<span class="kw">import</span> mongoose <span class="kw">from</span> <span class="str">"mongoose"</span>;
+<span class="kw">import</span> { Pool } <span class="kw">from</span> <span class="str">"pg"</span>;
 <span class="kw">import</span> { Stratum } <span class="kw">from</span> <span class="str">"@stratum-hq/lib"</span>;
 <span class="kw">import</span> { MongoSharedAdapter } <span class="kw">from</span> <span class="str">"@stratum-hq/mongodb"</span>;
 <span class="kw">import</span> { MongoClient } <span class="kw">from</span> <span class="str">"mongodb"</span>;
 
 <span class="cm">// Control plane: tenant hierarchy lives in PostgreSQL</span>
-<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ pool });
+<span class="cm">// The admin login: only Stratum uses it</span>
+<span class="kw">const</span> adminPool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  connectionString: process.env.DATABASE_ADMIN_URL,
+});
+<span class="cm">// The application login, for your own queries</span>
+<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  connectionString: process.env.DATABASE_URL,
+});
+<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ adminPool, pool });
 <span class="kw">await</span> stratum.<span class="fn">initialize</span>();
 
 <span class="cm">// MongoDB adapter for document isolation</span>
@@ -258,11 +295,20 @@ export const mysql: ORMComparison = {
   codeExample: {
     filename: "mysql-with-stratum.ts",
     code: `<span class="kw">import</span> mysql <span class="kw">from</span> <span class="str">"mysql2/promise"</span>;
+<span class="kw">import</span> { Pool } <span class="kw">from</span> <span class="str">"pg"</span>;
 <span class="kw">import</span> { Stratum } <span class="kw">from</span> <span class="str">"@stratum-hq/lib"</span>;
 <span class="kw">import</span> { MysqlSharedAdapter } <span class="kw">from</span> <span class="str">"@stratum-hq/mysql"</span>;
 
 <span class="cm">// Control plane: tenant hierarchy lives in PostgreSQL</span>
-<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ pool });
+<span class="cm">// The admin login: only Stratum uses it</span>
+<span class="kw">const</span> adminPool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  connectionString: process.env.DATABASE_ADMIN_URL,
+});
+<span class="cm">// The application login, for your own queries</span>
+<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>({
+  connectionString: process.env.DATABASE_URL,
+});
+<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>({ adminPool, pool });
 <span class="kw">await</span> stratum.<span class="fn">initialize</span>();
 
 <span class="cm">// MySQL adapter for application data isolation</span>

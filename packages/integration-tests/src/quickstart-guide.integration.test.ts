@@ -39,6 +39,9 @@ function block(title: string): string {
   return match[1];
 }
 
+/** A compose file without the comment lines above its first key. */
+const withoutHeader = (compose: string): string => compose.replace(/^(#.*\n)+/, "");
+
 function run(command: string, args: string[], env: NodeJS.ProcessEnv): string {
   const res = spawnSync(command, args, { cwd: tmp, env, encoding: "utf8" });
   if (res.status !== 0) throw new Error(`${command} failed (${res.status})\n${res.stdout}\n${res.stderr}`);
@@ -63,6 +66,11 @@ afterAll(async () => {
 });
 
 describe("quick start of the docs", () => {
+  it("has the compose.yaml of the examples", () => {
+    const examples = fs.readFileSync(path.resolve(path.dirname(GUIDE), "../../../../../examples/compose.yaml"), "utf8");
+    expect(withoutHeader(examples)).toBe(block("compose.yaml"));
+  });
+
   it("runs as written, two times, with the two logins of its compose.yaml", async () => {
     // The SQL is the indented text below `content: |`.
     const [, content] = block("compose.yaml").split(/^ {4}content: \|\n/m);
@@ -93,6 +101,20 @@ describe("quick start of the docs", () => {
     for (let attempt = 1; attempt <= 2; attempt++) {
       const output = run(process.execPath, ["quickstart.mjs"], env);
       expect(output.trim().split("\n").at(-1), `run ${attempt}`).toBe("500");
+    }
+
+    // The application login has a place for its own tables, outside public.
+    const app = new pg.Client({ connectionString: env.DATABASE_URL });
+    await app.connect();
+    try {
+      await app.query("CREATE TABLE projects (id int)");
+      const { rows } = await app.query(
+        "SELECT schemaname FROM pg_tables WHERE tablename = 'projects'",
+      );
+      expect(rows).toEqual([{ schemaname: ROLES.stratum_app }]);
+      await expect(app.query("CREATE TABLE public.projects (id int)")).rejects.toThrow("permission denied");
+    } finally {
+      await app.end();
     }
   }, 180_000);
 });

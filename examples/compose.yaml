@@ -29,3 +29,5 @@ configs:
       GRANT CREATE ON SCHEMA public TO stratum_admin;
       -- The application login, for your own queries.
       CREATE ROLE stratum_app LOGIN PASSWORD 'app_dev';
+      -- Your own tables go here. The schema is first on the search path of stratum_app.
+      CREATE SCHEMA stratum_app AUTHORIZATION stratum_app;
