@@ -259,7 +259,7 @@ stratum health --database-url "$DATABASE_URL" --admin-database-url "$DATABASE_AD
 
 ## Upgrade a 1.x database
 
-This section is for a database of Stratum 1.8 through 1.11. Do these steps before you upgrade to 2.0. For a new database, use [Set up the roles](#set-up-the-roles). After these steps, follow [Migrate to 2.0](/guides/v2-migration/).
+This section is for a database of Stratum 1.8 through 1.11. Do these steps before you upgrade to 2.0. For a new database, use [Set up the roles](#set-up-the-roles). After these steps, follow [Upgrade to 2.0](/guides/v2-migration/).
 
 1.x has a second path across tenants: the session setting `app.bypass_rls`. A switch, `stratum_security.legacy_guc_bypass`, is on by default, so existing clients keep working during the upgrade. 2.0 removes the path, the switch and the table `stratum_security`. The 2.0 migration refuses a database that does not have the control role applied.
 
@@ -267,7 +267,7 @@ The command line steps need the 1.11 CLI, `@stratum-hq/cli@0.12`. `stratum db lo
 
 <Steps>
 
-1. **Upgrade and migrate.** Upgrade the Stratum packages to the last 1.11 release and run the migrations as you do today. Migration 032 adds the legacy switch. It applies the control role in the same run only when that is safe without knowing your logins: the migrating login is a superuser or already a member of the control role, or the migration runs with the control-role opt-in, which `autoMigrate` with `adminPool`, `migrate({ applyControlRole: true })` and the control plane with `DATABASE_ADMIN_URL` set. Otherwise it completes with a warning that prints the SQL to run, and your database keeps the 1.7 behavior. In particular, a single login that runs both the migrations and the application is never made a member of the control role. Either way nothing changes for running clients yet.
+1. **Upgrade and migrate.** Upgrade the Stratum packages to the latest 1.11 release and run the migrations as you do today. Migration 032 adds the legacy switch. It applies the control role in the same run only when that is safe without knowing your logins: the migrating login is a superuser or already a member of the control role, or the migration runs with the control-role opt-in, which `autoMigrate` with `adminPool`, `migrate({ applyControlRole: true })` and the control plane with `DATABASE_ADMIN_URL` set. Otherwise it completes with a warning that prints the SQL to run, and your database keeps the 1.7 behavior. In particular, a single login that runs both the migrations and the application is never made a member of the control role. Either way nothing changes for running clients yet.
 
 2. **Create the admin login and apply the control role.** Create the two logins as in [Set up the roles](#set-up-the-roles). Run `db roles --apply` with `--admin-role`, but without `--app-role`, and let the admin login read the migration records:
 
