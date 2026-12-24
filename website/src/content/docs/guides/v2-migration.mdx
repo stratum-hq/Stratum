@@ -15,20 +15,22 @@ This page describes the coming 2.0 release. Do not use it on a production databa
 
 <Steps>
 
-1. Upgrade to the last 1.11 release of `@stratum-hq/lib` and run its `migrate()`. 2.0 migrates only a database that has each 1.11 migration.
+1. Use Node.js 22.12 or later and PostgreSQL 16 or later. 2.0 supports no earlier version of them. 1.11 runs on these versions, so upgrade them first.
 
-2. If Stratum and your application use one login, separate them now. Follow [Upgrade a 1.x database](/guides/hardening-roles/#upgrade-a-1x-database) in the hardening guide. In that order, running processes continue to work. Give every 1.11 process the option `adminPool`: such a process also continues to work during and after the 2.0 migration. A process without it, on a login that row-level security limits, cannot read or create tenants on the 2.0 schema.
+2. Upgrade to the last 1.11 release of `@stratum-hq/lib` and run its `migrate()`. 2.0 migrates only a database that has each 1.11 migration.
 
-3. Run the readiness check of the 1.11 CLI with Node.js 22.12 or later, and correct what it reports:
+3. If Stratum and your application use one login, separate them now. Follow [Upgrade a 1.x database](/guides/hardening-roles/#upgrade-a-1x-database) in the hardening guide. In that order, running processes continue to work. Give every 1.11 process the option `adminPool`: such a process also continues to work during and after the 2.0 migration. A process without it, on a login that row-level security limits, cannot read or create tenants on the 2.0 schema.
+
+4. Run the readiness check of the 1.11 CLI with Node.js 22.12 or later, and correct what it reports:
 
    ```bash
    npx @stratum-hq/cli@0.12 doctor --target 2.0 \
      --database-url "$DATABASE_URL" --admin-database-url "$DATABASE_ADMIN_URL"
    ```
 
-4. If `STRATUM_API_KEY_HMAC_SECRET` is set, rotate the API keys that have a legacy hash. In 2.0 they do not authenticate by default. See [API key hashes](/guides/hardening-roles/#api-key-hashes).
+5. If `STRATUM_API_KEY_HMAC_SECRET` is set, rotate the API keys that have a legacy hash. In 2.0 they do not authenticate by default. See [API key hashes](/guides/hardening-roles/#api-key-hashes).
 
-5. Make a backup of the database. 2.0 has no down migration.
+6. Make a backup of the database. 2.0 has no down migration.
 
 </Steps>
 
@@ -51,7 +53,7 @@ Hono 4 and Hono 5 both work with `@stratum-hq/hono`. Hono 5 and NestJS 12 are ES
 
 ## Run the migration
 
-Upgrade the Stratum packages to 2.0, and run `migrate()` on the admin login. With `autoMigrate` and `adminPool`, `initialize()` does it. For tenant schemas, also run `migrateAllSchemas()` on the admin login.
+Upgrade all Stratum packages together, and run `migrate()` on the admin login. The packages `cli`, `create`, `mongodb`, `mysql` and `test-utils` keep a version below 1.0: install the release of each one that came with 2.0. With `autoMigrate` and `adminPool`, `initialize()` does it. For tenant schemas, also run `migrateAllSchemas()` on the admin login.
 
 The migration rewrites no table, but it locks each Stratum table until it ends. While it waits for an open transaction, new queries on the locked tables also wait. Run it when no long transaction is open, and set a limit for the wait:
 

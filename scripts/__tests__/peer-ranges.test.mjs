@@ -121,9 +121,12 @@ it("skips only integration tests that exist and import Mongoose, and only in the
   }
 });
 
-it("runs each row in the CI job", () => {
+it("runs each row in the CI job, on each pull request", () => {
+  expect(workflow).toMatch(/^  pull_request:$/m);
   expect(workflow).toContain("scripts/peer-rows.json");
   expect(workflow).toContain("include: ${{ fromJSON(needs.rows.outputs.rows) }}");
   expect(workflow).toContain("fail-fast: false");
   expect(workflow).toContain('node scripts/peer-matrix.mjs "$PACKAGE" "$VERSION"');
+  // Without the URL of a replica set, the change stream and transaction tests skip.
+  expect(workflow).toMatch(/echo "MONGODB_RS_URL=mongodb:.*" >> "\$GITHUB_ENV"/);
 });
