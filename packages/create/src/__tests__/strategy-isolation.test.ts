@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import ts from "typescript";
 import { generateDbSetup } from "../generators/db-setup.js";
-import { generatePresetInitSql } from "../generators/init-sql.js";
+import { generatePresetInitSql, tenantIsolationPolicySql } from "../generators/init-sql.js";
 import { generatePresetPackageJson } from "../generators/package-json.js";
 import { generatePresetReadme } from "../generators/readme.js";
 import { generateMiddleware } from "../generators/middleware.js";
@@ -72,10 +72,10 @@ describe("PostgreSQL schema and database presets", () => {
   it.each(isolated.map(formatPresetString))("%s contains no shared-table tenant helper", (name) => {
     const preset = isolated.find((p) => formatPresetString(p) === name)!;
     for (const [file, content] of generatedFiles(preset)) {
+      // The one shared-table policy of these presets: the policy of provisioned_tenants.
+      const rest = file === "init.sql" ? content.replace(tenantIsolationPolicySql("provisioned_tenants"), "") : content;
       for (const helper of SHARED_TABLE_HELPERS) {
-        // init.sql has one policy that reads the setting: the policy of provisioned_tenants.
-        if (file === "init.sql" && helper === "app.current_tenant_id") continue;
-        expect(content.includes(helper), `${file} contains ${helper}`).toBe(false);
+        expect(rest.includes(helper), `${file} contains ${helper}`).toBe(false);
       }
       expect(content, file).not.toMatch(/filtered by RLS|RLS polic/i);
     }
@@ -184,9 +184,11 @@ describe("PostgreSQL rls presets", () => {
     (name) => {
       const preset = rls.find((p) => formatPresetString(p) === name)!;
       const files = generatedFiles(preset);
-      expect(files.get("sql/rls.sql")).toContain("ALTER TABLE notes FORCE ROW LEVEL SECURITY;");
+      expect(files.get("sql/rls.sql")).toContain("ALTER TABLE app.notes FORCE ROW LEVEL SECURITY;");
       expect(files.get("sql/rls.sql")).toContain("WITH CHECK (tenant_id = NULLIF(");
-      expect(files.get("scripts/db-push.mjs")).toContain('["drizzle-kit", "push"]');
+      expect(files.get("drizzle.config.ts")).toContain('schemaFilter: ["app"]');
+      expect(files.get("src/schema.ts")).toContain('appSchema.table(\n  "notes"');
+      expect(files.get("scripts/db-push.mjs")).toContain('"node_modules/drizzle-kit/bin.cjs", "push"');
       expect(files.get("scripts/db-push.mjs")).toContain('readFileSync("sql/rls.sql"');
       const pkg = JSON.parse(files.get("package.json")!) as { scripts: Record<string, string> };
       expect(pkg.scripts["db:push"]).toBe("node --env-file=.env scripts/db-push.mjs");
@@ -209,6 +211,16 @@ describe("PostgreSQL rls presets", () => {
 });
 
 describe("PostgreSQL presets that provision as the superuser", () => {
+  it.each(postgres.map(formatPresetString))("%s README creates the first tenant and runs stratum doctor", (name) => {
+    const preset = postgres.find((p) => formatPresetString(p) === name)!;
+    const files = generatedFiles(preset);
+    for (const script of ["stratum:migrate", "tenant:create -- acme", "stratum:doctor"]) {
+      expect(files.get("README.md")).toContain(`npm run ${script}`);
+    }
+    expect(files.get("scripts/stratum-doctor.mjs")).toContain("DATABASE_ADMIN_URL: adminUrl");
+    expect(files.get("scripts/create-tenant.mjs")).toContain("createTenant({ name, slug })");
+  });
+
   it.each(postgres.map(formatPresetString))(
     "%s gives the app role no right to create schemas or databases",
     (name) => {

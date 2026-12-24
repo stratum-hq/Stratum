@@ -124,7 +124,7 @@ function provisionedTenantsSql(role: string, strategy: string): string {
 -- The app looks the slug up here by the tenant ID of a verified token, so a
 -- tenant keeps its ${strategy} when its Stratum slug changes, and a tenant that
 -- is not provisioned reaches none. The app role only reads it, and only the row
--- of the tenant in app.current_tenant_id, which the lookup sets.
+-- of the tenant that the lookup sets.
 CREATE TABLE ${PROVISIONED_TENANTS} (
   tenant_id uuid PRIMARY KEY,
   slug text NOT NULL UNIQUE,
@@ -154,9 +154,9 @@ CREATE POLICY tenant_isolation ON ${table}
 }
 
 /**
- * The schema of the Prisma models of the PostgreSQL rls preset. prisma db push
- * changes only the schemas the datasource lists, so with the models outside
- * public it never drops or alters Stratum's tables there.
+ * The schema of the application's tables in the Prisma and Drizzle rls
+ * presets. prisma db push and drizzle-kit push change only the schemas that
+ * their settings list, so they never drop or alter Stratum's tables in public.
  */
 export const PRISMA_APP_SCHEMA = "app";
 
@@ -207,23 +207,21 @@ ${postgresAppRoleSql(dbName, strategy)}${rlsBlock}`;
  * the files those tools read.
  */
 function rlsTables(orm: string, dbName: string): string {
-  if (orm === "prisma") {
+  if (orm === "prisma" || orm === "drizzle") {
     const role = postgresAppRole(dbName);
+    const [tool, source, push, policies] =
+      orm === "prisma"
+        ? ["Prisma", "prisma/schema.prisma", "prisma db push", "prisma/rls.sql"]
+        : ["drizzle-kit", "src/schema.ts", "drizzle-kit push", "sql/rls.sql"];
     return `--
--- The tables are created by Prisma (prisma/schema.prisma). npm run db:push
--- creates them and then applies their policies from prisma/rls.sql. They are
--- in their own schema, ${PRISMA_APP_SCHEMA}: prisma db push changes only that schema, so it
+-- The tables are created by ${tool} (${source}). npm run db:push
+-- creates them and then applies their policies from ${policies}. They are
+-- in their own schema, ${PRISMA_APP_SCHEMA}: ${push} changes only that schema, so it
 -- never drops or alters Stratum's tables in public.
 CREATE SCHEMA ${PRISMA_APP_SCHEMA};
 GRANT USAGE ON SCHEMA ${PRISMA_APP_SCHEMA} TO "${role}";
 ALTER DEFAULT PRIVILEGES FOR ROLE "${dbName}" IN SCHEMA ${PRISMA_APP_SCHEMA} GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "${role}";
 ALTER DEFAULT PRIVILEGES FOR ROLE "${dbName}" IN SCHEMA ${PRISMA_APP_SCHEMA} GRANT USAGE, SELECT ON SEQUENCES TO "${role}";
-`;
-  }
-  if (orm === "drizzle") {
-    return `--
--- The tables are created by drizzle-kit (src/schema.ts). npm run db:push
--- creates them and then applies their policies from sql/rls.sql.
 `;
   }
   return `--

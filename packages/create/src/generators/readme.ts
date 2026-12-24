@@ -3,7 +3,7 @@ import { importsStratumLib } from "./db-setup.js";
 
 export function generatePresetReadme(projectName: string, preset: StackPreset): string {
   const dbStartCmd = getDbStartInfo(preset);
-  const dbSetupNote = getDbSetupNote(preset) + getStratumTablesNote(preset);
+  const dbSetupNote = getDbSetupNote(preset) + getStratumTablesNote(preset) + getDoctorNote(preset);
 
   return `# ${projectName}
 
@@ -107,7 +107,7 @@ npx prisma db push
 npm run db:push
 \`\`\`
 
-The tables are defined in \`src/schema.ts\`, which \`drizzle.config.ts\` points at. \`npm run db:push\` runs \`drizzle-kit push\` as the superuser in \`DATABASE_SUPERUSER_URL\`, then applies \`sql/rls.sql\`, the row-level security policy of each tenant-scoped table. Run \`drizzle-kit push\` only through this script: by itself it creates a policy without its expressions, and the app role then reads and writes no rows. Add each tenant-scoped table that you add to \`sql/rls.sql\` too.
+The tables are defined in the \`app\` schema in \`src/schema.ts\`, which \`drizzle.config.ts\` points at. \`npm run db:push\` runs \`drizzle-kit push\` as the superuser in \`DATABASE_SUPERUSER_URL\`, then applies \`sql/rls.sql\`, the row-level security policy of each tenant-scoped table. Run \`drizzle-kit push\` only through this script, which the policies need. Add each tenant-scoped table that you add to \`sql/rls.sql\` too. drizzle-kit changes only the \`app\` schema.
 `;
   }
   if (preset.database === "postgres") {
@@ -122,18 +122,35 @@ The tables are defined in \`src/schema.ts\`, which \`drizzle.config.ts\` points 
   return "";
 }
 
-/** The step of the PostgreSQL rls presets that creates Stratum's tables. */
+/** The step of the PostgreSQL rls presets that creates Stratum's tables and the first tenant. */
 function getStratumTablesNote(preset: StackPreset): string {
   if (preset.database !== "postgres" || preset.strategy !== "rls") return "";
   const step = preset.orm === "prisma" || preset.orm === "drizzle" ? "3c" : "3b";
   return `
-### ${step}. Create Stratum's tables
+### ${step}. Create Stratum's tables and the first tenant
 
 \`\`\`bash
 npm run stratum:migrate
+npm run tenant:create -- acme
 \`\`\`
 
-Stratum keeps your tenants in its own tables. The script creates them with Stratum's own login, \`STRATUM_ADMIN_DATABASE_URL\`. Run it again after each upgrade of \`@stratum-hq/lib\`.
+Stratum keeps your tenants in its own tables, and uses its own login for them, \`STRATUM_ADMIN_DATABASE_URL\`. \`tenant:create\` prints the ID of the tenant. Run \`stratum:migrate\` again after each upgrade of \`@stratum-hq/lib\`.
+`;
+}
+
+/** The step of the PostgreSQL presets that checks the setup with stratum doctor. */
+function getDoctorNote(preset: StackPreset): string {
+  if (preset.database !== "postgres") return "";
+  const prisma = preset.orm === "prisma";
+  const isolated = preset.strategy !== "rls";
+  let step = prisma || preset.orm === "drizzle" ? "3d" : "3c";
+  if (isolated) step = prisma ? "3d" : "3c";
+  return `
+### ${step}. Check the setup
+
+\`\`\`bash
+npm run stratum:doctor
+\`\`\`
 `;
 }
 
@@ -160,7 +177,12 @@ function getProvisioningNote(preset: StackPreset): string {
 
 Each tenant's tables are in its own ${place}. Tenants share no table, so the tables need no tenant column and use no row-level security.
 
-1. Create Stratum's tables and the tenant with Stratum. Stratum runs its migrations when you construct it with \`autoMigrate: true\` and call \`initialize()\` once; then create the tenant with \`stratum.createTenant({ name, slug })\`. \`src/stratum-tenant.ts\` shows the connection settings: Stratum uses its own login, \`STRATUM_ADMIN_DATABASE_URL\`.
+1. Create Stratum's tables and the first tenant. Stratum uses its own login for them, \`STRATUM_ADMIN_DATABASE_URL\`. \`tenant:create\` prints the ID of the tenant.
+
+   \`\`\`bash
+   npm run stratum:migrate
+   npm run tenant:create -- acme
+   \`\`\`
 2. Provision the tenant:
 
    \`\`\`bash
