@@ -4,6 +4,7 @@ import {
   pinnedQuery,
   policyDifferences,
   schemaIntegrityProblems,
+  STRATUM_TABLES as ALL_STRATUM_TABLES,
   type PolicyDifference,
 } from "@stratum-hq/lib";
 import {
@@ -20,6 +21,7 @@ import {
   has1xSchema,
   SCHEMA_1X_MESSAGE,
   checkedSchemas,
+  stratumSchemas,
   type CrossTenantRunner,
 } from "../utils/db.js";
 import { evaluatePolicies, legacyPolicyIssues, type PolicyRow } from "../utils/policy-check.js";
@@ -106,7 +108,7 @@ async function checkPatchLevel(pool: pg.Pool): Promise<CheckResult | null> {
   return patchedPostgresCheck(Number(res.rows[0].server_version_num));
 }
 
-export async function checkSchema(pool: pg.Pool, schema: string): Promise<CheckResult> {
+async function checkSchema(pool: pg.Pool, schema: string): Promise<CheckResult> {
   const res = await pinnedQuery<{ tablename: string }>(pool, `
     SELECT tablename FROM pg_tables
     WHERE schemaname = $2
@@ -211,6 +213,8 @@ async function checkRLSPolicies(
   const res = await pinnedQuery(pool, `
     SELECT
       t.table_name,
+      t.schema_name,
+      t.relname::text AS relname,
       COALESCE((
         SELECT json_agg(json_build_object(
           'policyname', p.policyname,
@@ -228,10 +232,16 @@ async function checkRLSPolicies(
     ORDER BY t.table_name;
   `, [schemas]);
 
-  const tables = (res.rows as Array<{ table_name: string; policies: PolicyRow[] }>).map((t) => ({
-    table_name: t.table_name,
-    verdict: evaluatePolicies(t.policies, stratumSchema, controlRole),
-  }));
+  // The policies of a second Stratum installation name its own functions.
+  const installations = await stratumSchemas(pool);
+  type Row = { table_name: string; schema_name: string; relname: string; policies: PolicyRow[] };
+  const tables = (res.rows as Row[]).map((t) => {
+    const own = installations.includes(t.schema_name) && ALL_STRATUM_TABLES.includes(t.relname);
+    return {
+      table_name: t.table_name,
+      verdict: evaluatePolicies(t.policies, own ? t.schema_name : stratumSchema, controlRole),
+    };
+  });
 
   if (tables.length === 0) {
     return {

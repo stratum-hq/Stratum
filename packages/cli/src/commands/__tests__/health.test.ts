@@ -12,7 +12,6 @@ import { setupChecks } from "../doctor.js";
 // The checks that health shares with doctor need a server.
 vi.mock("../doctor.js", () => ({
   setupChecks: vi.fn(() => Promise.resolve([])),
-  checkSchema: vi.fn(() => Promise.resolve({ status: "fail", label: "Schema tables", summary: "No Stratum tables found" })),
 }));
 vi.mock("../../utils/db.js", () => ({
   connectDb: vi.fn(),
@@ -75,7 +74,7 @@ describe("health exit code", () => {
 
   it("returns normally when there are only warnings", async () => {
     (connectDb as Mock).mockResolvedValue(fakePool());
-    (setupChecks as Mock).mockResolvedValueOnce([{ status: "warn", label: "Stratum policies", summary: "extra" }]);
+    (checkStratumTables as Mock).mockResolvedValue(false);
     (scanTables as Mock).mockResolvedValue([
       { table_name: "orders", has_tenant_id: false, rls_enabled: false, rls_forced: false, has_policy: false },
     ]);
@@ -85,14 +84,11 @@ describe("health exit code", () => {
     expect(exitSpy).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["a check that doctor fails", () => (setupChecks as Mock).mockResolvedValueOnce([
-      { status: "fail", label: "App role", summary: "1 problem(s) with the application login" },
-    ])],
-    ["a database without the Stratum schema", () => (checkStratumTables as Mock).mockResolvedValue(false)],
-  ])("exits 1 for %s", async (_name, arrange) => {
+  it("exits 1 for a check that doctor fails", async () => {
     (connectDb as Mock).mockResolvedValue(fakePool());
-    arrange();
+    (setupChecks as Mock).mockResolvedValueOnce([
+      { status: "fail", label: "App role", summary: "1 problem(s) with the application login" },
+    ]);
 
     await expect(health({})).rejects.toBeInstanceOf(ExitError);
     expect(exitSpy).toHaveBeenCalledWith(1);

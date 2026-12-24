@@ -82,7 +82,7 @@ describe("CLI on a fully migrated Stratum database", () => {
 
     const { code, out } = runCli(["scan"]);
     expect(code).toBe(0);
-    expect(out).toContain("Found 0 tables in public schema.");
+    expect(out).toContain("Found 0 tables. Checked schemas: public.");
     for (const { tablename } of rows) {
       expect(out).not.toMatch(new RegExp(`[✓✗⚠] ${tablename}\\b`));
     }

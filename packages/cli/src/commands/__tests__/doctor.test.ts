@@ -26,6 +26,7 @@ vi.mock("../../utils/db.js", async (importOriginal) => ({
     .requireAdminConnectionString,
   controlRoleFlag: vi.fn(() => undefined),
   checkedSchemas: vi.fn(() => Promise.resolve(["public"])),
+  stratumSchemas: vi.fn(() => Promise.resolve(["public"])),
   SCHEMA_1X_MESSAGE: (await importOriginal<typeof import("../../utils/db.js")>()).SCHEMA_1X_MESSAGE,
   has1xSchema: vi.fn(async (pool: { query: (sql: string) => Promise<{ rows: { found: boolean }[] }> }) =>
     (await pool.query("ancestry_ltree")).rows[0].found,

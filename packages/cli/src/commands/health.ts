@@ -12,7 +12,7 @@ import {
   checkStratumTables,
   scanTables,
 } from "../utils/db.js";
-import { checkSchema, setupChecks } from "./doctor.js";
+import { setupChecks } from "./doctor.js";
 import * as log from "../utils/log.js";
 
 /**
@@ -99,8 +99,7 @@ export async function health(flags: Record<string, string | boolean>): Promise<v
         log.warn("No admin login: set DATABASE_ADMIN_URL or pass --admin-database-url to check it too");
       }
     } else {
-      fail((await checkSchema(pool, schema)).summary);
-      log.info("Run the control plane to auto-migrate, or call migrate() of @stratum-hq/lib");
+      log.warn("Stratum schema not found. Run the control plane to auto-migrate, or call migrate() of @stratum-hq/lib");
     }
 
     // 5. User tables RLS scan

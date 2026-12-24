@@ -139,7 +139,7 @@ async function inTransaction<T>(pool: pg.Pool, fn: CrossTenantFn<T>, stratumSche
 const CORE_TABLES = ["tenants", "config_entries", "permission_policies", "api_keys"];
 
 /** Return each schema that has all of CORE_TABLES. */
-async function stratumSchemas(pool: pg.Pool): Promise<string[]> {
+export async function stratumSchemas(pool: pg.Pool): Promise<string[]> {
   const res = await pinnedQuery<{ nsp: string }>(
     pool,
     `SELECT n.nspname::text AS nsp
@@ -355,7 +355,11 @@ export async function scanTables(
     WHERE ($3::text IS NOT NULL AND t.schemaname = $3 AND t.tablename = $4) OR ($3::text IS NULL
       AND t.schemaname = ANY($5::text[])
       -- stratum_security is the table that a 1.x schema also has.
-      AND NOT (t.schemaname = $6::text AND (t.tablename = ANY($1::text[]) OR t.tablename = 'stratum_security'))
+      AND NOT ((t.tablename = ANY($1::text[]) OR t.tablename = 'stratum_security')
+        -- The Stratum schema, and each other schema of a Stratum installation.
+        AND (t.schemaname = $6::text OR (SELECT count(*) FROM pg_tables core
+              WHERE core.schemaname = t.schemaname
+                AND core.tablename IN ('tenants', 'config_entries', 'permission_policies', 'api_keys')) = 4))
       AND t.tablename NOT LIKE 'pg_%'
       -- The doubled backslash matters: this is a JS template literal, so a single
       -- backslash is swallowed and Postgres would see a bare underscore, which is
