@@ -161,6 +161,24 @@ describe("PostgreSQL rls presets", () => {
     }
   });
 
+  it.each(rls.filter((p) => p.orm === "drizzle").map(formatPresetString))(
+    "%s pushes its app schema and policies with db:push",
+    (name) => {
+      const preset = rls.find((p) => formatPresetString(p) === name)!;
+      const files = generatedFiles(preset);
+      expect(files.get("sql/rls.sql")).toContain("ALTER TABLE app.notes FORCE ROW LEVEL SECURITY;");
+      expect(files.get("sql/rls.sql")).toContain("WITH CHECK (tenant_id = NULLIF(");
+      expect(files.get("drizzle.config.ts")).toContain('schemaFilter: ["app"]');
+      expect(files.get("src/schema.ts")).toContain('appSchema.table(\n  "notes"');
+      expect(files.get("scripts/db-push.mjs")).toContain('"node_modules/drizzle-kit/bin.cjs", "push"');
+      expect(files.get("scripts/db-push.mjs")).toContain('readFileSync("sql/rls.sql"');
+      const pkg = JSON.parse(files.get("package.json")!) as { scripts: Record<string, string> };
+      expect(pkg.scripts["db:push"]).toBe("node --env-file=.env scripts/db-push.mjs");
+      expect(files.get("README.md")).toContain("npm run db:push");
+      expect(files.get("README.md")).not.toContain("drizzle-kit/bin.cjs push");
+    },
+  );
+
   it.each(rls.filter((p) => p.orm === "prisma").map(formatPresetString))(
     "%s pushes its tables and policies as the superuser",
     (name) => {
