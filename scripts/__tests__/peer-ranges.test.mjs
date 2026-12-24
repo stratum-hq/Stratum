@@ -122,7 +122,7 @@ it("skips only integration tests that exist and import Mongoose, and only in the
 });
 
 it("runs each row in the CI job, on each pull request", () => {
-  expect(workflow).toMatch(/^  pull_request:$/m);
+  expect(workflow).toMatch(/^ {2}pull_request:$/m);
   expect(workflow).toContain("scripts/peer-rows.json");
   expect(workflow).toContain("include: ${{ fromJSON(needs.rows.outputs.rows) }}");
   expect(workflow).toContain("fail-fast: false");
