@@ -83,7 +83,8 @@ None.
 |---|---|
 | The server is PostgreSQL 16 or later | Upgrade the server |
 | `_migrations` contains each 1.x migration that the 2.0 package knows | Upgrade to the last 1.11 release and migrate |
-| `_migrations` contains no name with the form of a Stratum name (three digits and an underscore) that the 2.0 package does not know. The known names include the old name `002_sort_order.sql`. | Use a newer 2.x release |
+| `_migrations` contains no name with the form of a 1.x name (`0`, two digits and an underscore) that the 2.0 package does not know. The known names include the old name `002_sort_order.sql`. An application can have names of another form. | Use a newer 2.x release |
+| Each table and function that the 1.x migrations created exists | Restore the object |
 | The login is a superuser or a member of the control role | The `GRANT` statement |
 | The login is a superuser, or a member of the owner of each Stratum table and function. The functions of the control role are excluded. | The statement that changes the owner |
 | The control role is applied, as [Readiness](02-readiness.md) defines it | `db roles --apply` |
@@ -91,8 +92,11 @@ None.
 | The legacy switch is off | `db lock` |
 | No object outside the Stratum tables depends on `ancestry_ltree` | The names of the objects |
 | No policy or function that the Stratum migrations did not create reads `app.bypass_rls` or calls `stratum_legacy_bypass()`, in any schema. No other object depends on that function. | The names of the objects |
+| No object outside Stratum depends on another object that the 2.0 migration removes, for example a view on `stratum_security` | The names of the objects |
 
-- `migrate()` checks the server version, then the migration names, then the login. If one of these fails, it reports this one and does no later check, because the later checks need a 1.11 schema. Then it does all other checks and lists each failure.
+- `migrate()` checks the server version, then the migration names, then the login. If one of these fails, it reports this one and does no later check, because the later checks need a 1.11 schema. A lost table or function also stops alone. Then it does all other checks and lists each failure. The list is in the order in which the actions work.
+- `stratum doctor` of 1.11 does not report the last row of the table. The two results differ there. `migrate()` also does not know the login of the application, so only `doctor` reports a wrong application login.
+- The CLI of 2.0 has no readiness checks. `stratum doctor --target 2.0`, and `stratum doctor` on a 1.x schema, exit with 1 and name the command of the 1.11 CLI.
 - The error links the guide section for PGlite. PGlite has no database URL for the CLI, so this section gives the SQL for `db roles` and `db lock`.
 - The 2.0 migration refuses a database where the control role is not applied, also with `applyControlRole: true`. That option applies the control role only in a new database.
 - The commands `db roles` and `db lock` in an error are complete commands for the CLI of the 1.11 release, for example `npx @stratum-hq/cli@0.12 db lock --schema public`. The 2.0 CLI cannot do these steps on a 1.11 schema. The implementer inserts the real version.
@@ -103,6 +107,7 @@ None.
 - The 2.0 package contains the baseline file, the 2.0 migration and the list of the 1.x migration names. It does not contain the 1.x migration files.
 - The name of the 2.0 migration starts with `100_`. Later 2.x migrations count up from there. 1.x keeps the numbers below 100.
 - In a new database, `migrate()` records the names of all 1.x migrations and of the 2.0 migration.
+- In a new database, a finding of the integrity check stops `migrate()`. 1.11 only gives a warning.
 
 ### Schema
 
@@ -118,6 +123,8 @@ None.
 ### Tenant schemas
 
 - `migrateAllSchemas` checks and migrates each schema in its own transaction. A schema that fails is in `result.failed`, with its error. The other schemas continue, as in 1.x.
+- The schemas migrate one after the other, because the preconditions read the policies of all schemas.
+- `migrateAllSchemas` throws when its login cannot read every tenant. Without this check it reports success and migrates nothing.
 
 ## Data touched
 
