@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { EventEmitter } from "node:events";
 import { withSearchPath } from "../adapters/prisma-driver-adapter.js";
 import { DatabasePrismaAdapter } from "../adapters/database-prisma.js";
+import { SchemaPrismaAdapter } from "../adapters/schema-prisma.js";
 import type { DatabasePoolManager } from "../database/pool-manager.js";
 
 const SET = 'SET LOCAL search_path TO "tenant_acme"';
@@ -279,5 +280,63 @@ describe("the driver adapter of a database client", () => {
     expect(adapterOf(base)).toBeInstanceOf(FakeDriverAdapter);
     expect(adapterOf(base)).not.toHaveProperty("connect");
     expect((adapterOf(`${base}?schema=app`) as { connect?: unknown }).connect).toBeTypeOf("function");
+  });
+});
+
+describe("extraSearchPath of the Prisma adapters", () => {
+  const url = "postgresql://user:pass@db.internal:5432/app";
+  type Factory = ReturnType<typeof driver>["factory"];
+  class FakePrisma {
+    constructor(readonly options: { adapter: Factory }) {}
+    async $disconnect() {}
+  }
+  function fixture() {
+    const fake = driver();
+    class Adapter {
+      constructor() {
+        return fake.factory as unknown as Adapter;
+      }
+    }
+    const path = async (client: FakePrisma) => {
+      await (await client.options.adapter.connect()).startTransaction();
+      return fake.log.at(-1);
+    };
+    return { Adapter, path };
+  }
+
+  it("searches the extra schemas after the tenant schema", async () => {
+    const { Adapter, path } = fixture();
+    const adapter = new SchemaPrismaAdapter(FakePrisma, url, {
+      driverAdapter: Adapter,
+      extraSearchPath: ["public", "extensions"],
+    });
+    await expect(path(adapter.getClient("acme"))).resolves.toBe(`tx: ${SET}, public, extensions`);
+  });
+
+  it("searches the extra schemas after the schema of the database URL", async () => {
+    const { Adapter, path } = fixture();
+    const adapter = new DatabasePrismaAdapter({} as DatabasePoolManager, FakePrisma, `${url}?schema=app`, {
+      driverAdapter: Adapter,
+      extraSearchPath: ["public"],
+    });
+    await expect(path(adapter.getClient("acme"))).resolves.toBe('tx: SET LOCAL search_path TO "app", public');
+  });
+
+  it("sets no path for a database URL without a schema", () => {
+    const { Adapter } = fixture();
+    const adapter = new DatabasePrismaAdapter({} as DatabasePoolManager, FakePrisma, url, {
+      driverAdapter: Adapter,
+      extraSearchPath: ["public"],
+    });
+    // The driver adapter is not wrapped.
+    expect(adapter.getClient("acme").options.adapter).toBeInstanceOf(Object);
+    expect(adapter.getClient("acme").options.adapter).not.toHaveProperty("queryRaw");
+  });
+
+  it("refuses an entry that is not a plain identifier", () => {
+    const { Adapter } = fixture();
+    const options = { driverAdapter: Adapter, extraSearchPath: ["public, other"] };
+    expect(() => new SchemaPrismaAdapter(FakePrisma, url, options)).toThrow(/schema/i);
+    expect(() => new DatabasePrismaAdapter({} as DatabasePoolManager, FakePrisma, url, options)).toThrow(/schema/i);
   });
 });

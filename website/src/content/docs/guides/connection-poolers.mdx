@@ -34,6 +34,8 @@ const orders = await withTenantContext(pool, tenantId, async (client) => {
 });
 ```
 
+A Prisma client of `SchemaPrismaAdapter` or `DatabasePrismaAdapter` behind a pooler in transaction mode needs the `driverAdapter` option for raw SQL without a schema name, or else name the schema in raw SQL. See [Raw SQL](/packages/db-adapters/#raw-sql).
+
 `RawAdapter` sends `RESET app.current_tenant_id` after `COMMIT`. That statement is outside the transaction, so it can reach a different server connection. Isolation does not depend on it, because the tenant context already ended with the transaction.
 
 ## What Stratum tests

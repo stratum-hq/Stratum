@@ -1,5 +1,6 @@
 import { DatabasePoolManager } from "../database/pool-manager.js";
 import { getDatabaseName } from "../database/manager.js";
+import { validateSchemaName } from "../schema/manager.js";
 import {
   newDatasourceClient,
   withSearchPath,
@@ -29,7 +30,9 @@ interface PrismaClientLike {
  *   const adapter = new DatabasePrismaAdapter(poolManager, PrismaClient, baseUrl, { driverAdapter: PrismaPg });
  *
  * With `driverAdapter` and a `schema` parameter in the URL, each statement runs
- * with `search_path` set to that schema only, so raw SQL uses it.
+ * with `search_path` set to that schema, and then the `extraSearchPath` schemas,
+ * so raw SQL uses it. Without the parameter, the adapter sets no `search_path`
+ * and `extraSearchPath` has no effect.
  *
  * Then, with either form:
  *   const prisma = adapter.getClient('acme_corp');
@@ -69,9 +72,10 @@ export class DatabasePrismaAdapter<C extends PrismaClientLike = PrismaClientLike
       // Prisma 5 and 6 read the schema from the `schema` URL parameter. A driver
       // adapter ignores that parameter and takes the schema as an option.
       const schema = new URL(baseDatasourceUrl).searchParams.get("schema") ?? undefined;
+      const extra = (maxClientsOrOptions.extraSearchPath ?? []).map(validateSchemaName);
       this.createClient = (url) => {
         const adapter = new DriverAdapter({ connectionString: url }, { schema });
-        return new Client({ adapter: schema ? withSearchPath(adapter, schema) : adapter });
+        return new Client({ adapter: schema ? withSearchPath(adapter, schema, extra) : adapter });
       };
     }
   }

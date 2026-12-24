@@ -2,6 +2,7 @@
 // connects through a driver adapter, such as PrismaPg from @prisma/adapter-pg,
 // and the driver adapter holds the connection string and the schema.
 // The types are structural, so this package needs no Prisma dependency.
+import { tenantSearchPath } from "../schema/session.js";
 
 /**
  * A driver adapter class with the constructor of PrismaPg from @prisma/adapter-pg:
@@ -21,6 +22,13 @@ export interface PrismaDriverAdapterOptions<A> {
   driverAdapter: PrismaDriverAdapterClass<A>;
   /** The maximum number of cached tenant clients. The default is 50. */
   maxClients?: number;
+  /**
+   * Schemas searched after the tenant schema, for example one holding
+   * extension functions or types. Default: none. An unqualified table missing
+   * from the tenant schema resolves in these schemas, so list only schemas
+   * that hold no tenant data.
+   */
+  extraSearchPath?: string[];
 }
 
 /** A PrismaClient class that takes a datasource URL (Prisma 5 and 6). */
@@ -194,8 +202,8 @@ function replaceMembers(original: object, members: Record<string, unknown>): obj
 }
 
 /**
- * Returns the driver adapter with `search_path` set to the schema for each
- * statement. Prisma qualifies the tables of model queries itself, but not the
+ * Returns the driver adapter with `search_path` set to the schema, and then the
+ * extra schemas, for each statement. Prisma qualifies the tables of model queries itself, but not the
  * names in raw SQL, in triggers or in functions.
  *
  * The wrapper works on the connection of the driver adapter, below the client
@@ -214,9 +222,10 @@ function replaceMembers(original: object, members: Record<string, unknown>): obj
  * connection fails when the driver adapter has not the members that the wrapper
  * needs.
  */
-export function withSearchPath<A>(driverAdapter: A, schema: string): A {
+export function withSearchPath<A>(driverAdapter: A, schema: string, extraSearchPath?: string[]): A {
   const factory = driverAdapter as unknown as DriverFactory;
-  const setSearchPath = noArgs(`SET LOCAL search_path TO "${schema.replace(/"/g, '""')}"`);
+  const searchPath = tenantSearchPath(`"${schema.replace(/"/g, '""')}"`, extraSearchPath);
+  const setSearchPath = noArgs(`SET LOCAL search_path TO ${searchPath}`);
   const unsupported =
     "The driverAdapter class cannot set search_path: it needs connect(), which returns " +
     "queryRaw, executeRaw and startTransaction, as PrismaPg from @prisma/adapter-pg 6.6.0 or later does.";

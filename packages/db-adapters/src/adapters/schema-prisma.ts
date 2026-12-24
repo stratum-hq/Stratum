@@ -1,5 +1,5 @@
 import { validateSlug } from "@stratum-hq/core";
-import { tenantSchemaName } from "../schema/manager.js";
+import { tenantSchemaName, validateSchemaName } from "../schema/manager.js";
 import {
   newDatasourceClient,
   withSearchPath,
@@ -32,8 +32,8 @@ interface PrismaClientLike {
  *   const adapter = new SchemaPrismaAdapter(PrismaClient, baseUrl, { driverAdapter: PrismaPg });
  *
  * With `driverAdapter`, each statement of a tenant client runs with
- * `search_path` set to the tenant's schema only, so raw SQL uses that schema.
- * See {@link withSearchPath}.
+ * `search_path` set to the tenant's schema, and then the `extraSearchPath`
+ * schemas, so raw SQL uses the tenant schema. See {@link withSearchPath}.
  *
  * Then, with either form:
  *   const prisma = adapter.getClient('acme_corp');
@@ -67,9 +67,11 @@ export class SchemaPrismaAdapter<C extends PrismaClientLike = PrismaClientLike, 
       const Client = PrismaClient as PrismaDriverAdapterClientClass<C, A>;
       const { driverAdapter: DriverAdapter, maxClients = 50 } = maxClientsOrOptions;
       this.maxClients = maxClients;
+      // Validate up front so a bad entry fails at construction, not per query.
+      const extra = (maxClientsOrOptions.extraSearchPath ?? []).map(validateSchemaName);
       this.createClient = (schemaName) => {
         const adapter = new DriverAdapter({ connectionString: baseDatasourceUrl }, { schema: schemaName });
-        return new Client({ adapter: withSearchPath(adapter, schemaName) });
+        return new Client({ adapter: withSearchPath(adapter, schemaName, extra) });
       };
     }
   }
