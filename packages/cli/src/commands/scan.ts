@@ -12,7 +12,7 @@
  */
 
 import { pinnedQuery } from "@stratum-hq/lib";
-import { connectDb, controlRoleFlag, quoteIdent, scanTables, type TableInfo } from "../utils/db.js";
+import { connectDb, findStratumSchema, controlRoleFlag, quoteIdent, scanTables, type TableInfo } from "../utils/db.js";
 import * as log from "../utils/log.js";
 
 interface ScanResult {
@@ -73,7 +73,7 @@ function tablesNeedingWork(result: ScanResult): TableInfo[] {
   ];
 }
 
-function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean): string {
+function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean, stratumSchema: string): string {
   const lines: string[] = [
     "-- Stratum Migration Scanner (auto-generated)",
     "-- Review carefully before running in production",
@@ -86,9 +86,10 @@ function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean): str
   if (result.needsTenantId.length > 0) {
     lines.push("-- Step 1: Add tenant_id column to tables that need it");
     if (!hasTenantsTable) {
-      lines.push("-- No public.tenants table was found, so tenant_id gets no foreign key.");
+      lines.push(`-- No ${stratumSchema}.tenants table was found, so tenant_id gets no foreign key.`);
     }
-    const reference = hasTenantsTable ? " REFERENCES tenants(id)" : "";
+    const tenants = stratumSchema === "public" ? "tenants" : `${quoteIdent(stratumSchema)}.tenants`;
+    const reference = hasTenantsTable ? ` REFERENCES ${tenants}(id)` : "";
     for (const table of result.needsTenantId) {
       lines.push(`ALTER TABLE ${quoteIdent(table.table_name)} ADD COLUMN tenant_id UUID${reference};`);
     }
@@ -185,7 +186,8 @@ export async function scan(
   const pool = await connectDb(flags);
 
   try {
-    const tables = await scanTables(pool, controlRole);
+    const stratumSchema = (await findStratumSchema(pool, flags)) ?? "public";
+    const tables = await scanTables(pool, controlRole, undefined, stratumSchema);
     const result = analyzeTables(tables, exclude);
 
     const totalTables = tables.length - result.skipped.length;
@@ -264,9 +266,10 @@ export async function scan(
     if (generate) {
       const tenants = await pinnedQuery<{ ok: boolean }>(
         pool,
-        "SELECT to_regclass('public.tenants') IS NOT NULL AS ok",
+        "SELECT to_regclass($1) IS NOT NULL AS ok",
+        [`${quoteIdent(stratumSchema)}.tenants`],
       );
-      console.log(generateMigrationSQL(result, tenants.rows[0]?.ok === true));
+      console.log(generateMigrationSQL(result, tenants.rows[0]?.ok === true, stratumSchema));
     } else {
       log.info('  Run with --generate to output migration SQL.\n');
       log.dim('  Example: stratum scan --generate > migration.sql\n');

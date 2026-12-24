@@ -7,4 +7,5 @@ member of the control role.
 
 `createPolicy`, `createIsolationPolicy` and `migrateTable` refuse a table with a
 policy that reads `app.bypass_rls` or calls `stratum_legacy_bypass()`. The
-`STRATUM_GUC_BYPASS_POLICY` process warning is removed.
+`STRATUM_GUC_BYPASS_POLICY` process warning and `tablePolicyWarnings` are
+removed, and `permissivePolicyIssue` reports such a policy.

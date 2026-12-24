@@ -22,8 +22,7 @@ const ALLOWED = [
     path: /^packages\/lib\/src\/(preconditions|readiness|schema-1x)\.ts$/,
     reason: "compare a 1.x schema before the 2.0 migration",
   },
-  { path: /^packages\/cli\/src\/commands\/(db|doctor|help)\.ts$/, reason: "#683" },
-  { path: /^packages\/cli\/src\/utils\/(db|policy-check)\.ts$/, reason: "#683" },
+  { path: /^packages\/cli\/src\/utils\/policy-check\.ts$/, reason: "the check that refuses it in a policy" },
 ];
 
 /** Return `path:line` for each line of `text` that names the setting where `path` cannot. */

@@ -30,7 +30,7 @@ const scratchUrl = (() => {
 })();
 
 function runCli(args: string[]): { code: number | null; out: string; stdout: string } {
-  const res = spawnSync(process.execPath, [CLI, ...args, "--database-url", scratchUrl], {
+  const res = spawnSync(process.execPath, [CLI, ...args, "--database-url", scratchUrl, "--admin-database-url", scratchUrl], {
     encoding: "utf8",
     env: { ...process.env, NO_COLOR: "1" },
     input: "n\n",
@@ -159,6 +159,34 @@ describe("CLI isolation checks: a policy that filters reads but lets writes name
   expectReportedNotIsolated();
 });
 
+describe("CLI isolation checks: a policy that reads the legacy setting next to the tenant match", () => {
+  beforeAll(async () => {
+    await resetWithOrders(`CREATE POLICY tenant_isolation ON cli_orders
+      USING (current_setting('app.bypass_rls', true) = 'on'
+             OR tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);`);
+  });
+
+  it.each([["scan"], ["migrate", "--scan"], ["health"]])("%s %s does not report the table as isolated", (...args) => {
+    const { out } = runCli(args.filter(Boolean));
+    expect(out).toContain('policy "tenant_isolation" reads app.bypass_rls');
+  });
+
+  it("migrate <table> refuses the table and keeps the policy", async () => {
+    const { code, out } = runCli(["migrate", "cli_orders"]);
+    expect(code).toBe(1);
+    expect(out).toContain('policy "tenant_isolation" reads app.bypass_rls');
+    const res = await scratch.query("SELECT qual FROM pg_policies WHERE tablename = 'cli_orders'");
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0].qual).toContain("app.bypass_rls");
+  });
+
+  it("doctor fails and names the policy", () => {
+    const { code, out } = runCli(["doctor"]);
+    expect(code).toBe(1);
+    expect(out).toContain('public.cli_orders: policy "tenant_isolation"');
+  });
+});
+
 describe("CLI isolation checks: policies that do filter by the current tenant", () => {
   const isolatingPolicies: Array<[string, string]> = [
     [
@@ -175,12 +203,6 @@ describe("CLI isolation checks: policies that do filter by the current tenant", 
       "a policy with another name, the operands reversed and an extra condition",
       `CREATE POLICY orders_by_tenant ON cli_orders
          USING (NULLIF(current_setting('app.current_tenant_id', true), '')::uuid = tenant_id AND id IS NOT NULL);`,
-    ],
-    [
-      "Stratum's own pattern with the administrative bypass",
-      `CREATE POLICY tenant_isolation ON cli_orders
-         USING (current_setting('app.bypass_rls', true) = 'on'
-                OR tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);`,
     ],
   ];
 

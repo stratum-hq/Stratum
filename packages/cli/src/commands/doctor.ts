@@ -1,15 +1,21 @@
 import pg from "pg";
-import { inspectRoleModel, pinnedQuery, stratumPolicyDrift } from "@stratum-hq/lib";
-import { tablePolicyWarnings } from "@stratum-hq/db-adapters";
+import { inspectRoleModel, pinnedQuery, policyDifferences, type PolicyDifference } from "@stratum-hq/lib";
 import {
   connectDb,
-  connectAdminDb,
+  requireAdminDb,
+  requireAdminConnectionString,
   controlRoleFlag,
   crossTenantRunner,
+  findStratumSchema,
+  getAdminConnectionString,
+  getConnectionString,
+  loginSchemaWarning,
+  onStratumSchema,
   has1xSchema,
   type CrossTenantRunner,
 } from "../utils/db.js";
-import { DEFAULT_CONTROL_ROLE, evaluatePolicies, type PolicyRow } from "../utils/policy-check.js";
+import { evaluatePolicies, legacyPolicyIssues, type PolicyRow } from "../utils/policy-check.js";
+import { resolveControlRole } from "./db.js";
 import { roleModelChecks } from "../utils/role-model.js";
 import { patchedPostgresCheck } from "../utils/patched-postgres.js";
 import { ansi } from "../utils/log.js";
@@ -92,12 +98,12 @@ async function checkPatchLevel(pool: pg.Pool): Promise<CheckResult | null> {
   return patchedPostgresCheck(Number(res.rows[0].server_version_num));
 }
 
-async function checkSchema(pool: pg.Pool): Promise<CheckResult> {
+async function checkSchema(pool: pg.Pool, schema: string): Promise<CheckResult> {
   const res = await pinnedQuery<{ tablename: string }>(pool, `
     SELECT tablename FROM pg_tables
-    WHERE schemaname = 'public'
+    WHERE schemaname = $2
       AND tablename = ANY($1);
-  `, [STRATUM_TABLES]);
+  `, [STRATUM_TABLES, schema]);
 
   const found = res.rows.map((r: { tablename: string }) => r.tablename);
   const missing = STRATUM_TABLES.filter((t) => !found.includes(t));
@@ -126,21 +132,23 @@ async function checkSchema(pool: pg.Pool): Promise<CheckResult> {
   };
 }
 
-async function checkRLSEnabled(pool: pg.Pool): Promise<CheckResult> {
+/**
+ * The tables with a tenant_id column in the schemas of `$1`, from pg_catalog,
+ * so that the rights of the login hide no table. A table outside public has
+ * its schema in the name.
+ */
+const TENANT_TABLES = `
+  SELECT n.nspname::text AS schema_name, c.relname::text AS relname, c.oid,
+         c.relrowsecurity AS rls_enabled, c.relforcerowsecurity AS rls_forced,
+         CASE WHEN n.nspname = 'public' THEN c.relname::text ELSE n.nspname || '.' || c.relname END AS table_name
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped
+   WHERE c.relkind IN ('r', 'p') AND n.nspname = ANY($1::text[])`;
+
+async function checkRLSEnabled(pool: pg.Pool, schemas: string[]): Promise<CheckResult> {
   // Check tenant-scoped tables (those with a tenant_id column) for RLS
-  const res = await pinnedQuery(pool, `
-    SELECT
-      c.table_name,
-      COALESCE(pc.relrowsecurity, false) AS rls_enabled,
-      COALESCE(pc.relforcerowsecurity, false) AS rls_forced
-    FROM information_schema.columns c
-    JOIN pg_class pc ON pc.relname = c.table_name
-      AND pc.relnamespace = 'public'::regnamespace
-    WHERE c.table_schema = 'public'
-      AND c.column_name = 'tenant_id'
-      AND c.table_name NOT LIKE 'pg_%'
-    ORDER BY c.table_name;
-  `);
+  const res = await pinnedQuery(pool, `${TENANT_TABLES} ORDER BY table_name;`, [schemas]);
 
   const tables = res.rows as Array<{
     table_name: string;
@@ -184,16 +192,17 @@ async function checkRLSEnabled(pool: pg.Pool): Promise<CheckResult> {
   };
 }
 
-async function checkRLSPolicies(pool: pg.Pool, controlRole: string | undefined): Promise<CheckResult> {
+async function checkRLSPolicies(
+  pool: pg.Pool,
+  schemas: string[],
+  controlRole: string,
+  stratumSchema: string,
+): Promise<CheckResult> {
   // Check that the policies on every tenant-scoped table filter by tenant.
   // A policy's name proves nothing, so its expressions are checked.
-  // The control role of migration 032 comes from --control-role, else the
-  // stratum.control_role setting of the connection (ALTER DATABASE ... SET),
-  // else stratum_control.
   const res = await pinnedQuery(pool, `
     SELECT
-      c.table_name,
-      COALESCE($1::text, NULLIF(current_setting('stratum.control_role', true), '')) AS control_role,
+      t.table_name,
       COALESCE((
         SELECT json_agg(json_build_object(
           'policyname', p.policyname,
@@ -204,21 +213,16 @@ async function checkRLSPolicies(pool: pg.Pool, controlRole: string | undefined):
           'roles', p.roles
         ))
         FROM pg_policies p
-        WHERE p.tablename = c.table_name
-          AND p.schemaname = 'public'
+        WHERE p.tablename = t.relname
+          AND p.schemaname = t.schema_name
       ), '[]'::json) AS policies
-    FROM information_schema.columns c
-    WHERE c.table_schema = 'public'
-      AND c.column_name = 'tenant_id'
-      AND c.table_name NOT LIKE 'pg_%'
-    ORDER BY c.table_name;
-  `, [controlRole ?? null]);
+    FROM (${TENANT_TABLES}) t
+    ORDER BY t.table_name;
+  `, [schemas]);
 
-  const tables = (
-    res.rows as Array<{ table_name: string; control_role: string | null; policies: PolicyRow[] }>
-  ).map((t) => ({
+  const tables = (res.rows as Array<{ table_name: string; policies: PolicyRow[] }>).map((t) => ({
     table_name: t.table_name,
-    verdict: evaluatePolicies(t.policies, "public", t.control_role ?? DEFAULT_CONTROL_ROLE),
+    verdict: evaluatePolicies(t.policies, stratumSchema, controlRole),
   }));
 
   if (tables.length === 0) {
@@ -250,79 +254,151 @@ async function checkRLSPolicies(pool: pg.Pool, controlRole: string | undefined):
 }
 
 /**
- * The role model of @stratum-hq/lib migration 032: whether the control-role
- * hardening is active, whether the login of --database-url is limited to the
- * application's share, whether the login of --admin-database-url can act as
- * the control plane, and the state of the legacy switch.
+ * The role model of @stratum-hq/lib: whether the control role is applied,
+ * whether the login of --database-url is limited to the application's share,
+ * and whether the admin login can act as the control plane. An admin login
+ * that cannot is a failure: no cross-tenant work of the library runs on it.
  */
 async function checkRoleModel(
   pool: pg.Pool,
-  adminPool: pg.Pool | undefined,
+  adminPool: pg.Pool,
   controlRole: string | undefined,
 ): Promise<CheckResult[]> {
   try {
-    return roleModelChecks(await inspectRoleModel({ appPool: pool, adminPool, controlRole }));
+    const checks = roleModelChecks(await inspectRoleModel({ appPool: pool, adminPool, controlRole }));
+    return checks.map((c) => (c.label === "Admin role" && c.status === "warn" ? { ...c, status: "fail" } : c));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    return [{ status: "warn", label: "Control role", summary: "Could not check the role model", details: [msg] }];
+    return [{ status: "fail", label: "Control role", summary: "Could not check the role model", details: [msg] }];
+  }
+}
+
+/**
+ * Return one reason for each policy that is not from Stratum, is permissive,
+ * applies to a role other than the control role and does not filter by tenant.
+ */
+async function openPolicies(
+  pool: pg.Pool,
+  schema: string,
+  controlRole: string,
+  differences: PolicyDifference[],
+): Promise<string[]> {
+  const unknown = differences.filter((d) => d.kind === "unknown policy");
+  if (unknown.length === 0) return [];
+  const res = await pinnedQuery<PolicyRow & { tablename: string; roles: string[] }>(
+    pool,
+    `SELECT tablename::text AS tablename, policyname::text AS policyname, permissive, cmd, qual, with_check,
+            roles::text[] AS roles
+       FROM pg_policies WHERE schemaname = $1 AND tablename = ANY($2)`,
+    [schema, unknown.map((d) => d.table)],
+  );
+  return res.rows
+    .filter(
+      (p) =>
+        unknown.some((d) => d.table === p.tablename && d.policy === p.policyname) &&
+        p.permissive === "PERMISSIVE" &&
+        p.roles.some((r) => r !== controlRole) &&
+        !evaluatePolicies([p], schema, controlRole).isolated,
+    )
+    .map((p) => `${p.tablename}: policy ${p.policyname} is permissive and does not filter by tenant`);
+}
+
+/**
+ * The application login must be one that row-level security restricts: not a
+ * superuser, without BYPASSRLS, not a member of the control role, and not the
+ * admin login. The facts come from the catalog.
+ */
+async function checkApplicationLogin(pool: pg.Pool, adminPool: pg.Pool, controlRole: string): Promise<CheckResult> {
+  const label = "Application login";
+  try {
+    const app = await pinnedQuery<{ me: string; rolsuper: boolean; rolbypassrls: boolean; member: boolean }>(
+      pool,
+      `SELECT current_user::text AS me, r.rolsuper, r.rolbypassrls, EXISTS (
+                SELECT 1 FROM pg_roles c WHERE c.rolname = $1 AND pg_has_role(r.oid, c.oid, 'MEMBER')
+              ) AS member
+         FROM pg_roles r WHERE r.rolname = current_user`,
+      [controlRole],
+    );
+    const admin = await pinnedQuery<{ me: string }>(adminPool, "SELECT current_user::text AS me");
+    const { me, rolsuper, rolbypassrls, member } = app.rows[0];
+    const reasons: string[] = [];
+    if (rolsuper) reasons.push(`"${me}" is a superuser`);
+    if (rolbypassrls) reasons.push(`"${me}" has BYPASSRLS`);
+    // A superuser counts as a member of every role.
+    if (member && !rolsuper) reasons.push(`"${me}" is a member of the control role "${controlRole}"`);
+    if (me === admin.rows[0].me) reasons.push(`"${me}" is the same login as the admin login`);
+    if (reasons.length === 0) {
+      return { status: "pass", label, summary: `Row-level security applies to "${me}"` };
+    }
+    return {
+      status: "fail",
+      label,
+      summary: "Row-level security does not restrict the login of --database-url",
+      details: reasons,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { status: "fail", label, summary: "Could not check the application login", details: [msg] };
   }
 }
 
 /**
  * Compares the row-level security of the Stratum tables with the canonical
- * set of @stratum-hq/lib: RLS enabled and forced, and exactly the Stratum
- * policies with their expressions. `stratum db roles --apply` restores it.
+ * set of @stratum-hq/lib: RLS enabled and forced, and the Stratum policies
+ * with their expressions. A difference is a failure, and so is a comparison
+ * that does not run. A policy that is not from Stratum is a warning, unless
+ * openPolicies() names it. `stratum db roles --apply` restores the set.
  */
-async function checkStratumPolicies(pool: pg.Pool, controlRole: string | undefined): Promise<CheckResult> {
+async function checkStratumPolicies(adminPool: pg.Pool, schema: string, controlRole: string): Promise<CheckResult> {
   const label = "Stratum policies";
   try {
-    const drift = await stratumPolicyDrift(pool, { controlRole });
-    if (drift.length === 0) {
+    const differences = await policyDifferences(adminPool, schema, controlRole);
+    if (differences.length === 0) {
       return { status: "pass", label, summary: "RLS and policies match the Stratum policies" };
     }
+    const open = await openPolicies(adminPool, schema, controlRole, differences);
     return {
-      status: "warn",
+      status: open.length === 0 && differences.every((d) => d.kind === "unknown policy") ? "warn" : "fail",
       label,
-      summary: `${drift.length} difference(s) from the Stratum policies`,
+      summary: `${differences.length} difference(s) from the Stratum policies`,
       details: [
-        ...drift,
+        ...differences.map((d) => d.message),
+        ...open,
         "Fix: stratum db roles --apply (as a superuser) re-creates every Stratum policy and forces RLS",
       ],
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    return { status: "warn", label, summary: "Could not compare the Stratum policies", details: [msg] };
+    return { status: "fail", label, summary: "Could not compare the Stratum policies", details: [msg] };
   }
 }
 
 /**
- * Policies that admit the app.bypass_rls setting directly. Any session can
- * set it, so such a policy holds only against clients that never do. No
- * Stratum policy of 2.0 reads it.
+ * Policies, in any schema, that read the legacy setting of 1.x or call its
+ * function. Any session can set the setting, so doctor fails and changes
+ * nothing.
  */
-async function checkDirectBypassPolicies(pool: pg.Pool): Promise<CheckResult> {
-  const res = await pinnedQuery(pool, `
-    SELECT tablename AS table_name,
+async function checkLegacyPolicies(pool: pg.Pool): Promise<CheckResult> {
+  const label = "Legacy setting policies";
+  const res = await pinnedQuery<{ table_name: string; policies: PolicyRow[] }>(pool, `
+    SELECT schemaname || '.' || tablename AS table_name,
            json_agg(json_build_object(
              'policyname', policyname, 'permissive', permissive, 'cmd', cmd,
              'qual', qual, 'with_check', with_check, 'roles', roles
            )) AS policies
       FROM pg_policies
-     WHERE schemaname = 'public'
-     GROUP BY tablename
-     ORDER BY tablename;
+     GROUP BY schemaname, tablename
+     ORDER BY schemaname, tablename;
   `);
-  const details = (res.rows as Array<{ table_name: string; policies: PolicyRow[] }>).flatMap((t) =>
-    tablePolicyWarnings(t.policies.map((p) => ({ ...p, roles: p.roles ?? [] }))).map((w) => `${t.table_name}: ${w}`),
-  );
+  const details = res.rows.flatMap((t) => legacyPolicyIssues(t.policies).map((i) => `${t.table_name}: ${i}`));
   if (details.length === 0) {
-    return { status: "pass", label: "Bypass policies", summary: "No policy admits app.bypass_rls directly" };
+    return { status: "pass", label, summary: "No policy reads the legacy setting of 1.x" };
   }
   return {
-    status: "warn",
-    label: "Bypass policies",
-    summary: `${details.length} policy(ies) admit app.bypass_rls directly`,
-    details,
+    status: "fail",
+    label,
+    summary: `${details.length} policy(ies) use the legacy path of 1.x`,
+    details: [...details, "Fix: correct or drop each policy by hand; Stratum does not change it"],
   };
 }
 
@@ -342,23 +418,19 @@ async function dataCheck(
   }
 }
 
-async function checkMissingIndexes(pool: pg.Pool): Promise<CheckResult> {
+async function checkMissingIndexes(pool: pg.Pool, schemas: string[]): Promise<CheckResult> {
   const res = await pinnedQuery(pool, `
-    SELECT
-      c.table_name
-    FROM information_schema.columns c
-    WHERE c.table_schema = 'public'
-      AND c.column_name = 'tenant_id'
-      AND c.table_name NOT LIKE 'pg_%'
-      AND NOT EXISTS (
-        SELECT 1
-        FROM pg_indexes i
-        WHERE i.schemaname = 'public'
-          AND i.tablename = c.table_name
-          AND i.indexdef LIKE '%tenant_id%'
-      )
-    ORDER BY c.table_name;
-  `);
+    SELECT t.table_name
+    FROM (${TENANT_TABLES}) t
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM pg_indexes i
+      WHERE i.schemaname = t.schema_name
+        AND i.tablename = t.relname
+        AND i.indexdef LIKE '%tenant_id%'
+    )
+    ORDER BY t.table_name;
+  `, [schemas]);
 
   const tables = res.rows as Array<{ table_name: string }>;
 
@@ -685,15 +757,7 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
   const controlRole = controlRoleFlag(flags);
 
   // 1. Attempt database connection
-  let pool: pg.Pool;
-  let adminPool: pg.Pool | undefined;
-  try {
-    pool = await connectDb(flags);
-    adminPool = await connectAdminDb(flags).catch(async (err) => {
-      await pool.end();
-      throw err;
-    });
-  } catch (err) {
+  const connectionFailed = (err: unknown): never => {
     const msg = err instanceof Error ? err.message : String(err);
     printResult({
       status: "fail",
@@ -705,24 +769,44 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
     console.log(`  ${RED}${BOLD}0 passed, 1 failed, 0 warnings${RESET}`);
     console.log();
     process.exit(1);
+  };
+  const pool = await connectDb(flags).catch(connectionFailed);
+  let adminPool: pg.Pool;
+  try {
+    // The checks below read the 2.x schema. Each login can see a 1.x schema,
+    // so its user gets the upgrade command also without an admin login.
+    if (await has1xSchema(pool)) {
+      console.error(UPGRADE_CHECK_ELSEWHERE);
+      process.exit(1);
+    }
+    requireAdminConnectionString(flags);
+    adminPool = await requireAdminDb(flags).catch(connectionFailed);
+  } catch (err) {
+    await pool.end();
+    throw err;
   }
+
+  const stratumSchema = await findStratumSchema(pool, flags, adminPool).catch(async (err: unknown) => {
+    await pool.end();
+    await adminPool.end();
+    throw err;
+  });
 
   const results: CheckResult[] = [];
 
   try {
-    // The checks below read the 2.x schema.
-    if (await has1xSchema(adminPool ?? pool)) {
-      console.error(UPGRADE_CHECK_ELSEWHERE);
-      process.exit(1);
-    }
-
     // a. Database connectivity
     results.push(await checkConnectivity(pool));
     const patchLevel = await checkPatchLevel(pool);
     if (patchLevel) results.push(patchLevel);
 
     // b. Schema exists
-    const schemaResult = await checkSchema(pool);
+    const schema = stratumSchema ?? "public";
+    // The tables of the user are in public, and can be in the Stratum schema.
+    const schemas = [...new Set(["public", schema])];
+    const schemaWarning = await loginSchemaWarning(pool, adminPool);
+    if (schemaWarning) results.push({ status: "warn", label: "Stratum schema", summary: schemaWarning });
+    const schemaResult = await checkSchema(pool, schema);
     results.push(schemaResult);
 
     // Only run table-dependent checks if we have at least the core tables
@@ -731,27 +815,39 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
       (schemaResult.status === "fail" && !schemaResult.summary.includes("No Stratum tables"));
 
     // The data checks read Stratum tables that have FORCE RLS. They run as
-    // the control role on the admin login, or under the legacy bypass;
-    // without either they would see zero rows and report a pass they never
-    // checked.
+    // the control role on the admin login; without it they would see zero
+    // rows and report a pass they never checked.
     let run: CrossTenantRunner | Error = new Error("not connected");
 
     if (hasCoreSchema) {
       // c. RLS enabled
-      results.push(await checkRLSEnabled(pool));
+      results.push(await checkRLSEnabled(pool, schemas));
 
       // d. RLS policies
-      results.push(await checkRLSPolicies(pool, controlRole));
-      results.push(await checkDirectBypassPolicies(pool));
-      results.push(await checkStratumPolicies(pool, controlRole));
+      const control = await resolveControlRole(adminPool, controlRole, stratumSchema ?? undefined);
+      results.push(await checkRLSPolicies(pool, schemas, control, schema));
+      results.push(await checkLegacyPolicies(pool));
+      results.push(await checkStratumPolicies(adminPool, schema, control));
 
       // d2. The control role and the role model
-      results.push(...(await checkRoleModel(pool, adminPool, controlRole)));
+      results.push(await checkApplicationLogin(pool, adminPool, control));
+      const appOnSchema = await onStratumSchema(pool, getConnectionString(flags), stratumSchema);
+      const adminOnSchema = await onStratumSchema(
+        adminPool,
+        getAdminConnectionString(flags) as string,
+        stratumSchema,
+      );
+      try {
+        results.push(...(await checkRoleModel(appOnSchema, adminOnSchema, controlRole)));
+      } finally {
+        if (appOnSchema !== pool) await appOnSchema.end();
+        if (adminOnSchema !== adminPool) await adminOnSchema.end();
+      }
 
       // e. Missing indexes
-      results.push(await checkMissingIndexes(pool));
+      results.push(await checkMissingIndexes(pool, schemas));
 
-      run = await crossTenantRunner(pool, adminPool, controlRole).catch((err: unknown) =>
+      run = await crossTenantRunner(adminPool, controlRole, stratumSchema).catch((err: unknown) =>
         err instanceof Error ? err : new Error(String(err)),
       );
 
@@ -782,7 +878,7 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
     }
   } finally {
     await pool.end();
-    await adminPool?.end();
+    await adminPool.end();
   }
 
   // Print all results
