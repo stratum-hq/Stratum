@@ -356,17 +356,18 @@ describe("STRATUM_ENCRYPTION_KEY and STRATUM_HKDF_SALT in a preset project", () 
     new RegExp(`^${name}=(.*)$`, "m").exec(env)?.[1];
 
   it.each(presets.map((p) => [`${p.database}-${p.strategy}-${p.orm}-${p.framework}`, p] as const))(
-    "%s names both variables exactly when its code constructs Stratum",
+    "%s names both variables exactly when its code imports @stratum-hq/lib",
     (_name, preset) => {
       const files = generate(preset);
-      const constructs = [...files.values()].some((content) => content.includes("new Stratum("));
+      // The library refuses to load in production without the two values.
+      const imports = [...files.values()].some((content) => content.includes('from "@stratum-hq/lib"'));
       const env = files.get(".env.example")!;
       const readme = files.get("README.md")!;
       for (const name of ["STRATUM_ENCRYPTION_KEY", "STRATUM_HKDF_SALT"]) {
         // 32 random bytes in hex satisfy both rules of the library.
-        expect(/^[0-9a-f]{64}$/.test(value(env, name) ?? "")).toBe(constructs);
-        expect(env.includes(name)).toBe(constructs);
-        expect(readme.includes(name)).toBe(constructs);
+        expect(/^[0-9a-f]{64}$/.test(value(env, name) ?? "")).toBe(imports);
+        expect(env.includes(name)).toBe(imports);
+        expect(readme.includes(name)).toBe(imports);
       }
     },
   );
