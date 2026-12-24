@@ -167,7 +167,7 @@ Limits:
 - **No concurrency.** Queries run one at a time. Do not use this adapter to test race conditions or lock contention.
 - **Superuser by default.** PGlite connects as the superuser `postgres`, and a superuser bypasses row-level security. Use `createRestrictedPool` when a test must prove isolation.
 - **Only part of `pg.Pool`.** The pool supports `query`, `connect`, `end` and `on`. Callbacks, cursors, `totalCount` and the other pool counters do not exist.
-- PGlite `^0.4.2` is the supported version.
+- PGlite `^0.6.0` is the supported version. A data directory that PGlite 0.4 made does not open in 0.6: see [Migrate to 2.0](https://docs.stratum-hq.org/guides/v2-migration/#pglite).
 
 ## Security
 

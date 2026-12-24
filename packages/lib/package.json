@@ -66,7 +66,7 @@
     }
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.4.6",
+    "@electric-sql/pglite": "^0.6.0",
     "@types/pg": "^8.11.0",
     "typescript": "^5.4.0",
     "vitest": "^4.1.11"
