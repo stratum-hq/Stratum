@@ -385,3 +385,4 @@ Risks:
 - 2026-12-23: the readiness check for legacy key hashes fails when `STRATUM_API_KEY_HMAC_SECRET` is not set and an active key has a legacy hash. Before, it passed.
 - 2026-12-23: the readiness checks and the preconditions are more exact, after three independent checks of #669: when the control role is applied, which objects need the correct owner, which names in `_migrations` are from Stratum, and which schemas are Stratum schemas.
 - 2026-12-23: the guard for 2.0 schemas also needs that `tenants` has no column `ancestry_ltree`, and the PostgreSQL patch table includes version 15. Both come from the combined review of Epic 2.
+- 2026-12-23: Epic 3 in progress. The preconditions of the 2.0 migration have two more rows, the CLI of 2.0 has no readiness checks, and tenant schemas migrate one after the other.
