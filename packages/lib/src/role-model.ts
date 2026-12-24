@@ -36,7 +36,10 @@ export const APP_READ_TABLES: readonly string[] = Object.freeze([
 /** Tables whose rows hold credentials or infrastructure; the application role reads none of them. */
 const CREDENTIAL_TABLES = ["api_keys", "webhooks", "regions", "tenant_domains"];
 
-/** Functions of the Stratum migrations, which the application role must not own. */
+/**
+ * The functions of the Stratum schema, which the application role must not own.
+ * The 1.x functions that a 2.0 schema does not have are not in the list.
+ */
 export const STRATUM_FUNCTIONS = [
   "update_updated_at_column",
   "refuse_tenant_parent_cycle",
@@ -96,10 +99,8 @@ function sqlArray(names: readonly string[]): string {
  *   (WITH INHERIT TRUE, SET TRUE on PostgreSQL 16 and later), and moves the
  *   Stratum tables and functions that `appRole` owns to it.
  * - Applies the control role to the Stratum objects through
- *   stratum_apply_control_role() of migration 032, when it exists. This is
- *   what activates the hardening when the migration could not (its migrating
- *   role could neither create nor join the control role). It needs a
- *   superuser or the owner of the Stratum tables.
+ *   stratum_apply_control_role(), when it exists. It needs a superuser or
+ *   the owner of the Stratum tables.
  * - Revokes CREATE on the schema from PUBLIC, and with `appRole` from the
  *   application login, so that only roles granted CREATE by name can add
  *   objects to the schema of the Stratum tables.
@@ -121,7 +122,7 @@ export function bootstrapRolesSql(options: BootstrapRolesOptions = {}): string {
   if (options.appRole !== undefined) assertRoleName(options.appRole, "app role");
 
   const parts: string[] = [
-    `-- Stratum role model (migration 032). Run as a superuser, or a role with CREATEROLE that owns the Stratum tables.`,
+    `-- Stratum role model. Run as a superuser, or a role with CREATEROLE that owns the Stratum tables.`,
     `-- Only pg_catalog is on the search path while it runs; every Stratum object is named with its schema.`,
     `SET search_path = pg_catalog, pg_temp;`,
     integrityCheckSql(schema),

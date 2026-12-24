@@ -97,7 +97,7 @@ const stratum = new Stratum({
 
 The pool is **borrowed, not owned**: Stratum never creates or closes the pool. You manage the pool lifecycle.
 
-With `adminPool`, every library query and `autoMigrate` run on the admin login, as a member of the control role of migration 032, and the library sets no `app.bypass_rls`. `initialize()` checks both logins against the role model and warns about each problem (with `enforceRls: true`, a problem with the application login throws). Without `adminPool`, the library uses the legacy `app.bypass_rls` path and emits one `STRATUM_NO_ADMIN_POOL` [deprecation warning](/guides/deprecations/) per process; `adminPool` becomes required in 2.0. See [Hardening: separate admin and app roles](/guides/hardening-roles/).
+With `adminPool`, every library query and `autoMigrate` run on the admin login, as a member of the control role, and the library sets no `app.bypass_rls`. `initialize()` checks both logins against the role model and warns about each problem (with `enforceRls: true`, a problem with the application login throws). Without `adminPool`, a login that row-level security limits has no access across tenants, and the library emits one `STRATUM_NO_ADMIN_POOL` [deprecation warning](/guides/deprecations/) per process; `adminPool` becomes required in 2.0. See [Hardening: separate admin and app roles](/guides/hardening-roles/).
 
 ```typescript
 stratum.initialize(): Promise<void>

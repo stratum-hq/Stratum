@@ -90,12 +90,14 @@ export interface StratumOptions {
   /**
    * The application's pool. With `adminPool`, the library runs no query of
    * its own on it; initialize() only checks its role. Without `adminPool`,
-   * the library runs every query on it through the legacy app.bypass_rls path.
+   * the library runs every query on it. A 2.0 schema has no legacy
+   * app.bypass_rls path, so a login that row-level security limits then has no
+   * access across tenants.
    */
   pool: pg.Pool;
   /**
    * The library's own pool: a login that is a member of the control role
-   * (migration 032). Every library query and autoMigrate run on it. Optional
+   * Every library query and autoMigrate run on it. Optional
    * in 1.x, with a deprecation warning when absent; required in 2.0.
    */
   adminPool?: pg.Pool;

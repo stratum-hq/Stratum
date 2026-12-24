@@ -62,7 +62,7 @@ const config = await stratum.resolveConfig(msp.id);
 
 ## What Stratum includes
 
-- **Tenant hierarchies.** Model tenants as a tree using PostgreSQL `ltree`. Parent-child relationships with efficient subtree queries, ancestor resolution, and cycle-safe moves.
+- **Tenant hierarchies.** Model tenants as a tree in PostgreSQL. Parent-child relationships with efficient subtree queries, ancestor resolution, and cycle-safe moves.
 - **Config inheritance.** Config values flow root-to-leaf. Children inherit parent values unless they override. Parents can lock keys to prevent any descendant from changing them. Sensitive values are encrypted with AES-256-GCM.
 - **Permission delegation.** Three delegation modes: **LOCKED** (immutable), **INHERITED** (overridable), and **DELEGATED** (re-delegatable). Revocation controls blast radius with CASCADE, SOFT, or PERMANENT semantics.
 - **Three isolation strategies.** Choose per-tenant: **Shared RLS** (row-level security), **Schema-per-Tenant** (logical separation), or **Database-per-Tenant** (maximum isolation). Mix strategies within the same hierarchy.

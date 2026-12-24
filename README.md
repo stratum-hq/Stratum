@@ -42,7 +42,7 @@ Every SaaS team starts with `tenant_id` on every table. It works until the produ
 - A compliance audit lands, and you scramble to add audit logging, data export, and purge.
 - A large customer demands data isolation, and you migrate off shared tables to schema-per-tenant while it's live.
 
-We built Stratum so none of those turn into a rewrite. Tenants are a tree in PostgreSQL, stored as an `ltree` path, with advisory locks around create and move. Config resolves root to leaf, and a parent can lock a key for its whole subtree. Permissions flow down the tree as LOCKED, INHERITED, or DELEGATED, with cascade revocation, and ABAC policies resolve deny-overrides-allow. You can start flat: an organization is just a root tenant, so you add children under it when you need them.
+We built Stratum so none of those turn into a rewrite. Tenants are a tree in PostgreSQL, stored as a path of ids, with advisory locks around create and move. Config resolves root to leaf, and a parent can lock a key for its whole subtree. Permissions flow down the tree as LOCKED, INHERITED, or DELEGATED, with cascade revocation, and ABAC policies resolve deny-overrides-allow. You can start flat: an organization is just a root tenant, so you add children under it when you need them.
 
 Around that core: three PostgreSQL isolation strategies (shared tables with RLS, schema-per-tenant, database-per-tenant) chosen per tenant, with parallel strategies for MongoDB and MySQL. There's also AES-256-GCM field encryption with key rotation, an audit log with before/after state, GDPR export (Article 20) and hard purge (Article 17), signed webhooks with retries and a dead letter queue, scoped API keys, and multi-region. We built it for B2B SaaS and MSP/MSSP products, where tenants nest.
 
@@ -82,7 +82,7 @@ console.log(config.seat_limit.value); // 25
 
 `autoMigrate: true` creates Stratum's tables on the first `initialize()`. There's no CLI step and no Docker requirement, only a PostgreSQL connection string. Pass it as `connectionString`: a bare `new Pool()` reads only the `PG*` variables (`PGHOST`, `PGUSER`, `PGDATABASE`, and so on), not `DATABASE_URL`.
 
-The first run logs a warning that Stratum was created without `adminPool` and uses the legacy `app.bypass_rls` path. That's normal for a single pool in 1.x. `adminPool` becomes required in 2.0, and [Hardening: separate admin and app roles](https://docs.stratum-hq.org/guides/hardening-roles/) shows how to set it up. Outside `NODE_ENV=development` or `test`, Stratum also refuses to start without `STRATUM_ENCRYPTION_KEY` and `STRATUM_HKDF_SALT`; see [environment variables](https://docs.stratum-hq.org/getting-started/installation/#environment-variables).
+The first run logs a warning that Stratum was created without `adminPool` and has no legacy `app.bypass_rls` path. With one pool, a login that row-level security limits has no access across tenants. `adminPool` becomes required in 2.0, and [Hardening: separate admin and app roles](https://docs.stratum-hq.org/guides/hardening-roles/) shows how to set it up. Outside `NODE_ENV=development` or `test`, Stratum also refuses to start without `STRATUM_ENCRYPTION_KEY` and `STRATUM_HKDF_SALT`; see [environment variables](https://docs.stratum-hq.org/getting-started/installation/#environment-variables).
 
 When you're ready for parent and child tenants:
 
