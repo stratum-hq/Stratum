@@ -113,7 +113,7 @@ describe("validateApiKey hash candidates", () => {
   const hmac = (k: string, s: string) => crypto.createHmac("sha256", s).update(k).digest("hex");
 
   /** The [hash, version] pairs validateApiKey looks up for `key`, none of which match. */
-  async function lookups(options?: { allowLegacyHashes?: boolean }): Promise<Array<[unknown, unknown]>> {
+  async function lookups(options?: apiKeyService.ValidateApiKeyOptions): Promise<Array<[unknown, unknown]>> {
     const mockQuery = vi.fn().mockResolvedValue({ rows: [] });
     withMockQuery(mockQuery);
     expect(await apiKeyService.validateApiKey(makeMockPool(), "presented-key", options)).toBeNull();
@@ -124,37 +124,80 @@ describe("validateApiKey hash candidates", () => {
     delete process.env[HMAC_ENV_NAME];
   });
 
-  it("looks up only the SHA-256 hash with version 1 when no HMAC secret is set", async () => {
-    expect(await lookups()).toEqual([[sha256("presented-key"), 1]]);
+  const legacyRow = {
+    id: "key-1", tenant_id: null, key_hash: sha256("presented-key"), key_prefix: "sk_live_", name: null,
+    created_at: new Date(), last_used_at: null, revoked_at: null, expires_at: null,
+    scopes: ["read"], rate_limit_max: null, rate_limit_window: null, hash_version: 1, stamp_due: false,
+  };
+
+  it.each([undefined, false, true])(
+    "looks up only the SHA-256 hash with version 1 when no HMAC secret is set and the option is %s",
+    async (allowLegacyHashes) => {
+      expect(await lookups({ allowLegacyHashes })).toEqual([[sha256("presented-key"), 1]]);
+    },
+  );
+
+  it("accepts a version 1 key without the HMAC secret when the option is off", async () => {
+    const onLegacyHashRefused = vi.fn();
+    withMockQuery(vi.fn()
+      .mockResolvedValueOnce({ rows: [legacyRow] })
+      .mockResolvedValue({ rows: [{ scopes: ["read"], role_scopes: null }] }));
+    const result = await apiKeyService.validateApiKey(makeMockPool(), "presented-key", {
+      allowLegacyHashes: false,
+      onLegacyHashRefused,
+    });
+    expect(result?.key_id).toBe("key-1");
+    expect(onLegacyHashRefused).not.toHaveBeenCalled();
   });
 
-  it("looks up the HMAC hash first, then the legacy SHA-256 hash, by default once an HMAC secret is set", async () => {
+  it.each([undefined, false])(
+    "refuses a version 1 key with the HMAC secret when the option is %s, after the same queries as an unknown key",
+    async (allowLegacyHashes) => {
+      process.env[HMAC_ENV_NAME] = "unit-secret";
+      const onLegacyHash = vi.fn();
+      const onLegacyHashRefused = vi.fn();
+      const mockQuery = vi.fn()
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [legacyRow] });
+      withMockQuery(mockQuery);
+      const options = { allowLegacyHashes, onLegacyHash, onLegacyHashRefused };
+
+      expect(await apiKeyService.validateApiKey(makeMockPool(), "presented-key", options)).toBeNull();
+
+      expect(mockQuery).toHaveBeenCalledTimes(2);
+      expect(onLegacyHashRefused).toHaveBeenCalledTimes(1);
+      expect(onLegacyHash).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not report an unknown key as a refused version 1 key", async () => {
     process.env[HMAC_ENV_NAME] = "unit-secret";
-    expect(await lookups()).toEqual([
-      [hmac("presented-key", "unit-secret"), 2],
-      [sha256("presented-key"), 1],
-    ]);
+    const onLegacyHashRefused = vi.fn();
+    await lookups({ onLegacyHashRefused });
+    expect(onLegacyHashRefused).not.toHaveBeenCalled();
   });
 
-  it("looks up only the HMAC hash with version 2 when legacy hashes are turned off", async () => {
-    process.env[HMAC_ENV_NAME] = "unit-secret";
-    expect(await lookups({ allowLegacyHashes: false })).toEqual([[hmac("presented-key", "unit-secret"), 2]]);
-  });
+  it.each([undefined, false, true])(
+    "looks up the HMAC hash first, then the legacy SHA-256 hash, when the option is %s",
+    async (allowLegacyHashes) => {
+      process.env[HMAC_ENV_NAME] = "unit-secret";
+      expect(await lookups({ allowLegacyHashes })).toEqual([
+        [hmac("presented-key", "unit-secret"), 2],
+        [sha256("presented-key"), 1],
+      ]);
+    },
+  );
 
   it("re-hashes a version 1 key with HMAC only while the stored row is still version 1", async () => {
     process.env[HMAC_ENV_NAME] = "unit-secret";
-    const legacyRow = {
-      id: "key-1", tenant_id: null, key_hash: sha256("presented-key"), key_prefix: "sk_live_", name: null,
-      created_at: new Date(), last_used_at: null, revoked_at: null, expires_at: null,
-      scopes: ["read"], rate_limit_max: null, rate_limit_window: null, hash_version: 1, stamp_due: false,
-    };
     const mockQuery = vi.fn()
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [legacyRow] })
       .mockResolvedValue({ rows: [{ scopes: ["read"], role_scopes: null }] });
     withMockQuery(mockQuery);
 
-    expect((await apiKeyService.validateApiKey(makeMockPool(), "presented-key"))?.key_id).toBe("key-1");
+    const result = await apiKeyService.validateApiKey(makeMockPool(), "presented-key", { allowLegacyHashes: true });
+    expect(result?.key_id).toBe("key-1");
 
     const update = mockQuery.mock.calls.find(([sql]) => String(sql).includes("SET key_hash"));
     expect(update).toBeDefined();

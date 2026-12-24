@@ -80,7 +80,7 @@ import {
   checkRoleModel,
   currentLogin,
   warnLegacyKeyHash,
-  warnLegacyKeyHashesDefault,
+  warnLegacyKeyHashRefused,
 } from "./role-model.js";
 import { redactUrlForAudit } from "./url-redaction.js";
 
@@ -105,10 +105,10 @@ export interface StratumOptions {
   /**
    * Accept API keys stored with the legacy unkeyed SHA-256 hash (version 1)
    * while STRATUM_API_KEY_HMAC_SECRET is set, and re-hash each one with HMAC
-   * when it authenticates (a warning is logged once per process when that
-   * happens). Default true in 1.x; the default becomes false in 2.0. Set it
-   * to false to accept only HMAC hashes once the secret is set. Without the
-   * secret, SHA-256 is the only hash and this option has no effect.
+   * when it authenticates. Default false: such a key does not authenticate
+   * while the secret is set. A warning is logged once per process for a key
+   * that is accepted, and once for a key that is refused. Without the secret,
+   * SHA-256 is the only hash and this option has no effect.
    */
   allowLegacyKeyHashes?: boolean;
   keyPrefix?: string;
@@ -149,15 +149,11 @@ export class Stratum {
     this.appPool = options.pool;
     if (options.controlRole !== undefined) assertRoleName(options.controlRole, "control role");
     this.controlRole = options.controlRole;
-    this.allowLegacyKeyHashes = options.allowLegacyKeyHashes ?? true;
+    this.allowLegacyKeyHashes = options.allowLegacyKeyHashes ?? false;
     this.keyPrefix = options.keyPrefix ?? "sk_live_";
     this.logger = options.logger ?? defaultLogger;
     this.autoMigrate = options.autoMigrate ?? false;
     this.enforceRls = options.enforceRls ?? false;
-    // Read the option before its default applies: only an unset option changes in 2.0.
-    if (options.allowLegacyKeyHashes === undefined && process.env.STRATUM_API_KEY_HMAC_SECRET) {
-      warnLegacyKeyHashesDefault();
-    }
   }
 
   /**
@@ -740,6 +736,7 @@ export class Stratum {
       return apiKeyService.validateApiKey(this.pool, key, {
         allowLegacyHashes: this.allowLegacyKeyHashes,
         onLegacyHash: () => warnLegacyKeyHash(this.logger),
+        onLegacyHashRefused: () => warnLegacyKeyHashRefused(this.logger),
       });
     });
   }

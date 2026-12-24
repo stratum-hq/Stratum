@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 /**
  * Deployment-safety rules that apply to every environment except development
@@ -24,53 +24,28 @@ afterEach(() => {
   adminPool.value = undefined;
 });
 
-async function runMigrate(nodeEnv: string | undefined): Promise<boolean> {
+async function migrateCall(nodeEnv: string | undefined): Promise<Record<string, unknown>> {
   vi.stubEnv("NODE_ENV", nodeEnv);
   vi.resetModules();
   const { migrate } = await import("../db/migrate.js");
   vi.spyOn(console, "log").mockImplementation(() => {});
   await migrate();
-  return libMigrate.mock.calls[0][0].enforceRls;
+  return libMigrate.mock.calls[0][0];
 }
 
-describe("migration RLS enforcement", () => {
-  it("enforces RLS in any non-development, non-test environment", async () => {
-    for (const nodeEnv of ["production", "staging", "preview", "qa"]) {
+describe("migrations", () => {
+  beforeEach(() => {
+    adminPool.value = loginPool("admin");
+  });
+
+  it("run on the admin pool in each environment, without the RLS check on the admin login", async () => {
+    for (const nodeEnv of ["production", "staging", "development", "test", undefined]) {
       libMigrate.mockReset();
-      expect(await runMigrate(nodeEnv)).toBe(true);
+      const call = await migrateCall(nodeEnv);
+      expect(call.pool).toBe(adminPool.value);
+      expect(call.applyControlRole).toBe(true);
+      expect(call.enforceRls).toBeUndefined();
     }
-  });
-
-  it("does not enforce RLS in development, test, or when NODE_ENV is unset", async () => {
-    for (const nodeEnv of ["development", "test", undefined]) {
-      libMigrate.mockReset();
-      expect(await runMigrate(nodeEnv)).toBe(false);
-    }
-  });
-});
-
-describe("migrations with DATABASE_ADMIN_URL", () => {
-  async function migrateCall(nodeEnv: string): Promise<Record<string, unknown>> {
-    vi.stubEnv("NODE_ENV", nodeEnv);
-    vi.resetModules();
-    const { migrate } = await import("../db/migrate.js");
-    vi.spyOn(console, "log").mockImplementation(() => {});
-    await migrate();
-    return libMigrate.mock.calls[0][0];
-  }
-
-  it("runs the migrations on the application pool when no admin pool is configured", async () => {
-    const call = await migrateCall("production");
-    expect(call.pool).toBe(APP_POOL);
-    expect(call).not.toHaveProperty("controlRole");
-  });
-
-  it("runs the migrations on the admin pool when one is configured, without the RLS check on the admin login", async () => {
-    const ADMIN = loginPool("admin");
-    adminPool.value = ADMIN;
-    const call = await migrateCall("production");
-    expect(call.pool).toBe(ADMIN);
-    expect(call.enforceRls).toBeUndefined();
   });
 
   it("refuses an admin URL that logs in as the same role as DATABASE_URL", async () => {

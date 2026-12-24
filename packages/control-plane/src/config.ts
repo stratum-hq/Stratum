@@ -46,7 +46,7 @@ if (!jwtAudienceEnv && enforceSecretHygiene) {
 /**
  * STRATUM_ALLOW_LEGACY_KEY_HASHES: whether API keys stored with the legacy
  * SHA-256 hash still authenticate while STRATUM_API_KEY_HMAC_SECRET is set.
- * Unset keeps the library default (true in 1.x).
+ * Unset keeps the library default (false).
  */
 function parseAllowLegacyKeyHashes(raw: string | undefined): boolean | undefined {
   if (raw === undefined || raw === "") return undefined;
@@ -78,8 +78,8 @@ function parseTrustProxy(raw: string | undefined): boolean | string[] {
 export const config = {
   port: parseInt(process.env.PORT || "3001"),
   databaseUrl: process.env.DATABASE_URL || "postgres://stratum:stratum_dev@localhost:5432/stratum",
-  // The admin login (member of the control role of lib migration 032). Unset
-  // keeps the single-pool behavior of earlier releases.
+  // The admin login (member of the control role). The server does not start
+  // without it: see getAdminPool() in db/connection.ts.
   databaseAdminUrl: process.env.DATABASE_ADMIN_URL || undefined,
   // The control role of migration 032. Unset: the database's, else stratum_control.
   controlRole: process.env.STRATUM_CONTROL_ROLE || undefined,

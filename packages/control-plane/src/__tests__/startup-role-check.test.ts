@@ -15,7 +15,11 @@ vi.mock("@stratum-hq/lib", () => {
   }
   return { Stratum };
 });
-vi.mock("../db/connection.js", () => ({ getPool: () => ({}), getAdminPool: () => state.adminPool }));
+// The real getAdminPool() refuses a missing variable.
+vi.mock("../db/connection.js", async (importActual) => {
+  const actual = await importActual<typeof import("../db/connection.js")>();
+  return { ...actual, getPool: () => ({}), getAdminPool: () => state.adminPool ?? actual.getAdminPool() };
+});
 
 import { buildApp } from "../app.js";
 
@@ -23,8 +27,10 @@ describe("control-plane startup", () => {
   it("stops without DATABASE_ADMIN_URL", async () => {
     state.adminPool = undefined;
     state.initialize = 0;
+    vi.stubEnv("DATABASE_ADMIN_URL", "");
     await expect(buildApp()).rejects.toThrow(/DATABASE_ADMIN_URL/);
     expect(state.initialize).toBe(0);
+    vi.unstubAllEnvs();
   });
 
   it("checks the role model with DATABASE_ADMIN_URL", async () => {

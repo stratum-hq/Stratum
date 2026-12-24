@@ -1,4 +1,3 @@
-import { warnDeprecated } from "@stratum-hq/core";
 import type pg from "pg";
 import type { StratumLogger } from "./logger.js";
 import { STRATUM_TABLES } from "./stratum-tables.js";
@@ -804,16 +803,6 @@ export async function inspectRoleModel(options: InspectRoleModelOptions): Promis
   };
 }
 
-/** Warns once per process that 2.0 changes the default of allowLegacyKeyHashes. */
-export function warnLegacyKeyHashesDefault(): void {
-  warnDeprecated(
-    "STRATUM_LEGACY_KEY_HASHES_DEFAULT",
-    "allowLegacyKeyHashes is not set while STRATUM_API_KEY_HMAC_SECRET is set, and its default is " +
-      "deprecated: it becomes false in 2.0. Rotate the API keys that have a legacy hash, then set " +
-      "allowLegacyKeyHashes: false (STRATUM_ALLOW_LEGACY_KEY_HASHES=false for the control plane).",
-  );
-}
-
 let warnedLegacyKeyHash = false;
 
 /** Warns once per process that an API key with a legacy SHA-256 hash authenticated. */
@@ -821,9 +810,21 @@ export function warnLegacyKeyHash(logger: StratumLogger): void {
   if (warnedLegacyKeyHash) return;
   warnedLegacyKeyHash = true;
   logger.warn(
-    "An API key with a legacy SHA-256 hash (version 1) authenticated while STRATUM_API_KEY_HMAC_SECRET is set; " +
-      "it was re-hashed with HMAC. 2.0 will refuse such keys: rotate the ones that are not used before then, " +
-      "or set allowLegacyKeyHashes: false to refuse them now.",
+    "An API key with a legacy SHA-256 hash (version 1) authenticated because allowLegacyKeyHashes is true; " +
+      "it was re-hashed with HMAC. Rotate the legacy keys that are not used, then remove the option.",
+  );
+}
+
+let warnedLegacyKeyHashRefused = false;
+
+/** Warns once per process that an API key with a legacy SHA-256 hash was refused. */
+export function warnLegacyKeyHashRefused(logger: StratumLogger): void {
+  if (warnedLegacyKeyHashRefused) return;
+  warnedLegacyKeyHashRefused = true;
+  logger.warn(
+    "Refused an API key with a legacy SHA-256 hash (version 1), because allowLegacyKeyHashes is false and " +
+      "STRATUM_API_KEY_HMAC_SECRET is set. Rotate the key, or set allowLegacyKeyHashes: true " +
+      "(STRATUM_ALLOW_LEGACY_KEY_HASHES=true for the control plane).",
   );
 }
 

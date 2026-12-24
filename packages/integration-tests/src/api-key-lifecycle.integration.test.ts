@@ -195,7 +195,8 @@ describe("API key lifecycle (integration)", () => {
       expect((await keyRow(key.id)).hash_version).toBe(1);
 
       process.env[HMAC_ENV_NAME] = "a8-upgrade-secret";
-      expect(await appStratum.validateApiKey(key.plaintext_key)).not.toBeNull();
+      const legacy = new Stratum({ pool: getAppPool(), adminPool: getAdminPool(), allowLegacyKeyHashes: true });
+      expect(await legacy.validateApiKey(key.plaintext_key)).not.toBeNull();
       expect((await keyRow(key.id)).hash_version).toBe(2);
     });
   });
