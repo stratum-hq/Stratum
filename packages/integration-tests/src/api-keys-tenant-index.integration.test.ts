@@ -61,8 +61,6 @@ beforeAll(async () => {
   await admin.query(`DROP DATABASE IF EXISTS "${scratchDbName}"`);
   await admin.query(`CREATE DATABASE "${scratchDbName}"`);
   scratch = new pg.Pool({ connectionString: scratchUrl, max: 3 });
-  await scratch.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
-  await scratch.query(`CREATE EXTENSION IF NOT EXISTS "ltree"`);
   await migrate({ pool: scratch, controlRole: CONTROL_ROLE });
 });
 

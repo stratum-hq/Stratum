@@ -10,6 +10,8 @@
     "test:integration": "vitest run --config vitest.config.ts"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.4.6",
+    "@electric-sql/pglite-tools": "0.3.6",
     "@stratum-hq/cli": "*",
     "@stratum-hq/control-plane": "*",
     "@stratum-hq/core": "*",

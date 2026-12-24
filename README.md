@@ -49,7 +49,7 @@ Around that core: three PostgreSQL isolation strategies (shared tables with RLS,
 ## Requirements
 
 - **Node.js 20 or later.**
-- **PostgreSQL 16 or later**, with the `uuid-ossp` and `ltree` extensions. Stratum's own tables always live here, even when your application data is in MongoDB or MySQL. The first migration creates both extensions if its role is allowed to.
+- **PostgreSQL 16 or later**. Stratum needs no extension, and no superuser for one. Stratum's own tables always live here, even when your application data is in MongoDB or MySQL.
 - **MongoDB 6.0 or later**, only for `@stratum-hq/mongodb`. Its `watchDeletes` change-stream option needs a replica set or a sharded cluster.
 - **MySQL 8**, only for `@stratum-hq/mysql`.
 

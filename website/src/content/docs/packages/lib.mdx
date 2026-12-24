@@ -108,7 +108,7 @@ Call `initialize()` once before using any other method. When `autoMigrate` is en
 `migrate()` and `migrateAllSchemas()` make no change to a schema that is on 2.0. Such a schema has both of these:
 
 - a name in `_migrations` that starts with three digits from 100 to 999 and an underscore, such as `100_`
-- a table `tenants` without the column `ancestry_ltree`, which the 2.0 migration removes
+- a table `tenants` without the legacy path column, which the 2.0 migration removes
 
 A name alone is not sufficient, so your own names in `_migrations` do not stop the migrations. For each schema that is on 2.0, the two functions give no error and log one line that names the schema and the migration, so an application on 1.11 or a later 1.x release does not change a 2.0 schema. `migrateAllSchemas()` lists such a schema in `succeeded`. `is20Schema(db, schema)` reports whether a schema is on 2.0.
 
@@ -557,7 +557,7 @@ await withTransaction(pool, async (client) => {
 
 ## Prerequisites
 
-`@stratum-hq/lib` needs PostgreSQL with the `uuid-ossp` and `ltree` extensions, and the Stratum tables. Create the extensions as a superuser (or your provider's administrative login). Then create the tables in one of these ways:
+`@stratum-hq/lib` needs PostgreSQL 16 or later and the Stratum tables. It needs no extension, and no superuser for one. Create the tables in one of these ways:
 
 ```typescript
 import { migrate } from "@stratum-hq/lib";

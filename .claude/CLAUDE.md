@@ -17,9 +17,9 @@ not an application.
 What it provides:
 
 - **Tenant hierarchy.** A tree of tenants stored in PostgreSQL with a materialized path in
-  an `ltree` column, plus a denormalized `depth` column. `pg_advisory_xact_lock` guards
+  the text column `ancestry_path`, plus a denormalized `depth` column. `pg_advisory_xact_lock` guards
   create and move so concurrent writes cannot corrupt the tree. See
-  `packages/lib/src/migrations/001_init.sql` and
+  `packages/lib/src/baseline.sql` and
   `packages/lib/src/services/tenant-service.ts`.
   Note: no depth limit is enforced in `packages/lib` or `packages/core`, and
   `stratum doctor` only reports tree depth as a check (it flags depths above its own
@@ -164,7 +164,7 @@ the public error surface. They are meaningful, and they are also not about the d
 What this means in practice:
 
 - A green `npm test` proves the SQL string was **built** as expected. It does not prove the
-  query is valid, that the schema has those columns, that `ltree` behaves as assumed, that
+  query is valid, that the schema has those columns, that a prefix query matches the paths it should, that
   a transaction rolls back, that RLS actually isolates, or that a constraint fires.
 - A refactor that changes SQL text will fail these tests even when behavior is identical.
 - A change that keeps the SQL text identical but breaks the schema will pass them.

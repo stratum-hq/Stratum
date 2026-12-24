@@ -373,9 +373,9 @@
     if (db === 'postgres') {
       lines.push('  docker-compose.yml    # postgres:16-alpine');
       if (strategy === 'rls') {
-        lines.push('  init.sql              # uuid-ossp, ltree, RLS policies');
+        lines.push('  init.sql              # roles and RLS policies');
       } else if (strategy === 'schema') {
-        lines.push('  init.sql              # uuid-ossp, ltree, schema setup');
+        lines.push('  init.sql              # schema setup');
       }
     } else if (db === 'mongodb') {
       lines.push('  docker-compose.yml    # mongo:7');

@@ -22,10 +22,9 @@ AcmeSec (root MSSP)             depth: 0
     └── Client Gamma             depth: 2
 ```
 
-Each tenant stores two paths:
+Each tenant stores its materialized path:
 
-- **`ancestry_path`**: UUID chain (`/uuid1/uuid2/uuid3`) used for ancestor lookups
-- **`ancestry_path`**: ID-based path of the ancestors, used for subtree queries
+- **`ancestry_path`**: UUID chain (`/uuid1/uuid2/uuid3`) of the ancestors, used for ancestor lookups and subtree queries. It is a text column with a prefix index.
 
 Advisory locks on parent UUIDs prevent race conditions during concurrent modifications.
 

@@ -89,8 +89,6 @@ describe("control plane with DATABASE_ADMIN_URL", () => {
     suPool = new pg.Pool({ connectionString: suUrl, max: 2 });
     const control = await controlRoleName(suPool);
     // What a DBA does once, before the first deployment (docker/init-db.sql does the same).
-    await suPool.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
-    await suPool.query(`CREATE EXTENSION IF NOT EXISTS ltree`);
     await suPool.query(`GRANT CREATE ON DATABASE "${DB_ADMIN_MODE}" TO "${ADMIN}"`);
     await suPool.query(`GRANT USAGE, CREATE ON SCHEMA public TO "${ADMIN}"`);
     await suPool.query(bootstrapRolesSql({ adminRole: ADMIN, controlRole: control }));

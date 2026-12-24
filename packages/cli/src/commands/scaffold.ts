@@ -405,10 +405,6 @@ volumes:
 -- roles" guide for the role model of @stratum-hq/lib migration 032.
 -- Replace the stratum_dev passwords outside development.
 
--- Extensions need the superuser (uuid-ossp and ltree).
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "ltree";
-
 -- stratum_control: the NOLOGIN control role. Every Stratum table gets a
 -- policy for it, and only its members reach rows across tenants. Created
 -- here, by the superuser, so that the migrations can apply it although they
