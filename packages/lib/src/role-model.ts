@@ -72,7 +72,8 @@ export interface IntegrityLists {
   supersededBodyMd5: Readonly<Record<string, readonly string[]>>;
 }
 
-const INTEGRITY_LISTS: IntegrityLists = {
+/** The objects of a 2.0 schema. */
+export const INTEGRITY_LISTS: IntegrityLists = {
   tables: STRATUM_TABLES,
   functions: STRATUM_FUNCTIONS,
   bodyMd5: STRATUM_FUNCTION_BODY_MD5,
@@ -398,14 +399,22 @@ END $$;`;
  */
 
 /**
+ * The stratum_control_plane policies of the Stratum tables of one schema. A
+ * policy with that name on any other table says nothing about the role model.
+ */
+const CONTROL_POLICIES = `pg_policies p WHERE p.policyname = 'stratum_control_plane'
+        AND p.schemaname = $1::text AND p.tablename = ANY ($2::text[])`;
+
+/**
  * The control role the database uses: the role of its stratum_control_plane
  * policies, or null before the control role is applied.
  */
-async function databaseControlRole(pool: pg.Pool): Promise<string | null> {
+async function databaseControlRole(pool: pg.Pool, schema: string | null): Promise<string | null> {
+  if (schema === null) return null;
   const res = await pinnedQuery<{ role: string }>(
     pool,
-    `SELECT DISTINCT r::text AS role FROM pg_policies p, unnest(p.roles) r
-      WHERE p.policyname = 'stratum_control_plane'`,
+    `SELECT DISTINCT r::text AS role FROM (SELECT p.roles FROM ${CONTROL_POLICIES}) c, unnest(c.roles) r`,
+    [schema, [...STRATUM_TABLES]],
   );
   return res.rows.length === 1 ? res.rows[0].role : null;
 }
@@ -419,29 +428,58 @@ interface RoleSubject {
   role?: string;
 }
 
+/** What the check of the admin login found. */
+interface AdminRole {
+  /** The login that was checked, or null when it does not exist. */
+  login: string | null;
+  /** Why it cannot act as the control plane. Empty when it can. */
+  issues: string[];
+  /** Attributes of the control role that are wider than the role model needs. */
+  controlIssues: string[];
+}
+
 /**
- * Why the admin login cannot act as the control plane. Empty when it can.
- * BYPASSRLS is not enough: the Stratum triggers let only a member of
- * the control role change the tree columns.
+ * Why the admin login cannot act as the control plane. BYPASSRLS is not
+ * enough: the Stratum triggers let only a member of the control role change
+ * the tree columns. It also reports a control role with SUPERUSER or
+ * BYPASSRLS, which every member can take with SET ROLE.
  */
-async function adminRoleIssues(subject: RoleSubject, control: string): Promise<string[]> {
-  const res = await pinnedQuery<{ me: string; rolsuper: boolean; pg16: boolean; exists: boolean; usage: boolean | null }>(
+async function adminRoleIssues(subject: RoleSubject, control: string): Promise<AdminRole> {
+  const res = await pinnedQuery<{
+    me: string;
+    rolsuper: boolean;
+    pg16: boolean;
+    exists: boolean;
+    usage: boolean | null;
+    elevated: boolean | null;
+  }>(
     subject.pool,
     `SELECT r.rolname::text AS me, r.rolsuper,
             current_setting('server_version_num')::int >= 160000 AS pg16,
             EXISTS (SELECT 1 FROM pg_roles c WHERE c.rolname = $1) AS exists,
-            (SELECT pg_has_role(r.oid, c.oid, 'USAGE') FROM pg_roles c WHERE c.rolname = $1) AS usage
+            (SELECT pg_has_role(r.oid, c.oid, 'USAGE') FROM pg_roles c WHERE c.rolname = $1) AS usage,
+            (SELECT c.rolsuper OR c.rolbypassrls FROM pg_roles c WHERE c.rolname = $1) AS elevated
        FROM pg_roles r WHERE r.rolname = COALESCE($2::text, current_user)`,
     [control, subject.role ?? null],
   );
   const row = res.rows[0];
-  if (!row) return [`the admin role "${subject.role}" does not exist`];
-  if (row.rolsuper || row.usage) return [];
-  if (!row.exists) return [`the control role "${control}" does not exist; run the Stratum migrations (032)`];
-  return [
+  if (!row) return { login: null, issues: [`the admin role "${subject.role}" does not exist`], controlIssues: [] };
+  const found = (issues: string[]): AdminRole => ({
+    login: row.me,
+    issues,
+    controlIssues: row.elevated
+      ? [
+          `the control role "${control}" is a superuser or has BYPASSRLS; run: ` +
+            `ALTER ROLE ${quote(control)} NOSUPERUSER NOBYPASSRLS;`,
+        ]
+      : [],
+  });
+  if (row.rolsuper || row.usage) return found([]);
+  if (!row.exists) return found([`the control role "${control}" does not exist; run the Stratum migrations`]);
+  return found([
     `the admin role "${row.me}" is not a member of the control role "${control}" with INHERIT; run: ` +
       `GRANT ${quote(control)} TO ${quoteIdentifier(row.me)}${row.pg16 ? " WITH INHERIT TRUE, SET TRUE" : ""};`,
-  ];
+  ]);
 }
 
 /**
@@ -449,17 +487,27 @@ async function adminRoleIssues(subject: RoleSubject, control: string): Promise<s
  * statement that repairs it. Empty when it can.
  */
 export async function adminLoginIssues(pool: pg.Pool, controlRole: string): Promise<string[]> {
-  return adminRoleIssues({ pool }, controlRole);
+  return (await adminRoleIssues({ pool }, controlRole)).issues;
 }
 
-/** Why the application login is not limited to the application's share. Empty when it is. */
-async function appRoleIssues(subject: RoleSubject, control: string): Promise<string[]> {
+/**
+ * The one definition of a safe application login: why this login is not
+ * limited to the application's share, or nothing when it is. Each problem is
+ * an error with enforceRls, and a failure of `stratum doctor` and `health`.
+ *
+ * Rights count for the login and for each role it can take with SET ROLE. A
+ * membership of PostgreSQL 16 with SET FALSE, INHERIT FALSE and no ADMIN
+ * OPTION gives none of them.
+ */
+async function appRoleIssues(subject: RoleSubject, control: string, adminLogin: string | null): Promise<string[]> {
   const schema = await schemaOfTable(subject.pool);
   const res = await pinnedQuery<{
     me: string;
     rolsuper: boolean;
     rolbypassrls: boolean;
     member: boolean | null;
+    elevated: string[] | null;
+    triggers: string[] | null;
     owned: string[] | null;
     writable: string[] | null;
     credential_reads: string[] | null;
@@ -474,16 +522,33 @@ async function appRoleIssues(subject: RoleSubject, control: string): Promise<str
        SELECT c.oid, c.relname, c.relowner FROM pg_class c
         WHERE c.relkind IN ('r', 'p') AND c.relname = ANY ($2::text[])
           AND c.relnamespace = (SELECT oid FROM s)
+     ), r AS (
+       SELECT oid, rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = COALESCE($5::text, current_user)
+     ), reach AS (
+       -- The login, and each role whose rights it can take. Before
+       -- PostgreSQL 16 every membership permits SET ROLE.
+       SELECT x.oid, x.rolname::text AS name, x.rolsuper OR x.rolbypassrls AS elevated
+         FROM pg_roles x, r
+        WHERE x.oid = r.oid
+           OR pg_has_role(r.oid, x.oid, CASE WHEN current_setting('server_version_num')::int >= 160000
+                                              THEN 'SET' ELSE 'MEMBER' END)
+           OR pg_has_role(r.oid, x.oid, 'MEMBER WITH ADMIN OPTION')
      )
      SELECT r.rolname::text AS me, r.rolsuper, r.rolbypassrls,
             (SELECT pg_has_role(r.oid, c.oid, 'MEMBER') FROM pg_roles c WHERE c.rolname = $1) AS member,
+            (SELECT array_agg(reach.name ORDER BY reach.name) FROM reach
+              WHERE reach.elevated AND reach.oid <> r.oid) AS elevated,
             (SELECT array_agg(t.relname::text ORDER BY t.relname) FROM t
               WHERE pg_has_role(r.oid, t.relowner, 'MEMBER')) AS owned,
+            -- A column privilege counts as the privilege on the table.
             (SELECT array_agg(t.relname::text ORDER BY t.relname) FROM t
-              WHERE has_table_privilege(r.oid, t.oid, 'INSERT') OR has_table_privilege(r.oid, t.oid, 'UPDATE')
-                 OR has_table_privilege(r.oid, t.oid, 'DELETE') OR has_table_privilege(r.oid, t.oid, 'TRUNCATE')) AS writable,
+              WHERE EXISTS (SELECT 1 FROM reach WHERE has_any_column_privilege(reach.oid, t.oid, 'INSERT, UPDATE')
+                               OR has_table_privilege(reach.oid, t.oid, 'DELETE, TRUNCATE'))) AS writable,
             (SELECT array_agg(t.relname::text ORDER BY t.relname) FROM t
-              WHERE t.relname = ANY ($3::text[]) AND has_table_privilege(r.oid, t.oid, 'SELECT')) AS credential_reads,
+              WHERE t.relname = ANY ($3::text[])
+                AND EXISTS (SELECT 1 FROM reach WHERE has_any_column_privilege(reach.oid, t.oid, 'SELECT'))) AS credential_reads,
+            (SELECT array_agg(t.relname::text ORDER BY t.relname) FROM t
+              WHERE EXISTS (SELECT 1 FROM reach WHERE has_table_privilege(reach.oid, t.oid, 'TRIGGER'))) AS triggers,
             (SELECT array_agg(DISTINCT p.proname::text) FROM pg_proc p
               WHERE pg_has_role(r.oid, p.proowner, 'MEMBER') AND p.proname = ANY ($4::text[])
                 AND p.pronamespace = (SELECT oid FROM s)) AS owned_functions,
@@ -497,8 +562,8 @@ async function appRoleIssues(subject: RoleSubject, control: string): Promise<str
             -- and operators that queries with the schema on their path use.
             (SELECT n.nspname::text FROM pg_namespace n
               WHERE n.oid = (SELECT oid FROM s)
-                AND has_schema_privilege(r.oid, n.oid, 'CREATE')) AS create_schema
-       FROM pg_roles r WHERE r.rolname = COALESCE($5::text, current_user)`,
+                AND EXISTS (SELECT 1 FROM reach WHERE has_schema_privilege(reach.oid, n.oid, 'CREATE'))) AS create_schema
+       FROM r`,
     [control, [...STRATUM_TABLES], CREDENTIAL_TABLES, STRATUM_FUNCTIONS, subject.role ?? null, schema],
   );
   const row = res.rows[0];
@@ -507,7 +572,11 @@ async function appRoleIssues(subject: RoleSubject, control: string): Promise<str
   const who = `the app role "${row.me}"`;
   if (row.rolsuper) issues.push(`${who} is a superuser`);
   if (row.rolbypassrls) issues.push(`${who} has BYPASSRLS`);
-  if (row.member) issues.push(`${who} is a member of the control role "${control}"`);
+  if (!row.rolsuper && row.elevated?.length) {
+    issues.push(`${who} can use a role that is a superuser or has BYPASSRLS: ${row.elevated.join(", ")}`);
+  }
+  if (row.member && !row.rolsuper) issues.push(`${who} is a member of the control role "${control}"`);
+  if (row.me === adminLogin) issues.push(`${who} is the same login as the admin login`);
   if (!row.rolsuper && row.owned?.length) issues.push(`${who} owns Stratum tables: ${row.owned.join(", ")}`);
   if (!row.rolsuper && row.owned_functions?.length) {
     issues.push(`${who} owns Stratum functions: ${row.owned_functions.join(", ")}`);
@@ -521,6 +590,9 @@ async function appRoleIssues(subject: RoleSubject, control: string): Promise<str
   if (!row.rolsuper && row.writable?.length) issues.push(`${who} can write Stratum tables: ${row.writable.join(", ")}`);
   if (!row.rolsuper && row.credential_reads?.length) {
     issues.push(`${who} can read credential tables: ${row.credential_reads.join(", ")}`);
+  }
+  if (!row.rolsuper && row.triggers?.length) {
+    issues.push(`${who} can create triggers on Stratum tables: ${row.triggers.join(", ")}`);
   }
   return issues;
 }
@@ -601,50 +673,15 @@ async function controlRoleMembers(pool: pg.Pool, control: string): Promise<{ rol
   return res.rows;
 }
 
-/**
- * Why the login of `pool`, an application login, should not be able to
- * create objects in the schema of the Stratum tables, or null when it cannot
- * (or is a superuser, which the other checks report). The privilege may come
- * from PUBLIC.
- */
-async function schemaCreateIssue(pool: pg.Pool): Promise<string | null> {
-  const schema = await schemaOfTable(pool);
-  if (schema === null) return null;
-  const res = await pinnedQuery<{ me: string; su: boolean; login: boolean; everyone: boolean }>(
-    pool,
-    `SELECT r.rolname::text AS me, r.rolsuper AS su,
-            has_schema_privilege(r.oid, n.oid, 'CREATE') AS login,
-            has_schema_privilege('public', n.oid, 'CREATE') AS everyone
-       FROM pg_roles r, pg_namespace n
-      WHERE r.rolname = current_user AND n.nspname = $1::text`,
-    [schema],
-  );
-  const row = res.rows[0];
-  if (!row || row.su || !row.login) return null;
-  const via = row.everyone ? " (granted to PUBLIC)" : "";
-  return (
-    `the app role "${row.me}" can create objects in the schema "${schema}" of the Stratum tables${via}. ` +
-    `Only the logins that run the Stratum migrations should: REVOKE CREATE ON SCHEMA ${quoteIdentifier(schema)} ` +
-    `FROM ${row.everyone ? "PUBLIC" : quoteIdentifier(row.me)}, and see the guide "Hardening: separate admin and app roles"`
-  );
-}
-
-/** Whether a stratum_control_plane policy exists in the database. */
-async function controlPlanePolicyExists(pool: pg.Pool): Promise<boolean> {
+/** Whether a stratum_control_plane policy exists on a Stratum table of `schema`. */
+async function controlPlanePolicyExists(pool: pg.Pool, schema: string | null): Promise<boolean> {
+  if (schema === null) return false;
   const res = await pinnedQuery<{ active: boolean }>(
     pool,
-    "SELECT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'stratum_control_plane') AS active",
+    `SELECT EXISTS (SELECT 1 FROM ${CONTROL_POLICIES}) AS active`,
+    [schema, [...STRATUM_TABLES]],
   );
   return res.rows[0]?.active === true;
-}
-
-/**
- * Whether the Stratum tables exist but the control role is not applied: no
- * stratum_control_plane policy exists.
- */
-async function hardeningInactive(pool: pg.Pool): Promise<boolean> {
-  if ((await schemaOfTable(pool)) === null) return false;
-  return !(await controlPlanePolicyExists(pool));
 }
 
 /**
@@ -663,15 +700,6 @@ async function hasControlRoleModel(pool: pg.Pool): Promise<boolean> {
   return res.rows[0]?.found === true;
 }
 
-/** Warns, or with `strict` throws, when the application login can create objects in the Stratum schema. */
-async function reportSchemaCreate(appPool: pg.Pool, strict: boolean, logger: StratumLogger): Promise<void> {
-  const issue = await schemaCreateIssue(appPool);
-  if (issue === null) return;
-  const message = `[stratum] pool: ${issue}.`;
-  if (strict) throw new Error(message);
-  logger.warn(message);
-}
-
 export interface RoleModelCheckOptions {
   /** The library's admin pool. */
   adminPool: pg.Pool;
@@ -684,12 +712,12 @@ export interface RoleModelCheckOptions {
 }
 
 /**
- * Reports whether the hardening of the control role is active, and
- * checks the admin and application logins against the role model, warning
- * about each problem. With `strict`, a misconfigured application login throws
- * instead. It also reports an application login that can create objects in the
- * schema of the Stratum tables, and warns when a schema the application login
- * can create would come first on the admin login's search path.
+ * Reports whether the hardening of the control role is active, and checks the
+ * admin and application logins against the role model, warning about each
+ * problem. With `strict`, a misconfigured application login throws instead,
+ * also while the control role is not applied. It warns when a schema the
+ * application login can create would come first on the admin login's search
+ * path.
  */
 export async function checkRoleModel(options: RoleModelCheckOptions): Promise<void> {
   const { adminPool, appPool, logger } = options;
@@ -697,26 +725,25 @@ export async function checkRoleModel(options: RoleModelCheckOptions): Promise<vo
   const shadow = await searchPathShadowIssue({ pool: appPool }, { pool: adminPool });
   if (shadow !== null) logger.warn(`[stratum] ${shadow}.`);
 
-  if (await hardeningInactive(adminPool)) {
+  const schema = await schemaOfTable(adminPool);
+  const inactive = schema !== null && !(await controlPlanePolicyExists(adminPool, schema));
+  if (inactive) {
     logger.warn(
       "Stratum control-role hardening is not active: the control role is not applied to the Stratum tables. " +
         "Run the SQL from bootstrapRolesSql() as a superuser " +
         "(or `stratum db roles`) to activate it.",
     );
-    // With strict, an application login that can create objects in the
-    // Stratum schema is an error, as in the checks below.
-    await reportSchemaCreate(appPool, options.strict, logger);
-    return;
   }
 
-  // appRoleIssues() below reports CREATE on the Stratum schema too.
-  const control = options.controlRole ?? (await databaseControlRole(adminPool)) ?? STRATUM_CONTROL_ROLE;
-
-  for (const issue of await adminRoleIssues({ pool: adminPool }, control)) {
+  const control = options.controlRole ?? (await databaseControlRole(adminPool, schema)) ?? STRATUM_CONTROL_ROLE;
+  const admin = await adminRoleIssues({ pool: adminPool }, control);
+  // Before the control role is applied, the admin login has nothing to be a member of.
+  for (const issue of inactive ? [] : admin.issues) {
     logger.warn(`adminPool: ${issue}`, { control_role: control });
   }
+  for (const issue of admin.controlIssues) logger.warn(`[stratum] ${issue}`, { control_role: control });
 
-  const appIssues = await appRoleIssues({ pool: appPool }, control);
+  const appIssues = await appRoleIssues({ pool: appPool }, control, admin.login);
   if (appIssues.length > 0) {
     const message =
       `[stratum] pool: ${appIssues.join("; ")}. The application role should be limited to SELECT on ` +
@@ -736,7 +763,12 @@ export interface RoleModelReport {
   controlRole: string;
   /** Problems with the admin login, or null when no adminPool was given. */
   adminIssues: string[] | null;
-  /** Problems with the application login, or null when no appPool was given. */
+  /** Attributes of the control role that are wider than the role model needs. */
+  controlRoleIssues: string[];
+  /**
+   * Why the application login is not limited to the application's share, or
+   * null when no appPool was given. Each entry is an error with enforceRls.
+   */
   appIssues: string[] | null;
   /**
    * The roles, other than superusers, that are members of the control role,
@@ -788,17 +820,23 @@ export async function inspectRoleModel(options: InspectRoleModelOptions): Promis
     options.adminRole !== undefined ? { pool, role: options.adminRole } : adminPool ? { pool: adminPool } : undefined;
 
   const migrated = await hasControlRoleModel(pool);
-  const hardeningActive = await controlPlanePolicyExists(pool);
-  const control = options.controlRole ?? (await databaseControlRole(pool)) ?? STRATUM_CONTROL_ROLE;
+  const schema = await schemaOfTable(pool);
+  const hardeningActive = await controlPlanePolicyExists(pool, schema);
+  const control = options.controlRole ?? (await databaseControlRole(pool, schema)) ?? STRATUM_CONTROL_ROLE;
+  const admin = adminSubject ? await adminRoleIssues(adminSubject, control) : null;
+  const adminLogin = options.adminRole ?? admin?.login ?? null;
+  // The control role's own attributes need no admin login to be read.
+  const controlIssues = (admin ?? (await adminRoleIssues({ pool }, control))).controlIssues;
 
   return {
     migrated,
     hardeningActive,
     controlRole: control,
-    adminIssues: adminSubject ? await adminRoleIssues(adminSubject, control) : null,
-    appIssues: appSubject ? await appRoleIssues(appSubject, control) : null,
+    adminIssues: admin?.issues ?? null,
+    controlRoleIssues: controlIssues,
+    appIssues: appSubject ? await appRoleIssues(appSubject, control, adminLogin) : null,
     controlMembers: await controlRoleMembers(pool, control),
-    adminLogin: options.adminRole ?? (adminPool ? await currentLogin(adminPool) : null),
+    adminLogin,
     searchPathIssue: appSubject && adminSubject ? await searchPathShadowIssue(appSubject, adminSubject) : null,
   };
 }

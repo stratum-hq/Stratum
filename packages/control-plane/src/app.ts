@@ -73,8 +73,11 @@ export async function buildApp(): Promise<FastifyInstance> {
     controlRole: config.controlRole,
     allowLegacyKeyHashes: config.allowLegacyKeyHashes,
     keyPrefix: config.nodeEnv === "production" ? "sk_live_" : "sk_test_",
+    // Only local development and test runs start with an unsafe application login.
+    enforceRls: config.nodeEnv !== "development" && config.nodeEnv !== "test",
   });
-  // Checks both logins against the role model and logs each problem.
+  // Checks both logins against the role model and logs each problem. With
+  // enforceRls, a problem of the application login stops the start.
   // Migrations run separately (db/migrate.ts).
   await stratum.initialize();
 

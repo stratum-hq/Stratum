@@ -109,8 +109,8 @@ describe("scanTables exclusions", () => {
     };
     const fakePool = { connect: () => Promise.resolve(client) } as unknown as pg.Pool;
     await scanTables(fakePool);
-    expect(sql).toContain("NOT (t.tablename = ANY($1::text[]))");
-    expect(params).toEqual([STRATUM_TABLES, null, null, null]);
+    expect(sql).toContain("t.tablename = ANY($1::text[])");
+    expect(params).toEqual([STRATUM_TABLES, null, null, null, ["public"], "public"]);
     expect(STRATUM_TABLES).toContain("principal_roles");
   });
 
@@ -125,7 +125,7 @@ describe("scanTables exclusions", () => {
     };
     const fakePool = { connect: () => Promise.resolve(client) } as unknown as pg.Pool;
     await scanTables(fakePool, "acme_control");
-    expect(params).toEqual([STRATUM_TABLES, "acme_control", null, null]);
+    expect(params).toEqual([STRATUM_TABLES, "acme_control", null, null, ["public"], "public"]);
   });
 });
 

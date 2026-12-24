@@ -287,6 +287,9 @@ export interface TableInfo {
   rls_forced: boolean;
   /** True when the table's policies restrict rows to the current tenant. */
   has_policy: boolean;
+  /** The schema and the name of the table. `table_name` has the schema only outside public. */
+  schema_name: string;
+  relname: string;
   /**
    * Why the table's existing policies do not isolate it by tenant, or null.
    * When set, a new tenant_isolation policy would not fix the table: an
@@ -296,30 +299,35 @@ export interface TableInfo {
 }
 
 /**
- * Returns the application tables in the `public` schema with their isolation state.
+ * Returns the application tables of `schemas` (default public) with their
+ * isolation state. A table outside public has its schema in `table_name`.
  * Stratum's own tables are left out: Stratum manages their isolation, and some
  * of them have no `tenant_id` column by design. The list comes from
  * `@stratum-hq/lib`, so it follows the migrations that lib ships.
  *
  * With `only`, returns the state of that one table instead, in any schema and
  * under any name. `stratumSchema` is the schema of the Stratum functions that
- * a policy can call.
+ * a policy can call. It also holds the Stratum tables.
  */
 export async function scanTables(
   pool: pg.Pool,
   controlRole?: string,
   only?: { schema: string; table: string },
   stratumSchema = "public",
+  schemas: readonly string[] = ["public"],
 ): Promise<TableInfo[]> {
   // A policy counts only for what its expression does, not for its name.
   type Row = Omit<TableInfo, "has_policy" | "policy_issue"> & { control_role: string | null; policies: PolicyRow[] };
   const result = await pinnedQuery<Row>(pool, `
     SELECT
-      t.tablename AS table_name,
+      CASE WHEN t.schemaname = 'public' THEN t.tablename::text ELSE t.schemaname || '.' || t.tablename END AS table_name,
+      t.schemaname::text AS schema_name,
+      t.tablename::text AS relname,
       -- The control role (see doctor checkRLSPolicies).
       COALESCE($2::text, NULLIF(current_setting('stratum.control_role', true), ''), (
         SELECT min(r::text) FROM pg_policies cp, unnest(cp.roles) r
-         WHERE cp.tablename = 'tenants' AND cp.policyname = 'stratum_control_plane' AND r::text <> 'public'
+         WHERE cp.schemaname = $6::text AND cp.tablename = 'tenants'
+           AND cp.policyname = 'stratum_control_plane' AND r::text <> 'public'
       )) AS control_role,
       -- pg_attribute lists every column, also one that the login has no right on.
       EXISTS (
@@ -345,16 +353,17 @@ export async function scanTables(
     JOIN pg_namespace pn ON pn.nspname = t.schemaname
     JOIN pg_class pc ON pc.relname = t.tablename AND pc.relnamespace = pn.oid
     WHERE ($3::text IS NOT NULL AND t.schemaname = $3 AND t.tablename = $4) OR ($3::text IS NULL
-      AND t.schemaname = 'public'
-      AND NOT (t.tablename = ANY($1::text[]))
+      AND t.schemaname = ANY($5::text[])
+      -- stratum_security is the table that a 1.x schema also has.
+      AND NOT (t.schemaname = $6::text AND (t.tablename = ANY($1::text[]) OR t.tablename = 'stratum_security'))
       AND t.tablename NOT LIKE 'pg_%'
       -- The doubled backslash matters: this is a JS template literal, so a single
       -- backslash is swallowed and Postgres would see a bare underscore, which is
       -- the LIKE single-char wildcard and would exclude every table. Doubling it
       -- sends an escaped underscore so only literal-underscore names are skipped.
       AND t.tablename NOT LIKE '\\_%')
-    ORDER BY t.tablename;
-  `, [STRATUM_TABLES, controlRole ?? null, only?.schema ?? null, only?.table ?? null]);
+    ORDER BY table_name;
+  `, [STRATUM_TABLES, controlRole ?? null, only?.schema ?? null, only?.table ?? null, schemas, stratumSchema]);
 
   return result.rows.map((row) => {
     const { policies, control_role, ...rest } = row;
@@ -376,6 +385,26 @@ export async function has1xSchema(pool: pg.Pool): Promise<boolean> {
     ) AS found;
   `);
   return result.rows[0]?.found === true;
+}
+
+/** The message of `health`, `scan` and `doctor` on a 1.x schema. */
+export const SCHEMA_1X_MESSAGE =
+  "This release of the CLI does not check a 1.x database. " +
+  "Run: npx @stratum-hq/cli@0.12 doctor --target 2.0\n" +
+  "  Upgrade guide: https://docs.stratum-hq.org/guides/v2-migration/";
+
+/**
+ * Return the schemas whose tables `doctor`, `health` and `scan` check: the
+ * search path of the login of `appPool`, public and the Stratum schema.
+ */
+export async function checkedSchemas(appPool: pg.Pool, stratumSchema: string): Promise<string[]> {
+  const res = await appPool.query<{ schemas: string[] }>(
+    "SELECT pg_catalog.current_schemas(false)::pg_catalog.text[] AS schemas",
+  );
+  const onPath = res.rows[0]?.schemas ?? [];
+  return [...new Set([...onPath, "public", stratumSchema])].filter(
+    (s) => !s.startsWith("pg_") && s !== "information_schema",
+  );
 }
 
 export async function checkBypassRLS(pool: pg.Pool): Promise<boolean> {

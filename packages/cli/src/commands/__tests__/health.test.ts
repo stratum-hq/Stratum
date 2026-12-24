@@ -5,10 +5,14 @@ import {
   checkBypassRLS,
   checkStratumTables,
   scanTables,
+  has1xSchema,
 } from "../../utils/db.js";
+import { setupChecks } from "../doctor.js";
 
-vi.mock("@stratum-hq/lib", () => ({
-  inspectRoleModel: vi.fn(() => Promise.resolve({ migrated: false })),
+// The checks that health shares with doctor need a server.
+vi.mock("../doctor.js", () => ({
+  setupChecks: vi.fn(() => Promise.resolve([])),
+  checkSchema: vi.fn(() => Promise.resolve({ status: "fail", label: "Schema tables", summary: "No Stratum tables found" })),
 }));
 vi.mock("../../utils/db.js", () => ({
   connectDb: vi.fn(),
@@ -21,7 +25,9 @@ vi.mock("../../utils/db.js", () => ({
   findStratumSchema: vi.fn(() => Promise.resolve(null)),
   getAdminConnectionString: vi.fn(() => undefined),
   getConnectionString: vi.fn(() => "postgres://app@localhost/db"),
-  onStratumSchema: vi.fn((pool: unknown) => Promise.resolve(pool)),
+  has1xSchema: vi.fn(() => Promise.resolve(false)),
+  checkedSchemas: vi.fn(() => Promise.resolve(["public"])),
+  SCHEMA_1X_MESSAGE: "1.x schema: upgrade guide",
 }));
 
 class ExitError extends Error {
@@ -69,7 +75,7 @@ describe("health exit code", () => {
 
   it("returns normally when there are only warnings", async () => {
     (connectDb as Mock).mockResolvedValue(fakePool());
-    (checkStratumTables as Mock).mockResolvedValue(false);
+    (setupChecks as Mock).mockResolvedValueOnce([{ status: "warn", label: "Stratum policies", summary: "extra" }]);
     (scanTables as Mock).mockResolvedValue([
       { table_name: "orders", has_tenant_id: false, rls_enabled: false, rls_forced: false, has_policy: false },
     ]);
@@ -77,6 +83,29 @@ describe("health exit code", () => {
     await health({});
 
     expect(exitSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a check that doctor fails", () => (setupChecks as Mock).mockResolvedValueOnce([
+      { status: "fail", label: "App role", summary: "1 problem(s) with the application login" },
+    ])],
+    ["a database without the Stratum schema", () => (checkStratumTables as Mock).mockResolvedValue(false)],
+  ])("exits 1 for %s", async (_name, arrange) => {
+    (connectDb as Mock).mockResolvedValue(fakePool());
+    arrange();
+
+    await expect(health({})).rejects.toBeInstanceOf(ExitError);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  it("exits 1 on a 1.x schema, names the upgrade guide and lists no table", async () => {
+    (connectDb as Mock).mockResolvedValue(fakePool());
+    (has1xSchema as Mock).mockResolvedValueOnce(true);
+
+    await expect(health({})).rejects.toBeInstanceOf(ExitError);
+
+    expect(logSpy.mock.calls.flat().join("\n")).toContain("upgrade guide");
+    expect(scanTables).not.toHaveBeenCalled();
   });
 
   it("exits 1 when the role has BYPASSRLS", async () => {
