@@ -59,7 +59,7 @@ function getDbStartInfo(preset: StackPreset): string {
     case "postgres":
       return "\nThis starts PostgreSQL 16 on port 5432.\n";
     case "mongodb":
-      return "\nThis starts MongoDB 7 on port 27017.\n";
+      return "\nThis starts MongoDB 8 on port 27017.\n";
     case "mysql":
       return "\nThis starts MySQL 8 on port 3306.\n";
   }

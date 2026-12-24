@@ -17,6 +17,7 @@ const workflow = read(".github/workflows/peer-ranges.yml");
  */
 const PGLITE = { integration: "pglite-range", packages: ["lib"] };
 const DRIZZLE = { database: "postgres", integration: "drizzle-rls-adapter" };
+const MONGO = { database: "mongodb" };
 const TESTED = [
   ["nestjs", "@nestjs/common", {}],
   ["nestjs", "@nestjs/core", {}],
@@ -24,6 +25,8 @@ const TESTED = [
   ["db-adapters", "drizzle-orm", DRIZZLE],
   ["db-adapters", "@electric-sql/pglite", PGLITE],
   ["mysql", "knex", { database: "mysql" }],
+  ["mongodb", "mongodb", MONGO],
+  ["mongodb", "mongoose", MONGO],
 ];
 
 const OWN = "a package of this repository, whose range changes with the release (#696)";
@@ -36,8 +39,6 @@ const UNTESTED = {
   "nestjs @stratum-hq/core": OWN,
   "nestjs @stratum-hq/sdk": OWN,
   "lib @opentelemetry/api": SAME,
-  "mongodb mongodb": "#689 changes the range and adds the rows",
-  "mongodb mongoose": "#689 changes the range and adds the rows",
   "mysql mysql2": SAME,
   "mysql sequelize": SAME,
   "mysql typeorm": SAME,
@@ -89,6 +90,19 @@ it("names each peer of each published package as tested or untested", () => {
   });
   const listed = [...TESTED.map(([pkg, peer]) => `${pkg} ${peer}`), ...Object.keys(UNTESTED)];
   expect(declared.sort()).toEqual(listed.sort());
+});
+
+// A Mongoose release accepts one minor line of the driver. A row that loads both
+// must install a pair that shares one copy of the driver.
+it("pairs the MongoDB driver of each mongodb row with Mongoose", () => {
+  const own = rows.filter((row) => row.package === "mongodb");
+  expect(own.map(({ version, with: more, follows, skip }) => ({ version, with: more, follows, skip }))).toEqual([
+    { version: "7.0.0", with: ["mongoose@9.0.0"] },
+    // No Mongoose release accepts the newest driver, so this row loads no Mongoose.
+    { version: "7", skip: ["mongoose-plugin", "scope-boundaries", "test-utils-assertion", "watch-deletes"] },
+    { version: "9.0.0", follows: ["mongodb"] },
+    { version: "9", follows: ["mongodb"] },
+  ]);
 });
 
 it("runs each row in the CI job", () => {

@@ -158,7 +158,7 @@ describe("createPresetProject", () => {
     expect(fs.existsSync(path.join(projectDir, "init.sql"))).toBe(false);
 
     const docker = fs.readFileSync(path.join(projectDir, "docker-compose.yml"), "utf8");
-    expect(docker).toContain("mongo:7");
+    expect(docker).toContain("mongo:8");
 
     const pkg = JSON.parse(fs.readFileSync(path.join(projectDir, "package.json"), "utf8"));
     expect(pkg.dependencies["mongoose"]).toBeDefined();

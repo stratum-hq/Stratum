@@ -76,8 +76,6 @@ describe("stratumPlugin", () => {
     for (const name of ["validate", "save"]) {
       const hooks = schema.hooks.get(name)!;
       expect(hooks.length).toBe(1);
-      // Mongoose 8 waits for a next() call from a hook that declares parameters.
-      expect(hooks[0].length).toBe(0);
 
       const doc = {} as Record<string, unknown>;
       hooks[0].call(doc);
@@ -85,37 +83,24 @@ describe("stratumPlugin", () => {
     }
   });
 
-  it("scopes insertMany with the Mongoose 8 and the Mongoose 9 hook arguments", () => {
+  it("scopes the documents of insertMany", () => {
     mockGetTenantContext.mockReturnValue({ tenant_id: "t1" } as never);
     stratumPlugin(schema);
     const hook = schema.hooks.get("insertMany")![0] as (this: unknown, ...args: unknown[]) => void;
 
-    const docs8 = [{ tenant_id: "t2" }];
-    const next = vi.fn();
-    hook.call({}, next, docs8);
-    expect(docs8[0].tenant_id).toBe("t1");
-    expect(next).toHaveBeenCalledOnce();
-
-    const docs9 = [{ tenant_id: "t2" }];
-    hook.call({}, docs9, {});
-    expect(docs9[0].tenant_id).toBe("t1");
+    const docs = [{ tenant_id: "t2" }];
+    hook.call({}, docs, {});
+    expect(docs[0].tenant_id).toBe("t1");
   });
 
-  it("scopes bulkWrite with the Mongoose 8 and the Mongoose 9 hook arguments", () => {
+  it("scopes the operations of bulkWrite", () => {
     mockGetTenantContext.mockReturnValue({ tenant_id: "t1" } as never);
     stratumPlugin(schema);
     const hook = schema.hooks.get("bulkWrite")![0] as (this: unknown, ...args: unknown[]) => void;
-    const insert = () => [{ insertOne: { document: { name: "x" } } }];
 
-    const ops8 = insert();
-    const next = vi.fn();
-    hook.call({}, next, ops8, {});
-    expect(ops8[0].insertOne.document).toEqual({ name: "x", tenant_id: "t1" });
-    expect(next).toHaveBeenCalledOnce();
-
-    const ops9 = insert();
-    hook.call({}, ops9, {});
-    expect(ops9[0].insertOne.document).toEqual({ name: "x", tenant_id: "t1" });
+    const ops = [{ insertOne: { document: { name: "x" } } }];
+    hook.call({}, ops, {});
+    expect(ops[0].insertOne.document).toEqual({ name: "x", tenant_id: "t1" });
   });
 
   it("registers pre-find hook that adds tenant_id to query", () => {
@@ -131,7 +116,6 @@ describe("stratumPlugin", () => {
       getOptions: () => ({}),
       setQuery: (q: Record<string, unknown>) => { currentQuery = q; },
     };
-    expect(hooks[0].length).toBe(0);
     hooks[0].call(query);
     expect(currentQuery.tenant_id).toBe("t1");
   });
