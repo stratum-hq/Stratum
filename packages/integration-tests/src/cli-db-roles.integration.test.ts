@@ -75,7 +75,7 @@ beforeAll(async () => {
   await suPool.query(`GRANT ALL ON SCHEMA public TO "${APP}"`);
 
   await migrate({ pool: suPool });
-  const stratum = new Stratum({ pool: suPool, logger: noopLogger });
+  const stratum = new Stratum({ pool: suPool, adminPool: suPool, logger: noopLogger });
   tenantId = (await stratum.createTenant({ name: "Roles A", slug: "cli_roles_a" })).id;
   await stratum.createTenant({ name: "Roles A1", slug: "cli_roles_a1", parent_id: tenantId });
   await giveStratumObjectsTo(suPool, APP);

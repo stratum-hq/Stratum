@@ -587,17 +587,6 @@ export async function currentLogin(pool: pg.Pool): Promise<string> {
   return res.rows[0].me;
 }
 
-/** Whether the login of `pool` is a member of `control` and not a superuser. */
-async function isNonSuperuserMember(pool: pg.Pool, control: string): Promise<boolean> {
-  const res = await pinnedQuery<{ member: boolean | null }>(
-    pool,
-    `SELECT NOT r.rolsuper AND (SELECT pg_has_role(r.oid, c.oid, 'MEMBER') FROM pg_roles c WHERE c.rolname = $1) AS member
-       FROM pg_roles r WHERE r.rolname = current_user`,
-    [control],
-  );
-  return res.rows[0]?.member === true;
-}
-
 /**
  * The roles, other than superusers, that are members of `control`, directly
  * or through another role, with whether each can log in.
@@ -611,17 +600,6 @@ async function controlRoleMembers(pool: pg.Pool, control: string): Promise<{ rol
     [control],
   );
   return res.rows;
-}
-
-/** Whether the legacy app.bypass_rls switch of migration 032 is on, or null without 032. */
-async function legacyBypassOn(adminPool: pg.Pool): Promise<boolean | null> {
-  const schema = await schemaOfTable(adminPool, "stratum_security");
-  if (schema === null) return null;
-  const res = await pinnedQuery<{ on: boolean }>(
-    adminPool,
-    `SELECT legacy_guc_bypass AS on FROM ${quoteIdentifier(schema)}.stratum_security LIMIT 1`,
-  );
-  return res.rows[0]?.on ?? null;
 }
 
 /**
@@ -696,8 +674,8 @@ async function reportSchemaCreate(appPool: pg.Pool, strict: boolean, logger: Str
 }
 
 export interface RoleModelCheckOptions {
-  /** The library's admin pool, or undefined in the legacy single-pool mode. */
-  adminPool?: pg.Pool;
+  /** The library's admin pool. */
+  adminPool: pg.Pool;
   appPool: pg.Pool;
   /** The configured control role, or undefined to use the database's. */
   controlRole?: string;
@@ -707,48 +685,28 @@ export interface RoleModelCheckOptions {
 }
 
 /**
- * Reports whether the control-role hardening of migration 032 is active and,
- * with an adminPool, checks the admin and application logins against the
- * role model, warning about each problem. With `strict`, a misconfigured
- * application login throws instead. In every mode it reports an
- * application login that can create objects in the schema of the Stratum
- * tables; with an adminPool and `strict` that is an error too. With an
- * adminPool it also warns when a schema the application login can create
- * would come first on the admin login's search path.
+ * Reports whether the control-role hardening of migration 032 is active, and
+ * checks the admin and application logins against the role model, warning
+ * about each problem. With `strict`, a misconfigured application login throws
+ * instead. It also reports an application login that can create objects in the
+ * schema of the Stratum tables, and warns when a schema the application login
+ * can create would come first on the admin login's search path.
  */
 export async function checkRoleModel(options: RoleModelCheckOptions): Promise<void> {
   const { adminPool, appPool, logger } = options;
 
-  if (adminPool) {
-    const shadow = await searchPathShadowIssue({ pool: appPool }, { pool: adminPool });
-    if (shadow !== null) logger.warn(`[stratum] ${shadow}.`);
-  }
+  const shadow = await searchPathShadowIssue({ pool: appPool }, { pool: adminPool });
+  if (shadow !== null) logger.warn(`[stratum] ${shadow}.`);
 
-  if (await hardeningInactive(adminPool ?? appPool)) {
+  if (await hardeningInactive(adminPool)) {
     logger.warn(
       "Stratum control-role hardening is not active: the control role is not applied to the Stratum tables. " +
         "Run the SQL from bootstrapRolesSql() as a superuser " +
         "(or `stratum db roles`) to activate it.",
     );
-    // With adminPool and strict, an application login that can create
-    // objects in the Stratum schema is an error, as in the checks below.
-    await reportSchemaCreate(appPool, adminPool !== undefined && options.strict, logger);
-    return;
-  }
-  if (!adminPool) {
-    // Single-pool mode: the pool's login is the application's. A member of
-    // the control role passes every Stratum policy, whatever tenant context
-    // it sets, so the pool must not be one.
-    const control = options.controlRole ?? (await databaseControlRole(appPool));
-    if (control !== null && (await isNonSuperuserMember(appPool, control))) {
-      const message =
-        `[stratum] pool: the login of pool is a member of the control role "${control}", so row-level security ` +
-        `does not limit it to a tenant. Give the library an adminPool (a separate login that is a member), and ` +
-        `remove the application login from the control role (REVOKE ${quote(control)} FROM <app login>).`;
-      if (options.strict) throw new Error(message);
-      logger.warn(message, { control_role: control });
-    }
-    await reportSchemaCreate(appPool, false, logger);
+    // With strict, an application login that can create objects in the
+    // Stratum schema is an error, as in the checks below.
+    await reportSchemaCreate(appPool, options.strict, logger);
     return;
   }
 
@@ -767,15 +725,6 @@ export async function checkRoleModel(options: RoleModelCheckOptions): Promise<vo
     if (options.strict) throw new Error(message);
     logger.warn(message, { control_role: control });
   }
-
-  if ((await legacyBypassOn(adminPool)) === true) {
-    logger.warn(
-      "The legacy app.bypass_rls switch is on. Once every client of this database uses adminPool, " +
-        "turn it off with `stratum db lock` (or UPDATE stratum_security SET legacy_guc_bypass = false " +
-        "as a member of the control role).",
-      { control_role: control },
-    );
-  }
 }
 
 /** What {@link inspectRoleModel} found. */
@@ -790,13 +739,6 @@ export interface RoleModelReport {
   adminIssues: string[] | null;
   /** Problems with the application login, or null when no appPool was given. */
   appIssues: string[] | null;
-  /**
-   * Whether the legacy app.bypass_rls switch is on. It is false on a 2.0
-   * schema, which has no switch. On a 1.x schema it is null when it cannot be
-   * read: before 032, without an adminPool, or when the admin login cannot
-   * see the stratum_security row.
-   */
-  legacyBypass: boolean | null;
   /**
    * The roles, other than superusers, that are members of the control role,
    * directly or through another role. Only the library's admin login (and
@@ -845,10 +787,8 @@ export async function inspectRoleModel(options: InspectRoleModelOptions): Promis
     options.appRole !== undefined ? { pool, role: options.appRole } : appPool ? { pool: appPool } : undefined;
   const adminSubject: RoleSubject | undefined =
     options.adminRole !== undefined ? { pool, role: options.adminRole } : adminPool ? { pool: adminPool } : undefined;
-  const switchReader = adminPool ?? options.pool;
 
   const migrated = await hasControlRoleModel(pool);
-  const hasSwitch = (await schemaOfTable(pool, "stratum_security")) !== null;
   const hardeningActive = await controlPlanePolicyExists(pool);
   const control = options.controlRole ?? (await databaseControlRole(pool)) ?? STRATUM_CONTROL_ROLE;
 
@@ -858,21 +798,10 @@ export async function inspectRoleModel(options: InspectRoleModelOptions): Promis
     controlRole: control,
     adminIssues: adminSubject ? await adminRoleIssues(adminSubject, control) : null,
     appIssues: appSubject ? await appRoleIssues(appSubject, control) : null,
-    legacyBypass: !hasSwitch ? (migrated ? false : null) : switchReader ? await legacyBypassOn(switchReader) : null,
     controlMembers: await controlRoleMembers(pool, control),
     adminLogin: options.adminRole ?? (adminPool ? await currentLogin(adminPool) : null),
     searchPathIssue: appSubject && adminSubject ? await searchPathShadowIssue(appSubject, adminSubject) : null,
   };
-}
-
-/** Warns once per process that Stratum runs without an adminPool. */
-export function warnNoAdminPool(): void {
-  warnDeprecated(
-    "STRATUM_NO_ADMIN_POOL",
-    "Stratum was created without adminPool. The 2.0 schema has no legacy app.bypass_rls path, so a login " +
-      "that is not a superuser has no access across tenants. Pass adminPool, a login that is a member of " +
-      "the control role, and keep pool for the application role.",
-  );
 }
 
 /** Warns once per process that 2.0 changes the default of allowLegacyKeyHashes. */

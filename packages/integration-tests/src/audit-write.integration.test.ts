@@ -7,6 +7,7 @@ import {
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
 } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
@@ -24,7 +25,7 @@ describe("audit-write API against real Postgres (integration)", () => {
 
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   }, 30000);
 
   afterEach(async () => {

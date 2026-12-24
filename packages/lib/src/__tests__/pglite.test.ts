@@ -37,7 +37,7 @@ describe("Stratum on PGlite", () => {
 
   beforeAll(async () => {
     pool = await createPglitePool();
-    stratum = new Stratum({ pool, autoMigrate: true });
+    stratum = new Stratum({ adminPool: pool, pool: await createRestrictedPool(pool), autoMigrate: true });
     await stratum.initialize();
   }, 60_000);
 

@@ -57,7 +57,9 @@ describe("the PGlite steps of the migration guide", () => {
     const lib1x = await publishedLib1x();
     const before = new PGlite({ dataDir: path.join(work, "data"), extensions: { ltree, uuid_ossp } });
     const adminPool = await createPglitePool(before);
-    const old = new lib1x.Stratum({ pool: adminPool, autoMigrate: true });
+    // The published 1.x library accepts one pool; the types here are those of this repository.
+    const options1x = { pool: adminPool, autoMigrate: true } as unknown as ConstructorParameters<typeof lib1x.Stratum>[0];
+    const old = new lib1x.Stratum(options1x);
     await old.initialize();
     await createRestrictedPool(adminPool);
     const root = await old.createTenant({ name: "Root", slug: "root" });
@@ -71,7 +73,8 @@ describe("the PGlite steps of the migration guide", () => {
 
     const dataDir = path.join(work, "data-2.0");
     const db = new PGlite({ dataDir, extensions: { ltree, uuid_ossp } });
-    const stratum = new Stratum({ pool: await createPglitePool(db) });
+    const movedPool = await createPglitePool(db);
+    const stratum = new Stratum({ adminPool: movedPool, pool: await createRestrictedPool(movedPool) });
     const moved = await stratum.getTenant(child.id);
     expect(moved.ancestry_path).toBe(`/${root.id}`);
     expect(moved).not.toHaveProperty("ancestry_ltree");

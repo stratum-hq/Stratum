@@ -173,7 +173,7 @@ beforeAll(async () => {
   await su.query(`GRANT "${control}" TO "${ADMIN}"`);
 
   // Two tenants, one under the other, so the tree checks walk a parent.
-  const lib = new Stratum({ pool: suPool, logger: noopLogger });
+  const lib = new Stratum({ pool: suPool, adminPool: suPool, logger: noopLogger });
   const root = await lib.createTenant({ name: "SP Root", slug: "sp_root" });
   await lib.createTenant({ name: "SP Child", slug: "sp_child", parent_id: root.id });
   // A schema-per-tenant tenant whose schema is migrated before the planting.
@@ -226,7 +226,7 @@ describe("functions planted in a schema on the search path", () => {
 /** Runs the CLI and checks that it got as far as the output it should print. */
 function cli(args: string[], code: number | null, output: RegExp): () => Promise<void> {
   return async () => {
-    const res = runCli([...args, "--database-url", suUrl]);
+    const res = runCli([...args, "--database-url", suUrl, "--admin-database-url", suUrl]);
     expect(res.out).toMatch(output);
     if (code !== null) expect(res.code, res.out).toBe(code);
   };
@@ -309,7 +309,6 @@ const PRIVILEGED_PATHS: [string, () => Promise<void>][] = [
     "stratum db roles --apply",
     cli(["db", "roles", "--apply", "--admin-role", ADMIN, "--app-role", APP], 1, /did not create/),
   ],
-  ["stratum db lock", cli(["db", "lock", "--app-role", APP], 1, /no legacy switch/)],
   ["stratum doctor", cli(["doctor"], null, /Tenant parent cycles\s+None found/)],
   ["stratum health", cli(["health"], null, /RLS/)],
   ["stratum scan", cli(["scan"], 0, /sp_notes/)],

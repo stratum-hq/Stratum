@@ -71,7 +71,7 @@ describe.skipIf(!container && !process.env.CI)("pg_dump and pg_restore of a migr
 
   it("restores without an error, with every trigger", async () => {
     await migrate({ pool: source });
-    const stratum = new Stratum({ pool: source });
+    const stratum = new Stratum({ pool: source, adminPool: source });
     const root = await stratum.createTenant({ name: "Root", slug: "root" });
     const child = await stratum.createTenant({ name: "Child", slug: "child", parent_id: root.id });
     const leaf = await stratum.createTenant({ name: "Leaf", slug: "leaf", parent_id: child.id });

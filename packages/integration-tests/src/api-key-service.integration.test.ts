@@ -7,6 +7,7 @@ import {
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
 } from "./helpers/db.js";
 
 // Exercises the API key + role services against a REAL Postgres. These cover the
@@ -50,7 +51,7 @@ describe("API key service (integration)", () => {
 
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   });
 
   afterEach(async () => {
@@ -271,7 +272,7 @@ describe("API key service (integration)", () => {
       process.env[HMAC_SECRET_ENV] = "upgrade-secret";
       const warnings: string[] = [];
       const logger = { ...noopLogger, warn: (msg: string) => warnings.push(msg) };
-      const legacy = new Stratum({ pool: getPool(), adminPool: getAdminPool(), logger });
+      const legacy = new Stratum({ pool: getAppPool(), adminPool: getAdminPool(), logger });
       const result = await legacy.validateApiKey(created.plaintext_key);
       expect(result).not.toBeNull();
       expect(result!.key_id).toBe(created.id);
@@ -287,7 +288,7 @@ describe("API key service (integration)", () => {
       expect(warnings.filter((w) => /legacy SHA-256 hash/.test(w)).length).toBeLessThanOrEqual(1);
 
       // Once upgraded, the key authenticates with legacy hashes turned off too.
-      const strict = new Stratum({ pool: getPool(), adminPool: getAdminPool(), allowLegacyKeyHashes: false, logger: noopLogger });
+      const strict = new Stratum({ pool: getAppPool(), adminPool: getAdminPool(), allowLegacyKeyHashes: false, logger: noopLogger });
       expect((await strict.validateApiKey(created.plaintext_key))!.key_id).toBe(created.id);
     });
 
@@ -297,7 +298,7 @@ describe("API key service (integration)", () => {
       expect((await rawKeyRow(created.id)).hash_version).toBe(1);
 
       process.env[HMAC_SECRET_ENV] = "refuse-secret";
-      const strict = new Stratum({ pool: getPool(), adminPool: getAdminPool(), allowLegacyKeyHashes: false, logger: noopLogger });
+      const strict = new Stratum({ pool: getAppPool(), adminPool: getAdminPool(), allowLegacyKeyHashes: false, logger: noopLogger });
       expect(await strict.validateApiKey(created.plaintext_key)).toBeNull();
       const row = await rawKeyRow(created.id);
       expect(row.hash_version).toBe(1);
@@ -312,7 +313,7 @@ describe("API key service (integration)", () => {
         `INSERT INTO api_keys (tenant_id, key_hash, key_prefix, name) VALUES ($1, $2, 'sk_test_', 'hand')`,
         [tenant.id, sha256(plaintext)],
       );
-      const strict = new Stratum({ pool: getPool(), adminPool: getAdminPool(), allowLegacyKeyHashes: false, logger: noopLogger });
+      const strict = new Stratum({ pool: getAppPool(), adminPool: getAdminPool(), allowLegacyKeyHashes: false, logger: noopLogger });
       expect(await strict.validateApiKey(plaintext)).toBeNull();
     });
   });

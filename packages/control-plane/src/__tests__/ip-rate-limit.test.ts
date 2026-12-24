@@ -27,7 +27,7 @@ vi.mock("@stratum-hq/lib", async (importOriginal) => ({
 }));
 vi.mock("../db/connection.js", () => ({
   getPool: () => ({ query: async () => ({ rows: [] }) }),
-  getAdminPool: () => undefined,
+  getAdminPool: () => ({ query: async () => ({ rows: [] }) }),
 }));
 
 const IP_MAX = 5;

@@ -19,17 +19,16 @@
  *   every policy Stratum ships.
  *
  * The check recognises the form this package generates, with the operands in
- * either order, with casts, inside an AND with other conditions, and ORed with
- * Stratum's administrative bypass. Anything else is reported as not filtering
- * by tenant, so an unusual but correct policy is refused, never accepted.
+ * either order, with casts, and inside an AND with other conditions. Anything
+ * else is reported as not filtering by tenant, so an unusual but correct
+ * policy is refused, never accepted.
  *
- * It recognises the legacy bypass of migration 032, `(SELECT
- * stratum_legacy_bypass()) OR <tenant match>`, like the older direct check of
- * app.bypass_rls. A policy named stratum_control_plane counts as isolating
- * only when it applies to exactly the control role (default stratum_control):
- * that role is the library's own, and a session cannot join it by setting
- * anything. tablePolicyWarnings flags every policy that still checks
- * app.bypass_rls directly; 2.0 will refuse those.
+ * tablePolicyIssues, and so createPolicy, refuses every policy that reads
+ * app.bypass_rls or calls stratum_legacy_bypass(), the legacy path of 1.x.
+ *
+ * A policy named stratum_control_plane counts as isolating only when it
+ * applies to exactly the control role (default stratum_control): that role is
+ * the library's own, and a session cannot join it by setting anything.
  *
  * It also recognises the subtree read of migration 031: the
  * stratum_subtree_tenant_ids() match ANDed with the app.tenant_scope =
@@ -54,13 +53,13 @@ export interface PolicyRow {
 
 /** The session setting that holds the current tenant (see rls/session.ts). */
 const TENANT_SETTING = "app.current_tenant_id";
-/** The setting Stratum's own policies admit for administrative access. */
+/** The setting of the 1.x legacy path. No policy may read it. */
 const BYPASS_SETTING = "app.bypass_rls";
 /** The setting that opts a session in to the subtree read scope (migration 031). */
 const SCOPE_SETTING = "app.tenant_scope";
 /** The function that returns the current tenant and its descendants (migration 031). */
 const SUBTREE_FUNCTION = "stratum_subtree_tenant_ids";
-/** The function of migration 032 that gates the legacy bypass behind stratum_security. */
+/** The function of the 1.x legacy path. No policy may call it. */
 const LEGACY_FUNCTION = "stratum_legacy_bypass";
 /** The policy of migration 032 that admits the control role. */
 const CONTROL_POLICY = "stratum_control_plane";
@@ -151,9 +150,6 @@ const SETTING_READ = `current_setting'${TENANT_SETTING.replace(".", "\\.")}'(?:,
 /** The current tenant, read directly or through NULLIF(..., ''). */
 const CURRENT_TENANT = `(?:nullif${SETTING_READ},''|${SETTING_READ})`;
 const TENANT_MATCH = new RegExp(`^(?:tenant_id=${CURRENT_TENANT}|${CURRENT_TENANT}=tenant_id)$`);
-const BYPASS_MATCH = new RegExp(
-  `^current_setting'${BYPASS_SETTING.replace(".", "\\.")}'(?:,(?:true|false))?='on'$`,
-);
 const SCOPE_MATCH = new RegExp(
   `^current_setting'${SCOPE_SETTING.replace(".", "\\.")}'(?:,(?:true|false))?='subtree'$`,
 );
@@ -171,16 +167,6 @@ function subtreeMatch(functionSchema: string | undefined): RegExp {
   return new RegExp(`^tenant_id=anyselect${qualifier}${SUBTREE_FUNCTION}(?:as${SUBTREE_FUNCTION})?$`);
 }
 
-/**
- * (SELECT stratum_legacy_bypass()) after normalize and flatten, with the same
- * rule for a schema qualifier as the subtree function.
- */
-function legacyMatch(functionSchema: string | undefined): RegExp {
-  const qualifier =
-    functionSchema === undefined ? "" : `(?:${escapeRegExp(quoteIdent(functionSchema).toLowerCase())}\\.)?`;
-  return new RegExp(`^select${qualifier}${LEGACY_FUNCTION}(?:as${LEGACY_FUNCTION})?$`);
-}
-
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -195,23 +181,16 @@ function quoteIdent(name: string): string {
  * `subtree` matches the subtree function call that may appear in the
  * expression, or is null where the subtree read is not allowed.
  */
-function filtersByTenant(expr: string, subtree: RegExp | null, legacy: RegExp): boolean {
+function filtersByTenant(expr: string, subtree: RegExp | null): boolean {
   const e = stripOuterParens(expr);
 
   const disjuncts = splitTopLevel(e, "or");
-  if (disjuncts.length > 1) {
-    // Every branch must be safe; Stratum's administrative bypass, direct or
-    // through the legacy function of migration 032, is one of them.
-    const isBypass = (d: string) => BYPASS_MATCH.test(flatten(d)) || legacy.test(flatten(d));
-    return (
-      disjuncts.every((d) => isBypass(d) || filtersByTenant(d, subtree, legacy)) &&
-      disjuncts.some((d) => !isBypass(d))
-    );
-  }
+  // Every branch must be safe.
+  if (disjuncts.length > 1) return disjuncts.every((d) => filtersByTenant(d, subtree));
 
   const conjuncts = splitTopLevel(e, "and");
   if (conjuncts.length > 1) {
-    if (conjuncts.some((c) => filtersByTenant(c, subtree, legacy))) return true;
+    if (conjuncts.some((c) => filtersByTenant(c, subtree))) return true;
     // The subtree read of migration 031: the descendants of the current
     // tenant, only when the session opted in with app.tenant_scope.
     return (
@@ -224,6 +203,9 @@ function filtersByTenant(expr: string, subtree: RegExp | null, legacy: RegExp): 
   return TENANT_MATCH.test(flatten(e));
 }
 
+/** A read of app.bypass_rls or a call of stratum_legacy_bypass(), the 1.x legacy path. */
+const LEGACY_PATH = new RegExp(`${BYPASS_SETTING.replace(".", "\\.")}|${LEGACY_FUNCTION}`, "i");
+
 /** An expression on one line, for messages. */
 function oneLine(expr: string | null): string {
   return expr === null ? "none" : expr.replace(/\s+/g, " ");
@@ -233,7 +215,6 @@ function oneLine(expr: string | null): string {
 function permissiveIssue(
   p: Pick<PolicyRow, "policyname" | "cmd" | "qual" | "with_check">,
   subtree: RegExp,
-  legacy: RegExp,
 ): string | null {
   const name = `policy "${oneLine(p.policyname)}" (${p.cmd})`;
   // INSERT policies have only WITH CHECK; SELECT and DELETE only USING. For
@@ -241,12 +222,12 @@ function permissiveIssue(
   if (p.cmd !== "INSERT") {
     // Only a SELECT policy may widen to the subtree: in any other policy the
     // same USING clause would let UPDATE or DELETE reach a descendant's rows.
-    if (p.qual === null || !filtersByTenant(normalize(p.qual), p.cmd === "SELECT" ? subtree : null, legacy)) {
+    if (p.qual === null || !filtersByTenant(normalize(p.qual), p.cmd === "SELECT" ? subtree : null)) {
       return `${name} USING (${oneLine(p.qual)}) does not filter by tenant`;
     }
   }
   if (p.cmd === "INSERT" || p.with_check !== null) {
-    if (p.with_check === null || !filtersByTenant(normalize(p.with_check), null, legacy)) {
+    if (p.with_check === null || !filtersByTenant(normalize(p.with_check), null)) {
       return `${name} WITH CHECK (${oneLine(p.with_check)}) does not filter by tenant`;
     }
   }
@@ -264,7 +245,7 @@ export function permissivePolicyIssue(
   p: Pick<PolicyRow, "policyname" | "cmd" | "qual" | "with_check">,
   functionSchema?: string,
 ): string | null {
-  return permissiveIssue(p, subtreeMatch(functionSchema), legacyMatch(functionSchema));
+  return permissiveIssue(p, subtreeMatch(functionSchema));
 }
 
 /**
@@ -300,13 +281,13 @@ function tenantIsolationShapeIssue(p: PolicyRow): string | null {
 }
 
 /**
- * Every reason the table's policies do not isolate it by tenant. Empty when
- * they do, or when the table has no policies.
+ * Every reason to refuse the table's policies: one of them does not isolate
+ * the table by tenant, or uses the legacy path of 1.x. Empty when there is no
+ * reason, or when the table has no policies.
  *
  * @param functionSchema - The schema of Stratum's tenants table, the only
- *   schema that may qualify stratum_subtree_tenant_ids() and
- *   stratum_legacy_bypass(). When it is undefined, only the unqualified
- *   functions count.
+ *   schema that may qualify stratum_subtree_tenant_ids(). When it is
+ *   undefined, only the unqualified function counts.
  * @param controlRole - The control role of migration 032. A policy named
  *   stratum_control_plane that applies to exactly this role is accepted.
  */
@@ -316,9 +297,15 @@ export function tablePolicyIssues(
   controlRole: string = DEFAULT_CONTROL_ROLE,
 ): string[] {
   const subtree = subtreeMatch(functionSchema);
-  const legacy = legacyMatch(functionSchema);
   const issues: string[] = [];
   for (const p of policies) {
+    if (LEGACY_PATH.test(`${p.qual ?? ""} ${p.with_check ?? ""}`)) {
+      issues.push(
+        `policy "${oneLine(p.policyname)}" reads ${BYPASS_SETTING} or calls ${LEGACY_FUNCTION}(), ` +
+          "the legacy path that 2.0 removes",
+      );
+      continue;
+    }
     if (isControlPlanePolicy(p, controlRole)) {
       // Only the library's own role can use it, whatever it admits.
       continue;
@@ -331,34 +318,9 @@ export function tablePolicyIssues(
       }
     }
     if (p.permissive === "PERMISSIVE") {
-      const issue = permissiveIssue(p, subtree, legacy);
+      const issue = permissiveIssue(p, subtree);
       if (issue !== null) issues.push(issue);
     }
   }
   return issues;
 }
-
-const DIRECT_BYPASS = `current_setting'${BYPASS_SETTING.replace(".", "\\.")}'`;
-
-/**
- * The policies that admit the app.bypass_rls setting directly. A session that
- * can run SQL can set it, so such a policy holds only against a client that
- * never sets it. The legacy form of migration 032 is not flagged: it admits
- * the setting only while the stratum_security switch is on, which only the
- * control role can change.
- */
-export function tablePolicyWarnings(policies: PolicyRow[]): string[] {
-  const direct = new RegExp(DIRECT_BYPASS);
-  const warnings: string[] = [];
-  for (const p of policies) {
-    const exprs = [p.qual, p.with_check].filter((e): e is string => e !== null);
-    if (exprs.some((e) => direct.test(flatten(normalize(e))))) {
-      warnings.push(
-        `policy "${oneLine(p.policyname)}" admits app.bypass_rls directly. ` +
-          `Use the control role of migration 032, which PostgreSQL role membership decides, instead.`,
-      );
-    }
-  }
-  return warnings;
-}
-

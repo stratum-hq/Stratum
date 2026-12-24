@@ -38,7 +38,7 @@ const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../cl
 
 /** The `stratum doctor` line about the control role, for the database at `url`. */
 function doctorControlRoleLine(url: string): string {
-  const res = spawnSync(process.execPath, [CLI, "doctor", "--database-url", url], {
+  const res = spawnSync(process.execPath, [CLI, "doctor", "--database-url", url, "--admin-database-url", url], {
     encoding: "utf8",
     env: { ...process.env, NO_COLOR: "1" },
     timeout: 30000,

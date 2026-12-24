@@ -1,6 +1,14 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Stratum } from "@stratum-hq/lib";
-import { getPool, closePool, runMigrations, cleanTestData, getAdminPool } from "./helpers/db.js";
+import {
+  getPool,
+  closePool,
+  runMigrations,
+  cleanTestData,
+  getAdminPool,
+  getAppPool,
+  useControlPlaneLogins,
+} from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 /**
@@ -21,9 +29,10 @@ let stratum: Stratum;
 beforeAll(async () => {
   await runMigrations();
   await cleanTestData();
-  stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+  stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   const cpApp: ControlPlaneApp = await import("../../control-plane/dist/app.js");
   cpDb = await import("../../control-plane/dist/db/connection.js");
+  restoreLogins = useControlPlaneLogins();
   app = await cpApp.buildApp();
   app.log.level = "silent";
   await app.ready();
@@ -34,6 +43,7 @@ afterAll(async () => {
   await cpDb.closePool();
   await cleanTestData();
   await closePool();
+  restoreLogins();
 });
 
 it("lists, rotates and revokes keys of the subtree, and of no other tenant", async () => {
@@ -62,6 +72,8 @@ it("lists, rotates and revokes keys of the subtree, and of no other tenant", asy
   expect((await call("DELETE", `/${rotated.json().id}`)).statusCode).toBe(204);
   expect(await stratum.validateApiKey(rotated.json().plaintext_key)).toBeNull();
 });
+
+let restoreLogins: () => void;
 
 describe("unknown paths", () => {
   it("answers 429 once a client is over the limit", async () => {

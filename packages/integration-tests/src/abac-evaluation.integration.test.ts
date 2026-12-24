@@ -3,11 +3,11 @@ import { Stratum } from "@stratum-hq/lib";
 import { AbacPolicyLockedError } from "@stratum-hq/core";
 import type { CreateAbacPolicyInput } from "@stratum-hq/core";
 import {
-  getPool,
   closePool,
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
 } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
@@ -23,7 +23,7 @@ describe("ABAC evaluation + hierarchy (integration)", () => {
 
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   });
 
   afterEach(async () => {

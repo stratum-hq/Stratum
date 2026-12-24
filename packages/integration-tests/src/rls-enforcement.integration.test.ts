@@ -15,7 +15,7 @@ import { controlRoleName } from "./helpers/role-model.js";
  *
  * The role sets the tenant context the same way the shipped helpers do:
  *   context: SELECT set_config('app.current_tenant_id', $1, true)   (withTenantContext)
- *   bypass:  SELECT set_config('app.bypass_rls', 'on', true)        (withRlsBypass, no effect on 2.0)
+ *   bypass:  SELECT set_config('app.bypass_rls', 'on', true)        (the 1.x setting, no effect on 2.0)
  * Both are SET LOCAL (third arg true), so they reset at COMMIT / ROLLBACK.
  */
 

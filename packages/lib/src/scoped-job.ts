@@ -66,9 +66,9 @@ function placeholderContext(tenantId: string): ResolvedTenantContext {
  *    `SET LOCAL` resets at COMMIT / ROLLBACK, so the context cannot leak onto the
  *    next job that reuses the pooled connection.
  *
- * This is deliberately NOT the control-plane bypass path (`withClient` /
- * `withTransaction` in this package, which set `app.bypass_rls`). Background
- * jobs are tenant-scoped data-plane work and must stay subject to isolation.
+ * This is deliberately NOT the control-plane path (`withClient` /
+ * `withTransaction` in this package, on the admin pool). Background jobs are
+ * tenant-scoped data-plane work and must stay subject to isolation.
  * See ADR 0001 (docs/adr/0001-postgres-rls-defense-in-depth.md).
  *
  * @param pool     A pool whose connections use a NON-superuser, NON-BYPASSRLS

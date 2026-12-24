@@ -26,6 +26,8 @@ const stratumInstance =
   globalForStratum._stratumInstance ??
   new Stratum({
     pool,
+    // The library runs on the admin login, a member of the Stratum control role.
+    adminPool: new pg.Pool({ connectionString: process.env.DATABASE_ADMIN_URL }),
     autoMigrate: true,
     // Set enforceRls: true in production to prevent BYPASSRLS misconfiguration.
     enforceRls: process.env.NODE_ENV === "production",
