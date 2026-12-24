@@ -3,7 +3,7 @@ id: role-model-only
 feature: Role model only
 epic: "Epic 4: Role model only"
 status: built
-issues: [680, 681, 682, 683, 684, 741]
+issues: [680, 681, 682, 683, 684, 741, 746]
 mockups: []
 ---
 
@@ -30,6 +30,7 @@ Since 1.8, Stratum has two ways to reach rows across tenants: membership in the 
 - FR-role-model-only-10: Each example, guide, scaffold and generated project that creates a `Stratum` uses an admin login and an application login.
 - FR-role-model-only-11: `purgeTenant` throws `TenantNotFoundError` when no tenant has the ID.
 - FR-role-model-only-12: `stratum doctor` exits with 1 when the setup does not work or does not isolate tenants.
+- FR-role-model-only-13: `initialize()` with `enforceRls: true`, `stratum doctor`, `stratum health` and the control plane outside development and test use one definition of a safe application login. The definition is in the guide of the CLI, in the check "App role".
 
 ## User flows
 
@@ -61,7 +62,7 @@ None.
 - A CLI command that works only on the tables of the user (for example `stratum migrate <table>`) needs no admin login.
 - The development setup in the quick start creates both logins with one command.
 
-- `stratum doctor` exits with 1 for each of these: there is no admin login, or it is not a member of the control role; the application login is a superuser, has `BYPASSRLS`, is a member of the control role or is the admin login; a Stratum table has no forced row-level security; a Stratum policy is missing or changed; a permissive policy that is not from Stratum opens a Stratum table; a policy uses the legacy path. Rights that are wider than necessary are a warning.
+- `stratum doctor` exits with 1 for each of these: there is no admin login, or it is not a member of the control role; the application login is not safe; a Stratum table has no forced row-level security; a Stratum policy is missing or changed; a permissive policy that is not from Stratum opens a Stratum table; a policy uses the legacy path. An object on a Stratum table that is not from the migrations also gives exit code 1. A view or function that runs with the rights of its owner is a warning.
 - The CLI finds the schema of the Stratum tables in the catalog. With more than one such schema, `--schema` decides, then the search path of the admin login.
 - With `enforceRls: true`, `initialize()` checks the application login with and without `autoMigrate`.
 
@@ -96,6 +97,7 @@ See https://docs.stratum-hq.org/guides/hardening-roles/
 - AC8 (FR-10): the quick start works on an empty machine with Docker and Node.js 22.12.
 - AC9 (FR-11): a purge of an unknown ID changes nothing, and the control plane answers with 404.
 - AC10 (FR-12): `doctor` exits with 1 for each state in the behaviour rule, and with 0 for the setup of the quick start.
+- AC11 (FR-13): one test compares the verdicts of the four checks for a table of setups, and finds no difference.
 
 ## Out of scope
 
