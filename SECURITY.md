@@ -3,12 +3,12 @@
 ## Supported Versions
 
 We support the latest minor release line. Fixes ship as a patch on that line, so upgrade
-to the newest 1.10.x release to receive them.
+to the newest 1.11.x release to receive them.
 
 | Version | Supported |
 |---|---|
-| 1.10.x | Yes |
-| < 1.10 | No |
+| 1.11.x | Yes |
+| < 1.11 | No |
 
 ## Reporting a Vulnerability
 

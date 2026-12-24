@@ -122,7 +122,7 @@ The last argument of the two adapters is now an options object. The type check r
 
 The tenant clients of `SchemaPrismaAdapter` set `search_path`, so raw SQL (`$queryRaw`, `$executeRaw`) uses the tenant schema. The tenant clients of `DatabasePrismaAdapter` do the same when your URL has a `schema` parameter. See [Raw SQL](/packages/db-adapters/#raw-sql).
 
-By default the path holds the tenant schema only. For a `@db.Citext` column, or another extension in another schema, set `extraSearchPath`, for example `extraSearchPath: ["public"]`. 1.x releases of `@stratum-hq/db-adapters` after 1.7.0 use the same option name.
+By default the path holds the tenant schema only. For a `@db.Citext` column, or another extension in another schema, set `extraSearchPath`, for example `extraSearchPath: ["public"]`. The option has the same name in `@stratum-hq/db-adapters` 1.8.0, which came with 1.11.1.
 
 `prismaWithTenant` and `PrismaAdapter` take the client that you make. A Prisma 5 or 6 client still passes the type check there, and no error reports it. 2.0 does not test it, so upgrade it too.
 

@@ -1,6 +1,6 @@
 {
   "name": "@stratum-hq/db-adapters",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Multi-tenant PostgreSQL row-level security for pg, Prisma, and Drizzle, plus schema-per-tenant and database-per-tenant isolation",
   "keywords": [
     "multi-tenancy",
