@@ -57,7 +57,7 @@ Generates a Fastify server in `src/index.ts` with an `onRequest` hook that resol
 npx @stratum-hq/create my-app --template nextjs
 ```
 
-Generates a Next.js 16 project with a proxy in `src/proxy.ts` that resolves the tenant from a verified JWT. Next.js 16 runs the proxy on the Node.js runtime, and needs Node.js 20.9 or later.
+Generates a Next.js 16 project with a proxy in `src/proxy.ts` that resolves the tenant from a verified JWT. Next.js 16 runs the proxy on the Node.js runtime, and needs Node.js 22.12 or later.
 
 ## Presets
 
@@ -83,7 +83,7 @@ Every combination in the table works with every framework: `express`, `fastify`,
 
 A preset generates the ORM setup with Stratum's adapter for that database, a Docker Compose file for the database, and the framework's server with the same verified-JWT tenant resolution as the templates. The Drizzle presets write their table definitions to `src/schema.ts`, which `drizzle.config.ts` points at.
 
-The Prisma presets use Prisma 7, which needs Node.js 20.19, 22.12, or 24 and later:
+The Prisma presets use Prisma 7, which needs Node.js 22.12 or a later 22 release, or Node.js 24 or later:
 
 - `prisma/schema.prisma` uses the `prisma-client` generator. `npx prisma generate` writes the client to `src/generated/prisma`, and the app imports it from there.
 - `prisma.config.ts` holds the connection URL, which it reads from `DATABASE_URL`. The Prisma CLI does not read `.env`. The generated `db:push` and `tenant:provision` scripts set `DATABASE_URL` to the superuser in `DATABASE_SUPERUSER_URL` before they run `prisma db push`.

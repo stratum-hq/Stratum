@@ -36,7 +36,7 @@ export function generatePresetPackageJson(projectName: string, preset: StackPres
   };
   const devDeps: Record<string, string> = {
     typescript: "^5.3.0",
-    "@types/node": "^20.11.0",
+    "@types/node": "^22.12.0",
   };
   // NestJS injection needs the decorator metadata that tsc emits and tsx does not.
   if (preset.framework === "nestjs") {
@@ -78,12 +78,8 @@ export function generatePresetPackageJson(projectName: string, preset: StackPres
 }
 
 function nodeEngine(preset: StackPreset): string {
-  // Prisma 7 supports these Node.js releases. They are all later than 20.9.
-  if (preset.orm === "prisma") return "^20.19.0 || ^22.12.0 || >=24.0.0";
-  // Mongoose 9 needs Node.js 20.19 or later.
-  if (preset.orm === "mongoose") return ">=20.19.0";
-  // Next.js 16 needs Node.js 20.9 or later.
-  return preset.framework === "nextjs" ? ">=20.9.0" : ">=20.0.0";
+  // Prisma 7 does not support Node.js 23.
+  return preset.orm === "prisma" ? "^22.12.0 || >=24.0.0" : ">=22.12.0";
 }
 
 function addDatabaseDeps(deps: Record<string, string>, devDeps: Record<string, string>, preset: StackPreset): void {
@@ -182,13 +178,13 @@ function addFrameworkDeps(deps: Record<string, string>, devDeps: Record<string, 
       devDeps["@types/react-dom"] = "^19.0.0";
       break;
     case "hono":
-      deps["hono"] = "^4.13.26";
+      deps["hono"] = "^5.0.5";
       deps["@hono/node-server"] = "^2.1.6";
       break;
     case "nestjs":
-      deps["@nestjs/core"] = "^11.1.18";
-      deps["@nestjs/common"] = "^11.1.18";
-      deps["@nestjs/platform-express"] = "^11.1.18";
+      deps["@nestjs/core"] = "^12.7.6";
+      deps["@nestjs/common"] = "^12.7.6";
+      deps["@nestjs/platform-express"] = "^12.7.6";
       deps["reflect-metadata"] = "^0.2.0";
       deps["rxjs"] = "^7.8.0";
       break;
@@ -253,8 +249,9 @@ function getAppScripts(preset: StackPreset): Record<string, string> {
   const entry = preset.framework === "nestjs" ? "main" : "index";
   // When tsc compiles from the project root, src/ is emitted to dist/src/.
   const emittedDir = rootSources(preset).length > 0 ? "dist/src" : "dist";
-  // Node 20 cannot run a .ts file. NestJS compiles with tsc, which keeps the
-  // decorator metadata its injection needs; the other frameworks run through tsx.
+  // Node.js 22.12 cannot run a .ts file without a flag. NestJS compiles with
+  // tsc, which keeps the decorator metadata its injection needs; the other
+  // frameworks run through tsx.
   const dev =
     preset.framework === "nestjs"
       ? `tsc-watch --onSuccess "node --env-file=.env ${emittedDir}/${entry}.js"`

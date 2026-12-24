@@ -209,8 +209,8 @@ these steps:
 1. **Version on a branch.** On a branch off up-to-date `main`, run `npx changeset version`,
    check the resulting version bumps and CHANGELOG entries, and open a
    `chore: version packages` pull request. Squash-merge it only once it is green.
-   Run `npx changeset version` on Node 22.11 or later: the release tool needs it, while
-   the library itself still supports Node >= 20.
+   Run `npx changeset version` on Node 22.13 or later: a package of the release tool
+   needs it, while the library itself supports Node >= 22.12.
 2. **Gate on the merged commit.** On the merged `main` commit, run `npm run verify`,
    `npm run lint:secrets`, `npm run lint:deps`, and the integration suites, and read the
    output. Do not tag a commit you have not verified.
@@ -345,7 +345,7 @@ not checked against section 5.
 
 ## 8. Conventions
 
-- **TypeScript throughout.** Avoid `any`. Node >= 20.
+- **TypeScript throughout.** Avoid `any`. Node >= 22.12.
 - **Conventional commits**: `feat:`, `fix:`, `chore:`, `docs:`, `refactor:`, `test:`.
 - **Changesets** for anything user-visible in a published package. `npm run changeset`,
   commit the generated file. Adding the changeset is your job; publishing is not.

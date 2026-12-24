@@ -28,9 +28,9 @@ What actually happened? Include any error messages or stack traces.
 
 | | Version |
 |---|---|
-| Stratum | <!-- e.g. 0.2.1 --> |
-| Node.js | <!-- e.g. 20.11.0 --> |
-| PostgreSQL | <!-- e.g. 15.4 --> |
+| Stratum | <!-- e.g. 2.0.0 --> |
+| Node.js | <!-- e.g. 24.11.0 --> |
+| PostgreSQL | <!-- e.g. 18.7 --> |
 | OS | <!-- e.g. Ubuntu 22.04, macOS 14 --> |
 
 ## Additional Context

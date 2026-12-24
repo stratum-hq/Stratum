@@ -10,7 +10,7 @@ Read the documentation at [docs.stratum-hq.org/packages/test-utils](https://docs
 npm install -D @stratum-hq/test-utils
 ```
 
-Peer dependencies (install whichever your app uses): `pg` for PostgreSQL, `mongodb` for MongoDB.
+Peer dependencies (install whichever your app uses): `pg` for PostgreSQL, `mongodb@7` for MongoDB.
 
 ## Quick Start
 

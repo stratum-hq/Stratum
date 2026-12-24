@@ -20,8 +20,7 @@ const ROLES = `r AS (
  ), reach AS (
    SELECT x.oid FROM pg_roles x, r
     WHERE x.oid = r.oid
-       OR pg_has_role(r.oid, x.oid, CASE WHEN current_setting('server_version_num')::int >= 160000
-                                          THEN 'SET' ELSE 'MEMBER' END)
+       OR pg_has_role(r.oid, x.oid, 'SET')
        OR pg_has_role(r.oid, x.oid, 'MEMBER WITH ADMIN OPTION')
  ), owners AS (
    SELECT o.oid, o.rolname::text AS name FROM pg_roles o

@@ -60,15 +60,6 @@ export interface StratumPluginOptions {
   watchDeletes?: boolean;
 }
 
-/**
- * Return the `next` callback and the first argument of a pre hook that
- * declares parameters. Mongoose 8 calls such a hook with `(next, ...args)`,
- * and Mongoose 9 calls it with `(...args)` and never passes `next`.
- */
-function hookArguments(first: unknown, second: unknown): { next?: () => void; payload: unknown } {
-  return typeof first === "function" ? { next: first as () => void, payload: second } : { payload: first };
-}
-
 /** Marks the watch() static this plugin installs, to find Mongoose's own watch() below it. */
 const SCOPED_WATCH = Symbol("stratum.scopedWatch");
 
@@ -182,9 +173,8 @@ function makeScopedWatch(watchDeletes: boolean) {
  * them sees all tenants. Use them only for admin work, never with tenant
  * input.
  *
- * Supports Mongoose 8 and 9. Most hooks take no parameters, so both versions
- * run them synchronously without a `next` callback. The insertMany and
- * bulkWrite hooks need their arguments; see `hookArguments`.
+ * Supports Mongoose 9. A Mongoose 9 pre hook receives no `next` callback, so
+ * the insertMany and bulkWrite hooks take their arguments from the first one.
  *
  * Each hook reads the current tenant from ALS via `getTenantContext()` from `@stratum-hq/sdk`.
  * If no ALS context is found, a TenantContextNotFoundError is thrown.
@@ -261,8 +251,7 @@ export function stratumPlugin(schema: SchemaLike, options: StratumPluginOptions 
   });
 
   // Pre-insertMany: set tenant_id on every document (docs arrive before casting/validation)
-  schema.pre("insertMany", function (this: unknown, first: unknown, second: unknown) {
-    const { next, payload: docs } = hookArguments(first, second);
+  schema.pre("insertMany", function (this: unknown, docs: unknown) {
     const ctx = getTenantContext();
     const list = Array.isArray(docs) ? docs : [docs];
     for (const doc of list) {
@@ -270,17 +259,14 @@ export function stratumPlugin(schema: SchemaLike, options: StratumPluginOptions 
         (doc as MongooseDocumentLike).tenant_id = ctx.tenant_id;
       }
     }
-    next?.();
   });
 
   // Pre-bulkWrite: scope every operation in place, rejecting unsupported ones
-  schema.pre("bulkWrite", function (this: unknown, first: unknown, second: unknown) {
-    const { next, payload } = hookArguments(first, second);
+  schema.pre("bulkWrite", function (this: unknown, payload: unknown) {
     const ops = payload as unknown[];
     const ctx = getTenantContext();
     const scoped = scopeBulkWriteOperations(ops, ctx.tenant_id);
     ops.splice(0, ops.length, ...scoped);
-    next?.();
   });
 
   // Pre-aggregate: reject cross-collection stages at any depth, then prepend
