@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
+import { spawnSync } from "node:child_process";
 import pg from "pg";
 import { migrate } from "@stratum-hq/lib";
-import { publishedLib1x } from "./helpers/published-1x.js";
+import { publishedCli1x, publishedLib1x } from "./helpers/published-1x.js";
 import { readSchema } from "./helpers/schema-catalog.js";
 
 /**
@@ -40,7 +41,7 @@ describe.skipIf(!URL_15)("migrate() on PostgreSQL 15", () => {
     }
   });
 
-  it("fails and changes nothing in a 1.11 database", async () => {
+  it("fails and changes nothing in a 1.11 database, which the 1.11 doctor fails too", async () => {
     const pool = new pg.Pool({ connectionString: URL_15, max: 1 });
     const state = async () => {
       const client = await pool.connect();
@@ -56,6 +57,13 @@ describe.skipIf(!URL_15)("migrate() on PostgreSQL 15", () => {
         CREATE SCHEMA pre_15; SET search_path = pre_15, public`);
       await (await publishedLib1x()).migrate({ pool });
       const before = await state();
+      const doctor = spawnSync(process.execPath, [await publishedCli1x(), "doctor", "--target", "2.0", "--database-url", URL_15!], {
+        encoding: "utf8",
+        env: { ...process.env, NO_COLOR: "1", DATABASE_ADMIN_URL: "" },
+        timeout: 60000,
+      });
+      expect(doctor.stdout).toMatch(/✗ Server version/);
+      expect(doctor.status).toBe(1);
 
       await expect(migrate({ pool })).rejects.toThrow("Upgrade the server to PostgreSQL 16 or later");
 
