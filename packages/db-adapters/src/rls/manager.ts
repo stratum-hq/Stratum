@@ -1,5 +1,5 @@
 import pg from "pg";
-import { tablePolicyIssues, tablePolicyWarnings, type PolicyRow } from "./policy-check.js";
+import { tablePolicyIssues, type PolicyRow } from "./policy-check.js";
 
 const TENANT_FILTER = "tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid";
 
@@ -91,9 +91,6 @@ export async function assertPoliciesIsolate(
         `${issues.join("; ")} (expected ${TENANT_FILTER}). ` +
         `Drop or correct those policies, then run this again.`,
     );
-  }
-  for (const warning of tablePolicyWarnings(existing.rows)) {
-    process.emitWarning(`[stratum] Table ${safe}: ${warning}`, { code: "STRATUM_GUC_BYPASS_POLICY" });
   }
   return existing.rows;
 }

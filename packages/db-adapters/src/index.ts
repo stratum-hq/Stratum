@@ -38,7 +38,6 @@ export {
   setTenantContext,
   resetTenantContext,
   withTenantContext,
-  withRlsBypass,
   getCurrentTenantId,
 } from "./rls/session.js";
 export type { TenantScope, TenantContextOptions } from "./rls/session.js";
