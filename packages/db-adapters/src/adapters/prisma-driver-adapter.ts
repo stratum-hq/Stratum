@@ -66,3 +66,71 @@ export function newPrismaClient<C, A>(PrismaClient: PrismaDriverAdapterClientCla
   }
   return client;
 }
+
+/** The members of a Prisma client that sets `search_path` for raw statements. */
+interface SearchPathClient {
+  $extends(extension: unknown): unknown;
+  $executeRaw(query: TemplateStringsArray, ...values: unknown[]): PromiseLike<number>;
+  $transaction(work: unknown, options?: unknown): Promise<unknown>;
+}
+
+interface Operation {
+  model?: string;
+  args: unknown;
+  query(args: unknown): PromiseLike<unknown>;
+  /** Prisma sets `transaction` when the operation runs in a transaction. */
+  __internalParams?: { transaction?: unknown };
+}
+
+/**
+ * Returns the client with `search_path` set to the schema for raw statements.
+ * Prisma qualifies the tables of model queries itself, but not of raw SQL.
+ *
+ * The client sets `search_path` inside the transaction of the statement, and
+ * PostgreSQL removes it at the end of that transaction. So the value has
+ * precedence over the settings of the URL, the role and PGOPTIONS, and it stays
+ * with its statement through a pooler in transaction mode.
+ *
+ * A raw statement outside `$transaction` gets a transaction of its own. Model
+ * queries do not change.
+ */
+export function withSearchPath<C>(client: C, schema: string): C {
+  const base = client as unknown as SearchPathClient;
+  // `search_path` folds an unquoted name to lower case.
+  const searchPath = /^[a-z_][a-z0-9_]*$/.test(schema) ? schema : `"${schema.replace(/"/g, '""')}"`;
+  const setSearchPath = (on: Pick<SearchPathClient, "$executeRaw">) =>
+    on.$executeRaw`SELECT set_config('search_path', ${searchPath}, true)`;
+
+  return base.$extends({
+    client: {
+      // `this` is the client of the call. It keeps the extensions that the
+      // application adds, so they also apply inside the transaction.
+      async $transaction(this: unknown, work: unknown, options?: unknown): Promise<unknown> {
+        if (typeof work === "function") {
+          return base.$transaction.call(
+            this,
+            async (tx: SearchPathClient) => {
+              await setSearchPath(tx);
+              return (work as (tx: SearchPathClient) => unknown)(tx);
+            },
+            options,
+          );
+        }
+        const [, ...results] = (await base.$transaction.call(
+          this,
+          [setSearchPath(base), ...(work as unknown[])],
+          options,
+        )) as unknown[];
+        return results;
+      },
+    },
+    query: {
+      async $allOperations({ model, args, query, __internalParams }: Operation): Promise<unknown> {
+        // A transaction of this client already has the setting.
+        if (model || __internalParams?.transaction) return query(args);
+        const [, result] = (await base.$transaction([setSearchPath(base), query(args)])) as unknown[];
+        return result;
+      },
+    },
+  }) as C;
+}

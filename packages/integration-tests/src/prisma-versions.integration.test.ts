@@ -13,6 +13,12 @@ import { ROLE_PREFIX, dropTestRole, urlFor } from "./helpers/role-model.js";
  * Prisma 7 clients against real Postgres: the first 7 release and the latest
  * one. The clients connect through PrismaPg from @prisma/adapter-pg. Each
  * tenant must reach only its own schema, its own database, or its own rows.
+ * Raw SQL has no schema name, so it must reach the schema of the tenant even
+ * when the settings of the login name `public`, which has a table of the same
+ * name.
+ *
+ * PGBOUNCER_URL is the database of DATABASE_URL through PgBouncer in
+ * transaction mode (see pgbouncer/). Without it, the pooler tests are skipped.
  *
  * Each Prisma version installs in a temporary project, so the test needs
  * network access to the npm registry. A child process in that project runs the
@@ -27,6 +33,7 @@ const BASE_URL =
 const PACKAGES_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const DB_ADAPTERS = path.join(PACKAGES_DIR, "db-adapters/dist/index.js");
 const PREFIX = ROLE_PREFIX.replace(/[^a-z0-9_]/g, "");
+const POOLER_URL = process.env.PGBOUNCER_URL;
 const TENANT_A = "0a0a0a0a-0000-4000-8000-00000000000a";
 const TENANT_B = "0b0b0b0b-0000-4000-8000-00000000000b";
 
@@ -91,6 +98,54 @@ async function logins(getClient) {
   return seen;
 }
 
+/**
+ * Runs each form of raw SQL with a tenant client, and returns what it saw.
+ * The statements name no schema. "outer" adds a statement of the client itself
+ * inside the callback of its $transaction, which needs a second connection.
+ */
+async function rawUse(db, slug, outer) {
+  const insert = (on, id) => on.$executeRaw\`INSERT INTO orders (id, tenant_id) VALUES (\${slug + id}, \${slug})\`;
+  const read = async (query) =>
+    (await query).map((r) => r.id.replace(slug, "") + (r.tenant_id === slug ? "" : " of " + r.tenant_id)).sort();
+  const all = (on) => on.$queryRaw\`SELECT id, tenant_id FROM orders\`;
+
+  await insert(db, "-plain");
+  await db.$executeRawUnsafe("INSERT INTO orders (id, tenant_id) VALUES ($1, $2)", slug + "-unsafe", slug);
+  await db.$transaction([insert(db, "-array")], { isolationLevel: "Serializable" });
+  await db.$transaction(async (tx) => {
+    await insert(tx, "-callback");
+    if (outer) await insert(db, "-outer");
+  });
+  await db.$transaction(async (tx) => {
+    await insert(tx, "-aborted");
+    throw new Error("abort");
+  }).catch((err) => {
+    if (err.message !== "abort") throw err;
+  });
+
+  const [, inArray] = await db.$transaction([db.order.count(), all(db)]);
+  // An extension of the application applies inside $transaction too.
+  const operations = [];
+  const extended = db.$extends({
+    query: {
+      $allOperations({ operation, args, query }) {
+        operations.push(operation);
+        return query(args);
+      },
+    },
+  });
+  const inCallback = await extended.$transaction((tx) => all(tx));
+  const [setting] = await db.$queryRaw\`SELECT current_setting('search_path') AS path\`;
+  return {
+    path: setting.path,
+    plain: await read(all(db)),
+    unsafe: await read(db.$queryRawUnsafe("SELECT id, tenant_id FROM orders")),
+    array: await read(inArray),
+    callback: await read(inCallback),
+    extension: operations,
+  };
+}
+
 async function main() {
   const options = { driverAdapter: PrismaPg };
   let seen;
@@ -115,6 +170,18 @@ async function main() {
     const adapter = new SchemaPrismaAdapter(PrismaClient, url, options);
     seen = await useTenants((s) => adapter.getClient(s), (s) => s);
     seen.logins = await logins((s) => adapter.getClient(s));
+    await adapter.disconnectAll();
+  } else if (mode === "raw-schema" || mode === "raw-database") {
+    const adapter = mode === "raw-schema"
+      ? new SchemaPrismaAdapter(PrismaClient, url, options)
+      : new DatabasePrismaAdapter({}, PrismaClient, url, options);
+    const outer = process.env.OUTER === "true";
+    const [seenA, seenB] = await Promise.all([a, b].map((s) => rawUse(adapter.getClient(s), s, outer)));
+    // Many statements of the two tenants at the same time.
+    const slugs = Array.from({ length: 20 }, (_, i) => (i % 2 ? b : a));
+    const owners = await Promise.all(slugs.map(async (s) =>
+      (await adapter.getClient(s).$queryRaw\`SELECT DISTINCT tenant_id FROM orders\`).map((r) => r.tenant_id).join()));
+    seen = { [a]: seenA, [b]: seenB, mixed: owners.filter((owner, i) => owner !== slugs[i]) };
     await adapter.disconnectAll();
   } else if (mode === "database") {
     const adapter = new DatabasePrismaAdapter({}, PrismaClient, url, options);
@@ -163,6 +230,7 @@ async function main() {
 
 main().catch((err) => {
   console.error(err);
+  console.error(JSON.stringify(err.meta));
   process.exit(1);
 });
 `;
@@ -201,15 +269,89 @@ for (const { id, version, packages } of VERSIONS) {
     const tenantUrl = urlFor({ user: tenantRole, password: "tenant_pw" });
     const tenantLogins = [tenantRole, "false", "false", tenantRole, "false", "false"];
 
-    function check(mode: string, url: string, a: string, b: string): Record<string, string[]> {
+    function check(
+      mode: string,
+      url: string,
+      a: string,
+      b: string,
+      env: NodeJS.ProcessEnv = {},
+    ): Record<string, string[]> {
       const out = run("node", ["check.cjs", mode, url, a, b], dir, {
         ...process.env,
         DATABASE_URL: BASE_URL,
         DB_ADAPTERS,
+        ...env,
       });
       const line = out.split("\n").find((l) => l.startsWith("SEEN "));
       if (!line) throw new Error(`no result from the Prisma ${version} check:\n${out}`);
       return JSON.parse(line.slice(5)) as Record<string, string[]>;
+    }
+
+    /** Every setting of the URL that names another schema than the tenant schema. */
+    function withPublicSettings(base: string, schema: string): string {
+      const url = new URL(base);
+      url.searchParams.set("schema", schema);
+      url.searchParams.set("search_path", "public");
+      url.searchParams.set("options", "-c search_path=public");
+      return url.toString();
+    }
+
+    /** The base URL of a tenant client, on the login without SUPERUSER. */
+    function loginUrl(server: string): string {
+      const url = new URL(server);
+      url.username = tenantRole;
+      url.password = "tenant_pw";
+      return url.toString();
+    }
+
+    /** What `rawUse` returns for a tenant that reaches only its own table. */
+    function rawResult(path: string, outer: boolean) {
+      const ids = ["-array", "-callback", ...(outer ? ["-outer"] : []), "-plain", "-unsafe"];
+      return { path, plain: ids, unsafe: ids, array: ids, callback: ids, extension: ["$executeRaw", "$queryRaw"] };
+    }
+
+    /** Runs raw SQL of two tenants on a server, and checks each table. */
+    async function expectRawUseStaysWithTheTenant(server: string, outer: boolean): Promise<void> {
+      const env = { PGOPTIONS: "-c search_path=public", OUTER: String(outer) };
+      const count = async (client: pg.Client, table: string) =>
+        (await client.query(`SELECT DISTINCT tenant_id FROM ${table}`)).rows.map((r) => r.tenant_id);
+
+      const [a, b] = schemaSlugs;
+      for (const slug of schemaSlugs) await admin.query(`TRUNCATE "${tenantSchemaName(slug)}".orders`);
+      const url = withPublicSettings(loginUrl(server), "public");
+      expect(check("raw-schema", url, a, b, env)).toEqual({
+        [a]: rawResult(tenantSchemaName(a), outer),
+        [b]: rawResult(tenantSchemaName(b), outer),
+        mixed: [],
+      });
+      for (const slug of schemaSlugs) {
+        expect(await count(admin, `"${tenantSchemaName(slug)}".orders`)).toEqual([slug]);
+      }
+      expect(await count(admin, "public.orders")).toEqual(["public"]);
+
+      // DatabasePrismaAdapter with the `schema` parameter in the base URL.
+      const [c, d] = dbSlugs;
+      const clients = [];
+      for (const slug of dbSlugs) {
+        const client = new pg.Client({ connectionString: urlFor({ database: getDatabaseName(slug) }) });
+        await client.connect();
+        await client.query("TRUNCATE app.orders, public.orders");
+        await client.query("INSERT INTO public.orders VALUES ('public-seed', 'public')");
+        clients.push(client);
+      }
+      try {
+        expect(check("raw-database", withPublicSettings(loginUrl(server), "app"), c, d, env)).toEqual({
+          [c]: rawResult("app", outer),
+          [d]: rawResult("app", outer),
+          mixed: [],
+        });
+        for (const [i, slug] of dbSlugs.entries()) {
+          expect(await count(clients[i], "app.orders")).toEqual([slug]);
+          expect(await count(clients[i], "public.orders")).toEqual(["public"]);
+        }
+      } finally {
+        for (const client of clients) await client.end();
+      }
     }
 
     async function dropFixtures(): Promise<void> {
@@ -220,6 +362,7 @@ for (const { id, version, packages } of VERSIONS) {
         await admin.query(`DROP DATABASE IF EXISTS "${getDatabaseName(slug)}" WITH (FORCE)`);
       }
       await admin.query(`DROP SCHEMA IF EXISTS "${rlsSchema}" CASCADE`);
+      await admin.query("DROP TABLE IF EXISTS public.orders");
       await dropTestRole(admin, appRole);
       await dropTestRole(admin, tenantRole);
     }
@@ -240,6 +383,12 @@ for (const { id, version, packages } of VERSIONS) {
       // A superuser bypasses grants and row-level security, so the tenant
       // clients connect as a login without those attributes.
       await admin.query(`CREATE ROLE "${tenantRole}" LOGIN PASSWORD 'tenant_pw' NOSUPERUSER NOBYPASSRLS`);
+      // A table of the same name in `public`, which the login can also use. Each
+      // setting of the login names `public`.
+      await admin.query(ORDERS_TABLE.replace("orders", "public.orders"));
+      await admin.query("INSERT INTO public.orders VALUES ('public-seed', 'public')");
+      await admin.query(`GRANT SELECT, INSERT ON public.orders TO "${tenantRole}"`);
+      await admin.query(`ALTER ROLE "${tenantRole}" SET search_path = public`);
       for (const slug of schemaSlugs) {
         const schema = tenantSchemaName(slug);
         await admin.query(`CREATE SCHEMA "${schema}"`);
@@ -254,6 +403,10 @@ for (const { id, version, packages } of VERSIONS) {
         await tenantDb.connect();
         await tenantDb.query(ORDERS_TABLE);
         await tenantDb.query(`GRANT SELECT, INSERT ON orders TO "${tenantRole}"`);
+        await tenantDb.query("CREATE SCHEMA app");
+        await tenantDb.query(ORDERS_TABLE.replace("orders", "app.orders"));
+        await tenantDb.query(`GRANT USAGE ON SCHEMA app TO "${tenantRole}"`);
+        await tenantDb.query(`GRANT SELECT, INSERT ON app.orders TO "${tenantRole}"`);
         await tenantDb.end();
       }
     }, 300_000);
@@ -283,6 +436,15 @@ for (const { id, version, packages } of VERSIONS) {
         await tenantDb.end();
         expect(r.rows.map((row) => row.tenant_id)).toEqual([slug]);
       }
+    });
+
+    it("runs raw SQL of each tenant client in the tenant schema", async () => {
+      await expectRawUseStaysWithTheTenant(BASE_URL, true);
+    });
+
+    it.skipIf(!POOLER_URL)("runs raw SQL in the tenant schema through PgBouncer in transaction mode", async () => {
+      // PgBouncer has one server connection for each login and database.
+      await expectRawUseStaysWithTheTenant(POOLER_URL!, false);
     });
 
     it("refuses the datasource URL form with an error that names the driverAdapter option", async () => {
