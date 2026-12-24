@@ -13,7 +13,13 @@ const URL_15 = process.env.PG15_DATABASE_URL;
 
 describe.skipIf(!URL_15)("migrate() on PostgreSQL 15", () => {
   it("fails and creates no table in a new database", async () => {
-    const pool = new pg.Pool({ connectionString: URL_15 });
+    const server = new pg.Client({ connectionString: URL_15 });
+    await server.connect();
+    await server.query("DROP DATABASE IF EXISTS pre_15_new WITH (FORCE)");
+    await server.query("CREATE DATABASE pre_15_new");
+    const url = new URL(URL_15!);
+    url.pathname = "/pre_15_new";
+    const pool = new pg.Pool({ connectionString: url.toString() });
     const relations = async () =>
       (await pool.query("SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace")).rows;
     try {
@@ -28,6 +34,9 @@ describe.skipIf(!URL_15)("migrate() on PostgreSQL 15", () => {
       expect(await relations()).toEqual([]);
     } finally {
       await pool.end();
+      // Not WITH (FORCE): a terminated session is an uncaught error in the test process.
+      await server.query("DROP DATABASE IF EXISTS pre_15_new");
+      await server.end();
     }
   });
 
