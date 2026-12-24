@@ -122,7 +122,7 @@ describe("the drizzle presets", () => {
       const config = files.get("drizzle.config.ts")!;
       const schema = /schema:\s*"\.\/([^"]+)"/.exec(config)?.[1];
       expect(schema).toBe("src/schema.ts");
-      expect(files.get(schema!)).toMatch(/export const \w+ = (pg|mysql)Table\(/);
+      expect(files.get(schema!)).toMatch(/export const \w+ = (appSchema\.table|mysqlTable)\(/);
     }
   });
 

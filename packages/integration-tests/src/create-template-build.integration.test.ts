@@ -156,11 +156,11 @@ describe(`@stratum-hq/create ${DRIZZLE_PRESET}, installed and built`, () => {
       .filter((f) => f.endsWith(".sql"))
       .map((f) => fs.readFileSync(path.join(dir, "drizzle", f), "utf8"))
       .join("\n");
-    expect(sql).toContain(`CREATE TABLE "notes"`);
+    expect(sql).toContain(`CREATE TABLE "app"."notes"`);
     // The rls preset declares the table's tenant_isolation policy, and
     // drizzle-kit turns on row-level security for a table with a policy.
-    expect(sql).toContain(`ALTER TABLE "notes" ENABLE ROW LEVEL SECURITY`);
-    expect(sql).toContain(`CREATE POLICY "tenant_isolation" ON "notes"`);
+    expect(sql).toContain(`ALTER TABLE "app"."notes" ENABLE ROW LEVEL SECURITY`);
+    expect(sql).toContain(`CREATE POLICY "tenant_isolation" ON "app"."notes"`);
   }, 120_000);
 
   it("installs no drizzle-orm, drizzle-kit or esbuild version with a published advisory", () => {
