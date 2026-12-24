@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
 import pg from "pg";
 import { APP_READ_TABLES, migrate, noopLogger, Stratum } from "@stratum-hq/lib";
-import { publishedCli1x, publishedLib1x } from "./helpers/published-1x.js";
+import { lockLegacySwitch, publishedCli1x, publishedLib1x } from "./helpers/published-1x.js";
 import {
   BASE_URL,
   ROLE_PREFIX,
@@ -131,6 +131,7 @@ describe(mode.title, () => {
       const applied = await suPool.query("SELECT 1 FROM pg_policies WHERE policyname = 'stratum_control_plane'");
       expect(applied.rows).toEqual([]);
       await suPool.query(lib1x.bootstrapRolesSql({ adminRole: OWNER_ROLE, controlRole: control }));
+      await lockLegacySwitch(ownerPool);
       await migrate({ pool: ownerPool });
       admin = ownerPool;
     } else if (mode.key === "cli") {

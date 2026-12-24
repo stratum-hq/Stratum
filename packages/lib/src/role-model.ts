@@ -65,6 +65,21 @@ export const STRATUM_FUNCTION_BODY_MD5: Readonly<Record<string, string>> = Objec
  */
 export const SUPERSEDED_FUNCTION_BODY_MD5: Readonly<Record<string, readonly string[]>> = Object.freeze({});
 
+/** The objects that the integrity check accepts as Stratum's. */
+export interface IntegrityLists {
+  tables: readonly string[];
+  functions: readonly string[];
+  bodyMd5: Readonly<Record<string, string>>;
+  supersededBodyMd5: Readonly<Record<string, readonly string[]>>;
+}
+
+const INTEGRITY_LISTS: IntegrityLists = {
+  tables: STRATUM_TABLES,
+  functions: STRATUM_FUNCTIONS,
+  bodyMd5: STRATUM_FUNCTION_BODY_MD5,
+  supersededBodyMd5: SUPERSEDED_FUNCTION_BODY_MD5,
+};
+
 export interface BootstrapRolesOptions {
   /** The admin login to make a member of the control role. Omit to skip that grant. */
   adminRole?: string;
@@ -243,12 +258,12 @@ END $$;`,
  * migration that applies the control role renders the same statements (a unit
  * test keeps them identical) and then warns and leaves it unapplied.
  */
-export function integrityChecksPlpgsql(): string {
-  const bodies = Object.entries(STRATUM_FUNCTION_BODY_MD5)
-    .map(([name, md5]) => `(${literal(name)}, ${sqlArray([md5, ...(SUPERSEDED_FUNCTION_BODY_MD5[name] ?? [])])})`)
+export function integrityChecksPlpgsql(lists: IntegrityLists = INTEGRITY_LISTS): string {
+  const bodies = Object.entries(lists.bodyMd5)
+    .map(([name, md5]) => `(${literal(name)}, ${sqlArray([md5, ...(lists.supersededBodyMd5[name] ?? [])])})`)
     .join(", ");
-  return `  v_tables := ${sqlArray(STRATUM_TABLES)};
-  v_functions := ${sqlArray(STRATUM_FUNCTIONS)};
+  return `  v_tables := ${sqlArray(lists.tables)};
+  v_functions := ${sqlArray(lists.functions)};
   v_problems := '{}';
   FOR r IN
     SELECT c.relname, c.relkind FROM pg_class c

@@ -26,7 +26,10 @@ const ALLOWED = [
   { path: /(^|\/)__tests__\//, reason: "tests" },
   { path: /^packages\/integration-tests\//, reason: "tests and fixtures of 1.x databases" },
   { path: /^packages\/lib\/src\/migrations\/100_schema_20\.sql$/, reason: "the 2.0 migration" },
-  { path: /^packages\/lib\/src\/migrate\.ts$/, reason: "preconditions and messages of migrate()" },
+  {
+    path: /^packages\/lib\/src\/(migrate|preconditions|readiness|schema-1x)\.ts$/,
+    reason: "preconditions and messages of migrate(), which compare a 1.x schema",
+  },
   {
     path: /^packages\/lib\/src\/migration-names\.ts$/,
     reason: "migrate() knows the file names of the 1.x migrations",

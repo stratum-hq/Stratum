@@ -1,7 +1,7 @@
 import pg from "pg";
 import { withClient } from "./pool-helpers.js";
 import { assertRoleName } from "./migration-sql.js";
-import { assertRoleSubjectToRls, logExtensionsUnused, migrateSchema } from "./migrate.js";
+import { assertRoleSubjectToRls, LOCK_SQL, logExtensionsUnused, migrateSchema } from "./migrate.js";
 import { schemaOfTable } from "./pinned-query.js";
 import { readsEveryRow } from "./readiness.js";
 
@@ -109,6 +109,7 @@ async function migrateTenantSchema(
   try {
     await client.query("BEGIN");
     await client.query(`SELECT pg_catalog.pg_advisory_xact_lock($1::pg_catalog.int8)`, [lockKey]);
+    await client.query(LOCK_SQL);
     upgraded = await migrateSchema(client, schema, options);
     await client.query("COMMIT");
   } catch (err) {
