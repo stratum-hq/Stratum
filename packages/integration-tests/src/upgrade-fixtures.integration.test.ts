@@ -4,8 +4,9 @@ import pg from "pg";
 import { FIXTURE_DIR, STARTING_POINTS, restoreStoredDatabase } from "./helpers/upgrade-fixtures.js";
 import { BASE_URL, scratchDatabase, urlFor } from "./helpers/role-model.js";
 
-// The table "Starting points" in docs/specs/features/00-foundation.md, plus
-// the variant with the old migration name.
+// The table "Starting points" in docs/specs/features/00-foundation.md, the
+// 1.11 database of docs/specs/features/03-schema.md, and the variant with the
+// old migration name.
 const EXPECTED = [
   ["1.0.0", "019_rls_policies.sql"],
   ["1.2.1", "021_tenant_status_suspended.sql"],
@@ -15,6 +16,7 @@ const EXPECTED = [
   ["1.7.0", "031_subtree_read_scope.sql"],
   ["1.10.1", "033_api_keys_tenant_index.sql"],
   ["1.10.2", "034_restorable_ancestry_trigger.sql"],
+  ["1.11.0", "035_tenant_domains.sql"],
   ["1.0.0-sort-order-alias", "019_rls_policies.sql"],
 ];
 
@@ -42,6 +44,7 @@ function tablesAt(lastMigration: string): string[] {
     ...BASE_TABLES,
     ...(number >= 20 ? ["usage_events"] : []),
     ...(number >= 32 ? ["stratum_security"] : []),
+    ...(number >= 35 ? ["tenant_domains"] : []),
   ].sort();
 }
 
