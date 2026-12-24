@@ -1,17 +1,17 @@
 import pg from "pg";
-import { inspectRoleModel, pinnedQuery, schemaOfTable, stratumPolicyDrift } from "@stratum-hq/lib";
+import { inspectRoleModel, pinnedQuery, stratumPolicyDrift } from "@stratum-hq/lib";
 import { tablePolicyWarnings } from "@stratum-hq/db-adapters";
 import {
   connectDb,
   connectAdminDb,
   controlRoleFlag,
   crossTenantRunner,
+  has1xSchema,
   type CrossTenantRunner,
 } from "../utils/db.js";
 import { DEFAULT_CONTROL_ROLE, evaluatePolicies, type PolicyRow } from "../utils/policy-check.js";
 import { roleModelChecks } from "../utils/role-model.js";
 import { patchedPostgresCheck } from "../utils/patched-postgres.js";
-import { readinessChecks, replacementForAdminGrant, schemasOn20, schemasOutsidePublic } from "./readiness.js";
 import { ansi } from "../utils/log.js";
 
 // ── ANSI Colors (none when NO_COLOR is set) ──────────────────────────
@@ -276,9 +276,6 @@ async function checkRoleModel(
 async function checkStratumPolicies(pool: pg.Pool, controlRole: string | undefined): Promise<CheckResult> {
   const label = "Stratum policies";
   try {
-    if ((await schemaOfTable(pool, "stratum_security")) === null) {
-      return { status: "warn", label, summary: "Migration 032 not applied; run the Stratum migrations" };
-    }
     const drift = await stratumPolicyDrift(pool, { controlRole });
     if (drift.length === 0) {
       return { status: "pass", label, summary: "RLS and policies match the Stratum policies" };
@@ -300,8 +297,8 @@ async function checkStratumPolicies(pool: pg.Pool, controlRole: string | undefin
 
 /**
  * Policies that admit the app.bypass_rls setting directly. Any session can
- * set it, so such a policy holds only against clients that never do. The
- * policies of migration 032 go through the legacy switch instead.
+ * set it, so such a policy holds only against clients that never do. No
+ * Stratum policy of 2.0 reads it.
  */
 async function checkDirectBypassPolicies(pool: pg.Pool): Promise<CheckResult> {
   const res = await pinnedQuery(pool, `
@@ -653,6 +650,11 @@ async function checkTreeDepth(
 /** The values that --target accepts. */
 const TARGETS = ["2.0"];
 
+/** The message of --target 2.0 and of a 1.x schema: this release has no checks for the upgrade. */
+const UPGRADE_CHECK_ELSEWHERE =
+  "This release of the CLI does not check a 1.x database. " +
+  "Run: npx @stratum-hq/cli@0.12 doctor --target 2.0";
+
 /**
  * Return the value of --target, or undefined without the flag. An unknown
  * value ends the process with exit code 2.
@@ -669,7 +671,10 @@ function targetFlag(flags: Record<string, string | boolean>): string | undefined
 // ── Main doctor command ──────────────────────────────────────────────
 
 export async function doctor(flags: Record<string, string | boolean>): Promise<void> {
-  const target = targetFlag(flags);
+  if (targetFlag(flags) !== undefined) {
+    console.error(UPGRADE_CHECK_ELSEWHERE);
+    process.exit(1);
+  }
   const separator = `${DIM}${"═".repeat(42)}${RESET}`;
 
   console.log();
@@ -703,18 +708,12 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
   }
 
   const results: CheckResult[] = [];
-  const readiness: CheckResult[] = [];
-  let migrated = false;
-  let skipped: string[] = [];
 
   try {
-    const on20 = await schemasOn20({ pool, adminPool }).catch(() => ({ schemas: [], all: false }));
-    migrated = on20.all;
-    if (target !== undefined) skipped = on20.schemas;
-    if (migrated && target !== undefined) {
-      console.log(`  The database is migrated to ${target}.`);
-      console.log();
-      return;
+    // The checks below read the 2.x schema.
+    if (await has1xSchema(adminPool ?? pool)) {
+      console.error(UPGRADE_CHECK_ELSEWHERE);
+      process.exit(1);
     }
 
     // a. Database connectivity
@@ -722,28 +721,14 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
     const patchLevel = await checkPatchLevel(pool);
     if (patchLevel) results.push(patchLevel);
 
-    // b. Schema exists. The checks below read public, so with --target they
-    // do not fail a database whose Stratum tables are all in other schemas.
-    const elsewhere =
-      target === undefined ? [] : await schemasOutsidePublic({ pool, adminPool }).catch(() => []);
-    let hasCoreSchema = false;
-    if (elsewhere.length > 0) {
-      results.push({
-        status: "warn",
-        label: "Checks of public",
-        summary:
-          "Not done: schema tables, RLS, role model, index, tenant data and tree depth checks. They read only " +
-          `the public schema, and the Stratum tables are in schema ${elsewhere.map((s) => `"${s}"`).join(", ")}`,
-      });
-    } else {
-      const schemaResult = await checkSchema(pool);
-      results.push(schemaResult);
+    // b. Schema exists
+    const schemaResult = await checkSchema(pool);
+    results.push(schemaResult);
 
-      // Only run table-dependent checks if we have at least the core tables
-      hasCoreSchema =
-        schemaResult.status === "pass" ||
-        (schemaResult.status === "fail" && !schemaResult.summary.includes("No Stratum tables"));
-    }
+    // Only run table-dependent checks if we have at least the core tables
+    const hasCoreSchema =
+      schemaResult.status === "pass" ||
+      (schemaResult.status === "fail" && !schemaResult.summary.includes("No Stratum tables"));
 
     // The data checks read Stratum tables that have FORCE RLS. They run as
     // the control role on the admin login, or under the legacy bypass;
@@ -760,13 +745,8 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
       results.push(await checkDirectBypassPolicies(pool));
       results.push(await checkStratumPolicies(pool, controlRole));
 
-      // d2. Control-role hardening and the role model (migration 032)
-      const roleModel = await checkRoleModel(pool, adminPool, controlRole);
-      // With --target, print no GRANT that would give a right to the application login.
-      const instead = target === undefined ? undefined : await replacementForAdminGrant({ pool, adminPool });
-      results.push(
-        ...roleModel.map((c) => (instead && c.label === "Admin role" && c.details ? { ...c, details: instead } : c)),
-      );
+      // d2. The control role and the role model
+      results.push(...(await checkRoleModel(pool, adminPool, controlRole)));
 
       // e. Missing indexes
       results.push(await checkMissingIndexes(pool));
@@ -800,14 +780,6 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
         await dataCheck(run, "Tree depth", "tenant tree depth", (client, schema) => checkTreeDepth(client, schema, depthWarning)),
       );
     }
-
-    // k. Readiness for 2.0. Without --target, a failure is a warning.
-    if (!migrated) {
-      const checks = await readinessChecks({ pool, adminPool, controlRole });
-      readiness.push(
-        ...checks.map((c) => (c.status === "fail" && target === undefined ? { ...c, status: "warn" as const } : c)),
-      );
-    }
   } finally {
     await pool.end();
     await adminPool?.end();
@@ -817,17 +789,6 @@ export async function doctor(flags: Record<string, string | boolean>): Promise<v
   for (const result of results) {
     printResult(result);
   }
-  console.log();
-  console.log(`  ${BOLD}Readiness for 2.0${RESET}`);
-  if (migrated) console.log("  The database is migrated to 2.0.");
-  for (const schema of skipped) {
-    console.log(`  Not checked, because it is on the 2.0 schema: schema "${schema}"`);
-  }
-  for (const result of readiness) {
-    printResult(result);
-  }
-  results.push(...readiness);
-
   // Summary
   const passed = results.filter((r) => r.status === "pass").length;
   const failed = results.filter((r) => r.status === "fail").length;

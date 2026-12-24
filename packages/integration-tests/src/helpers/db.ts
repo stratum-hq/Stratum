@@ -1,9 +1,5 @@
 import pg from "pg";
-import path from "node:path";
-import fs from "node:fs";
-import { fileURLToPath } from "node:url";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { migrate } from "@stratum-hq/lib";
 
 const TEST_DATABASE_URL =
   process.env.DATABASE_URL ||
@@ -14,9 +10,8 @@ let pool: pg.Pool | null = null;
 /**
  * Admin mode (STRATUM_IT_ADMIN_POOL=1): the suites pass `adminPool` to
  * Stratum, a login that is NOT a superuser and has no BYPASSRLS, and that
- * reaches the Stratum tables only as a member of the control role
- * (migration 032). The library then sets no app.bypass_rls of its own, so
- * every library call proves the control role is enough. getPool() stays the
+ * reaches the Stratum tables only as a member of the control role. Every
+ * library call then proves that the control role is enough. getPool() stays the
  * superuser connection the suites use for fixtures and assertions.
  *
  * The admin login is `<STRATUM_IT_ROLE_PREFIX>lib_admin` (default prefix
@@ -52,7 +47,7 @@ async function prepareAdminRole(p: pg.Pool): Promise<void> {
       WHERE p.policyname = 'stratum_control_plane'`,
   );
   if (control.rows.length !== 1) {
-    throw new Error("STRATUM_IT_ADMIN_POOL=1 needs migration 032 and exactly one control role");
+    throw new Error("STRATUM_IT_ADMIN_POOL=1 needs exactly one control role");
   }
   await p.query(`DO $$ BEGIN
     CREATE ROLE "${ADMIN_ROLE}" LOGIN PASSWORD '${ADMIN_PASSWORD}' NOSUPERUSER NOBYPASSRLS CREATEDB;
@@ -86,64 +81,12 @@ export async function closePool(): Promise<void> {
 }
 
 /**
- * Run all migrations against the test database.
- * Mirrors the control-plane migration runner logic.
+ * Bring the test database to the newest schema, with migrate() of the workspace
+ * library. In admin mode, also create the admin login.
  */
 export async function runMigrations(): Promise<void> {
   const p = getPool();
-
-  // Create extensions required by Stratum
-  await p.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
-  await p.query(`CREATE EXTENSION IF NOT EXISTS "ltree"`);
-
-  // Create _migrations table if not exists
-  await p.query(`
-    CREATE TABLE IF NOT EXISTS _migrations (
-      name TEXT PRIMARY KEY,
-      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    )
-  `);
-
-  // Find migration files
-  const migrationsDir = path.resolve(
-    __dirname,
-    "../../../../packages/lib/src/migrations",
-  );
-
-  const files = fs
-    .readdirSync(migrationsDir)
-    .filter((f) => f.endsWith(".sql"))
-    .sort();
-
-  for (const file of files) {
-    // Check if already applied
-    const applied = await p.query(
-      "SELECT 1 FROM _migrations WHERE name = $1",
-      [file],
-    );
-    if (applied.rows.length > 0) continue;
-
-    const sql = fs.readFileSync(path.join(migrationsDir, file), "utf-8");
-
-    // Skip empty / comment-only migrations (like the neutered 011)
-    const meaningful = sql
-      .split("\n")
-      .filter(
-        (line) => !line.trim().startsWith("--") && line.trim().length > 0,
-      );
-
-    if (meaningful.length > 0) {
-      // Skip the BYPASSRLS check in 001_init.sql for test user
-      const safeSql = sql.replace(
-        /DO \$\$ BEGIN[\s\S]*?END \$\$;/,
-        "-- BYPASSRLS check skipped in test environment",
-      );
-      await p.query(safeSql);
-    }
-
-    await p.query("INSERT INTO _migrations (name) VALUES ($1)", [file]);
-  }
-
+  await migrate({ pool: p });
   if (ADMIN_MODE && !adminReady) await prepareAdminRole(p);
 }
 
@@ -185,7 +128,7 @@ export async function cleanTestData(): Promise<void> {
   ];
   for (const table of tables) {
     await p.query(`DELETE FROM "${table}" WHERE 1=1`).catch(() => {
-      // Table may not exist yet (e.g., abac_policies before migration 017)
+      // Table may not exist yet
     });
   }
 }

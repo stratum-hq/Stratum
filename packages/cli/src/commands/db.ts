@@ -187,7 +187,11 @@ async function roles(flags: Record<string, string | boolean>): Promise<void> {
       log.fail("The control role is not applied; the hardening is not active.");
       process.exit(1);
     }
-    log.info("Next: deploy with adminPool (DATABASE_ADMIN_URL), then run `stratum db lock`.");
+    log.info(
+      report.legacyBypass === false
+        ? "Next: deploy with adminPool (DATABASE_ADMIN_URL)."
+        : "Next: deploy with adminPool (DATABASE_ADMIN_URL), then run `stratum db lock`.",
+    );
     console.log();
   } finally {
     await pool.end();
@@ -275,13 +279,21 @@ async function setLegacySwitch(flags: Record<string, string | boolean>, on: bool
   const connectionString = getAdminConnectionString(flags) ?? getConnectionString(flags);
   const pool = new pg.Pool({ connectionString, max: 1 });
   try {
-    const state = await pinnedQuery<{ migrated: boolean; applied: boolean }>(
+    const state = await pinnedQuery<{ migrated: boolean; on20: boolean; applied: boolean }>(
       pool,
       `SELECT to_regclass($1) IS NOT NULL AS migrated,
+              to_regclass($3) IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM pg_attribute
+                 WHERE attrelid = to_regclass($3) AND attname = 'ancestry_ltree' AND NOT attisdropped) AS "on20",
               EXISTS (SELECT 1 FROM pg_policies
                        WHERE schemaname = $2 AND tablename = 'tenants' AND policyname = 'stratum_control_plane') AS applied`,
-      [`${quoteIdent(schema)}.stratum_security`, schema],
+      [`${quoteIdent(schema)}.stratum_security`, schema, `${quoteIdent(schema)}.tenants`],
     );
+    if (state.rows[0]?.on20) {
+      throw new Error(
+        `Schema "${schema}" is on 2.0, which has no legacy switch: only the control role gives access across tenants.`,
+      );
+    }
     if (!state.rows[0]?.migrated) {
       throw new Error(`Migration 032 has not run in schema "${schema}": there is no legacy switch to set.`);
     }

@@ -3,12 +3,11 @@ import { STRATUM_CONTROL_ROLE } from "./migration-sql.js";
 import { PINNED_SEARCH_PATH, quoteIdentifier, schemaOfTable } from "./pinned-query.js";
 
 /**
- * The canonical row-level security of the Stratum tables: the tables that
- * have it and every policy on them, as migrations 019, 020, 031, 032 and 035
- * leave them. stratum_apply_control_role(), as the newest migration that
- * defines it leaves it, drops every policy on these tables and re-creates
- * exactly this set (a unit test checks that the function's SQL is the one
- * policiesPlpgsql() renders), and
+ * The canonical row-level security of the Stratum tables of 2.0: the tables
+ * that have it and every policy on them. stratum_apply_control_role(), which
+ * baseline.sql and the 2.0 migration define, drops every policy on these
+ * tables and re-creates exactly this set (a unit test checks that the
+ * function's SQL is the one policiesPlpgsql() renders), and
  * stratumPolicyDrift() compares a database with it.
  */
 
@@ -29,7 +28,6 @@ export const STRATUM_RLS_TABLES: readonly string[] = Object.freeze([
   "principal_roles",
   "usage_events",
   "regions",
-  "stratum_security",
 ]);
 
 export interface StratumPolicy {
@@ -42,7 +40,6 @@ export interface StratumPolicy {
   check: string | null;
 }
 
-const LEGACY = "(SELECT %1$I.stratum_legacy_bypass())";
 const CURRENT_TENANT = "NULLIF(current_setting('app.current_tenant_id', true), '')::uuid";
 const SUBTREE = "((SELECT %1$I.stratum_subtree_tenant_ids())::uuid[])";
 const SCOPE = "current_setting('app.tenant_scope', true) = 'subtree'";
@@ -76,8 +73,7 @@ const VIA_PARENT: Record<string, string> = {
 export function stratumPolicies(): StratumPolicy[] {
   const policies: StratumPolicy[] = [];
   const isolation = (table: string, scope: string): void => {
-    const expr = `${LEGACY} OR ${scope}`;
-    policies.push({ table, name: "tenant_isolation", cmd: "ALL", to: "public", using: expr, check: expr });
+    policies.push({ table, name: "tenant_isolation", cmd: "ALL", to: "public", using: scope, check: scope });
   };
   const subtree = (table: string, scope: string): void => {
     policies.push({ table, name: "tenant_subtree_read", cmd: "SELECT", to: "public", using: `${SCOPE} AND ${scope}`, check: null });
@@ -93,7 +89,6 @@ export function stratumPolicies(): StratumPolicy[] {
   subtree("tenants", `id = ANY ${SUBTREE}`);
   for (const [table, join] of Object.entries(VIA_PARENT)) subtree(table, `EXISTS (${join} = ANY ${SUBTREE})`);
 
-  policies.push({ table: "regions", name: "stratum_legacy_bypass", cmd: "ALL", to: "public", using: LEGACY, check: LEGACY });
   for (const table of STRATUM_RLS_TABLES) {
     policies.push({ table, name: "stratum_control_plane", cmd: "ALL", to: "control", using: "true", check: "true" });
   }
@@ -157,8 +152,7 @@ export interface PolicyDriftOptions {
  * set: tables without RLS enabled and forced, and policies that are missing,
  * extra, or differ in command, roles or expressions. Empty when they match.
  * Before the control role is applied (no stratum_control_plane policy
- * anywhere), the control policies, and FORCE on stratum_security, are not
- * expected.
+ * anywhere), the control policies are not expected.
  *
  * The canonical expressions are deparsed by the same server: the check
  * creates temporary tables with the same names and columns, puts the
@@ -257,15 +251,8 @@ async function comparePolicies(
       [nsp, STRATUM_RLS_TABLES],
     );
     for (const f of flags.rows) {
-      // Until the control role is applied, migration 032 leaves stratum_security
-      // without FORCE, so that its owner's definer function can read it.
-      const forceExpected = applied || f.relname !== "stratum_security";
-      if (!f.on || (forceExpected && !f.forced)) {
-        found.push({
-          table: f.relname,
-          kind: "rls",
-          message: `${f.relname}: row-level security is not enabled${forceExpected ? " and forced" : ""}`,
-        });
+      if (!f.on || !f.forced) {
+        found.push({ table: f.relname, kind: "rls", message: `${f.relname}: row-level security is not enabled and forced` });
       }
     }
     const live = (await policyQuery(nsp)).rows;

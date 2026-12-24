@@ -4,6 +4,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { sql } from "drizzle-orm";
 import { Sequelize, QueryTypes } from "sequelize";
 import { Stratum, runScopedJob, stratumPolicyDrift, withPinnedSearchPath } from "@stratum-hq/lib";
+import { TenantNotFoundError } from "@stratum-hq/core";
 import {
   createTenantPool,
   SchemaRawAdapter,
@@ -383,22 +384,23 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
     expect(names(rows)).toEqual(["a-seed"]);
   });
 
-  it("withRlsBypass keeps the bypass in its transaction", async () => {
+  it("withRlsBypass keeps the bypass setting in its transaction, and it gives no access", async () => {
     await withTwoTenants(async () => {
       const rows = await expectNoContextDuringAndAfter("public.tenants", () =>
         withRlsBypass(appPool, async (c) => (await c.query("SELECT slug AS name FROM tenants ORDER BY slug")).rows),
       );
-      // The setting has an effect on this login.
-      expect(names(rows)).toEqual(["pooler_t1", "pooler_t2"]);
+      // A 2.0 schema has no legacy path, so the setting admits no row to this login.
+      expect(rows).toEqual([]);
     });
   });
 
-  it("the library without adminPool keeps the bypass in its transaction", async () => {
+  it("the library without adminPool keeps the bypass setting in its transaction, and it gives no access", async () => {
     await withTwoTenants(async (firstId) => {
       const stratum = new Stratum({ pool: appPool });
-      // The read finds the tenant only because the setting has an effect on this login.
-      const tenant = await expectNoContextDuringAndAfter("public.tenants", () => stratum.getTenant(firstId));
-      expect(tenant.slug).toBe("pooler_t1");
+      const error = await expectNoContextDuringAndAfter("public.tenants", () =>
+        stratum.getTenant(firstId).catch((e: unknown) => e),
+      );
+      expect(error).toBeInstanceOf(TenantNotFoundError);
     });
   });
 

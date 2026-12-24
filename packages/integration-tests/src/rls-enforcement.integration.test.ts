@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { getPool, closePool, runMigrations } from "./helpers/db.js";
+import { controlRoleName } from "./helpers/role-model.js";
 
 /**
  * Proves that migration 019 makes tenant isolation real: Postgres row-level
@@ -14,7 +15,7 @@ import { getPool, closePool, runMigrations } from "./helpers/db.js";
  *
  * The role sets the tenant context the same way the shipped helpers do:
  *   context: SELECT set_config('app.current_tenant_id', $1, true)   (withTenantContext)
- *   bypass:  SELECT set_config('app.bypass_rls', 'on', true)        (withRlsBypass)
+ *   bypass:  SELECT set_config('app.bypass_rls', 'on', true)        (withRlsBypass, no effect on 2.0)
  * Both are SET LOCAL (third arg true), so they reset at COMMIT / ROLLBACK.
  */
 
@@ -217,26 +218,26 @@ describe("Postgres RLS enforcement (SHARED_RLS)", () => {
     }
   });
 
-  it("crosses the boundary only via the bypass flag (withRlsBypass path)", async () => {
+  it("crosses the boundary only as a member of the control role, never with app.bypass_rls", async () => {
     const pool = getPool();
+    const control = await controlRoleName(pool);
     const c = await pool.connect();
+    const tenantsSeen = async (): Promise<Set<string>> => {
+      const res = await c.query<{ tenant_id: string }>("SELECT tenant_id FROM config_entries");
+      return new Set(res.rows.map((r) => r.tenant_id));
+    };
     try {
       await c.query("BEGIN");
       await c.query(`SET LOCAL ROLE ${APP_ROLE}`);
-      // Same SQL withRlsBypass issues. As a non-superuser role this is the ONLY
-      // in-band way to see across tenants.
       await c.query("SELECT set_config('app.bypass_rls', 'on', true)");
-      const res = await c.query<{ tenant_id: string }>("SELECT tenant_id FROM config_entries");
-      const seen = new Set(res.rows.map((r) => r.tenant_id));
-      expect(seen.has(tenantA)).toBe(true);
-      expect(seen.has(tenantB)).toBe(true); // cross-tenant visibility under bypass
+      expect(await tenantsSeen()).toEqual(new Set());
       await c.query("COMMIT");
 
-      // Sanity: without bypass and without context, the same role sees nothing.
       await c.query("BEGIN");
-      await c.query(`SET LOCAL ROLE ${APP_ROLE}`);
-      const none = await c.query("SELECT * FROM config_entries");
-      expect(none.rowCount ?? 0).toBe(0);
+      await c.query(`SET LOCAL ROLE "${control}"`);
+      const seen = await tenantsSeen();
+      expect(seen.has(tenantA)).toBe(true);
+      expect(seen.has(tenantB)).toBe(true);
       await c.query("COMMIT");
     } finally {
       c.release();

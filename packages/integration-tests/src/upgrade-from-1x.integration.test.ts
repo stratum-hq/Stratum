@@ -3,7 +3,10 @@ import pg from "pg";
 import { migrate } from "@stratum-hq/lib";
 import { STARTING_POINTS, restoreStoredDatabase } from "./helpers/upgrade-fixtures.js";
 import { readSchema } from "./helpers/schema-catalog.js";
+import { publishedLib1x } from "./helpers/published-1x.js";
 import { BASE_URL, scratchDatabase, urlFor } from "./helpers/role-model.js";
+
+/** A stored database goes through the published 1.11 release, then to 2.0. */
 
 /** The rows of each table. Each row has only the columns that `columns` names. */
 type Rows = Record<string, string[]>;
@@ -25,6 +28,21 @@ async function connect(database: string): Promise<pg.Client> {
   const client = new pg.Client({ connectionString: urlFor({ database }) });
   await client.connect();
   return client;
+}
+
+/** Bring a stored 1.x database to 1.11. */
+async function migrateTo111(database: string): Promise<void> {
+  const pool = new pg.Pool({ connectionString: urlFor({ database }) });
+  try {
+    await (await publishedLib1x()).migrate({ pool });
+  } finally {
+    await pool.end();
+  }
+}
+
+/** The schema without the extensions, which the 2.0 migration keeps in a 1.x database. */
+async function schemaOf(db: pg.Client): Promise<string[]> {
+  return (await readSchema(db)).filter((line) => !line.startsWith("extension "));
 }
 
 async function migrateDatabase(database: string): Promise<void> {
@@ -68,7 +86,7 @@ beforeAll(async () => {
   await migrateDatabase(database);
   const db = await connect(database);
   try {
-    newSchema = await readSchema(db);
+    newSchema = await schemaOf(db);
     newMigrations = await appliedMigrations(db);
   } finally {
     await db.end();
@@ -87,7 +105,7 @@ describe("comparison of two schemas", () => {
     const db = await connect(database);
     try {
       await db.query("DROP INDEX public.idx_tenant_ancestry_path_prefix");
-      const schema = await readSchema(db);
+      const schema = await schemaOf(db);
       const missing = newSchema.filter((line) => !schema.includes(line));
       expect(missing).toHaveLength(1);
       expect(missing[0]).toContain("idx_tenant_ancestry_path_prefix");
@@ -107,7 +125,11 @@ describe.each(STARTING_POINTS)("upgrade from $name", (point) => {
     await restoreStoredDatabase(point, urlFor({ database }));
     db = await connect(database);
     columnsBefore = await columnsByTable(db);
+    // 2.0 removes this table and this column.
+    delete columnsBefore.stratum_security;
+    columnsBefore.tenants = columnsBefore.tenants.filter((c) => c !== "ancestry_ltree");
     rowsBefore = await readRows(db, columnsBefore);
+    await migrateTo111(database);
     await migrateDatabase(database);
   });
 
@@ -116,10 +138,10 @@ describe.each(STARTING_POINTS)("upgrade from $name", (point) => {
   });
 
   it("gives the schema of a new database", async () => {
-    expect(await readSchema(db)).toEqual(newSchema);
+    expect(await schemaOf(db)).toEqual(newSchema);
   });
 
-  it("applies each migration of the current code", async () => {
+  it("records each migration name of a new database", async () => {
     const expected = [...newMigrations, ...(point.oldMigrationName ? [point.oldMigrationName] : [])];
     expect(await appliedMigrations(db)).toEqual(expected.sort());
   });

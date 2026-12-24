@@ -4,7 +4,6 @@ import {
   connectDb,
   connectAdminDb,
   controlRoleFlag,
-  checkExtensions,
   checkBypassRLS,
   checkStratumTables,
   scanTables,
@@ -59,20 +58,7 @@ export async function health(flags: Record<string, string | boolean>): Promise<v
       fail(`PostgreSQL ${version} (14+ required)`);
     }
 
-    // 3. Extensions
-    const extensions = await checkExtensions(pool);
-    if (extensions.uuid_ossp) {
-      log.success("Extension: uuid-ossp");
-    } else {
-      fail("Extension: uuid-ossp (missing; run: CREATE EXTENSION \"uuid-ossp\")");
-    }
-    if (extensions.ltree) {
-      log.success("Extension: ltree");
-    } else {
-      fail("Extension: ltree (missing; run: CREATE EXTENSION ltree)");
-    }
-
-    // 4. BYPASSRLS check
+    // 3. BYPASSRLS check
     const hasBypass = await checkBypassRLS(pool);
     if (hasBypass) {
       fail("Current role has BYPASSRLS; this bypasses all RLS policies!");
@@ -81,12 +67,12 @@ export async function health(flags: Record<string, string | boolean>): Promise<v
       log.success("Current role does NOT have BYPASSRLS");
     }
 
-    // 5. Stratum tables
+    // 4. Stratum tables
     const hasStratumTables = await checkStratumTables(pool);
     if (hasStratumTables) {
       log.success("Stratum schema tables found (tenants, config_entries, permission_policies, api_keys)");
 
-      // 5b. Role model of migration 032 (opt-in hardening in 1.x)
+      // 4b. Role model
       log.heading("Role Model");
       try {
         const report = await inspectRoleModel({ appPool: pool, adminPool, controlRole });
@@ -102,10 +88,10 @@ export async function health(flags: Record<string, string | boolean>): Promise<v
         log.warn(`Could not check the role model: ${msg}`);
       }
     } else {
-      log.warn("Stratum schema not found. Run the control plane to auto-migrate, or apply 001_init.sql manually");
+      log.warn("Stratum schema not found. Run the control plane to auto-migrate, or call migrate() of @stratum-hq/lib");
     }
 
-    // 6. User tables RLS scan
+    // 5. User tables RLS scan
     const tables = await scanTables(pool, controlRole);
     if (tables.length > 0) {
       log.heading("Table RLS Status");

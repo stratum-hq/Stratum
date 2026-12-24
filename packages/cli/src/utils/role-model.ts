@@ -41,7 +41,7 @@ export function roleModelChecks(report: RoleModelReport): RoleModelCheck[] {
       {
         status: "warn",
         label: "Control role",
-        summary: "Hardening not active: migration 032 did not apply the control role",
+        summary: "Hardening not active: the control role is not applied",
         details: ["Run `stratum db roles --apply` as a superuser (or the SQL it prints) to apply it."],
       },
       ...searchPath,
@@ -109,7 +109,7 @@ export function roleModelChecks(report: RoleModelReport): RoleModelCheck[] {
   }
 
   if (report.legacyBypass === false) {
-    checks.push({ status: "pass", label: "Legacy switch", summary: "Off: app.bypass_rls admits nothing (stratum db lock)" });
+    checks.push({ status: "pass", label: "Legacy switch", summary: "Off: app.bypass_rls admits nothing" });
   } else if (report.legacyBypass === true) {
     checks.push({
       status: "warn",

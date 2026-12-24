@@ -50,15 +50,17 @@ async function childOrder(parentId: string): Promise<Array<{ id: string; sort_or
   return res.rows;
 }
 
-/** Rows among `ids` whose ancestry_ltree is not their parent's ltree plus their own slug. */
-async function inconsistentLtree(ids: string[]): Promise<string[]> {
+/** Rows among `ids` whose ancestry_path and depth do not follow from their parent's. */
+async function inconsistentPaths(ids: string[]): Promise<string[]> {
   const res = await getPool().query<{ id: string }>(
     `SELECT c.id FROM tenants c
      LEFT JOIN tenants p ON p.id = c.parent_id
      WHERE c.id = ANY($1::uuid[])
-       AND c.ancestry_ltree IS DISTINCT FROM
-           CASE WHEN c.parent_id IS NULL THEN c.slug::ltree
-                ELSE p.ancestry_ltree || c.slug::ltree END`,
+       AND (c.depth IS DISTINCT FROM COALESCE(p.depth + 1, 0)
+            OR c.ancestry_path IS DISTINCT FROM
+               CASE WHEN c.parent_id IS NULL THEN '/'
+                    WHEN p.ancestry_path = '/' THEN '/' || p.id
+                    ELSE p.ancestry_path || '/' || p.id END)`,
     [ids],
   );
   return res.rows.map((r) => r.id);
@@ -120,7 +122,7 @@ describe("sibling reorder under concurrency (integration)", () => {
 });
 
 describe("slug rename under concurrency (integration)", () => {
-  it("keeps a new grandchild's ltree correct when an ancestor is renamed while it is created", async () => {
+  it("keeps a new grandchild's path correct when an ancestor is renamed while it is created", async () => {
     const pool = getPool();
     const X = await node(GATE_PREFIX);
     const Y = await node("r12", X.id);
@@ -136,10 +138,10 @@ describe("slug rename under concurrency (integration)", () => {
     expect(rn.ok).toBe(true);
     expect(c.ok).toBe(true);
     const C = c.ok ? c.value : null;
-    expect(await inconsistentLtree([X.id, Y.id, C!.id])).toEqual([]);
+    expect(await inconsistentPaths([X.id, Y.id, C!.id])).toEqual([]);
   });
 
-  it("keeps a new grandchild's ltree correct when an ancestor is renamed after its create started", async () => {
+  it("keeps a new grandchild's path correct when an ancestor is renamed after its create started", async () => {
     const pool = getPool();
     const X = await node("r12");
     const Y = await node("r12", X.id);
@@ -155,10 +157,10 @@ describe("slug rename under concurrency (integration)", () => {
     expect(rn.ok).toBe(true);
     expect(c.ok).toBe(true);
     const C = c.ok ? c.value : null;
-    expect(await inconsistentLtree([X.id, Y.id, C!.id])).toEqual([]);
+    expect(await inconsistentPaths([X.id, Y.id, C!.id])).toEqual([]);
   });
 
-  it("keeps ltree paths correct when the old parent is renamed during a move", async () => {
+  it("keeps paths correct when the old parent is renamed during a move", async () => {
     const pool = getPool();
     const A = await node("r12");
     const B = await node("r12");
@@ -175,6 +177,6 @@ describe("slug rename under concurrency (integration)", () => {
     const [m, rn] = await Promise.all([move.result, rename.result]);
     expect(m.ok).toBe(true);
     expect(rn.ok).toBe(true);
-    expect(await inconsistentLtree([A.id, B.id, X.id, Y.id])).toEqual([]);
+    expect(await inconsistentPaths([A.id, B.id, X.id, Y.id])).toEqual([]);
   });
 });

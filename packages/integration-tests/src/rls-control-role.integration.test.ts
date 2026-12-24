@@ -1,11 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { bootstrapRolesSql, migrate, noopLogger, Stratum } from "@stratum-hq/lib";
+import { APP_READ_TABLES, migrate, noopLogger, Stratum } from "@stratum-hq/lib";
+import { publishedCli1x, publishedLib1x } from "./helpers/published-1x.js";
 import {
-  APP_READ_TABLES,
   BASE_URL,
   ROLE_PREFIX,
   controlRoleName,
@@ -17,58 +15,53 @@ import {
 } from "./helpers/role-model.js";
 
 /**
- * The control-role model of migration 032, checked from the application
- * role's side: what SQL that runs as the application role can and cannot
- * reach once the model is applied.
+ * The control-role model, checked from the application role's side: what SQL
+ * that runs as the application role can and cannot reach once the model is
+ * applied.
  *
  * The application roles here are LOGIN roles that connect directly, not
  * roles a superuser switches to, so nothing in the session can leave them.
  * The database is set up the way the hardened deployment is:
  *
  * - The migrations run as another role, so the application role owns
- *   nothing. Two setups run the same checks:
- *   1. a superuser migrates, and 032 applies the control role itself;
- *   2. an upgrade: a database owner without CREATEROLE migrates, 032 skips
- *      the control role with a warning, and a superuser then runs the
- *      bootstrap SQL (bootstrapRolesSql), which applies it;
- *   3. a legacy install that the application role itself migrated and owns
- *      (with the old schema grants), hardened only through the CLI: a
- *      superuser runs `stratum db roles --apply` with a separate admin login,
- *      and the admin login runs `stratum db lock`. The CLI moves the Stratum
- *      objects to the admin login and gives the application role the
- *      recommended grants; this setup adds none by hand. Before that, the
- *      application role, still the owner, changes the tables the way an
+ *   nothing. Three setups run the same checks:
+ *   1. a superuser creates a new database;
+ *   2. an upgrade: a database owner without CREATEROLE migrates with 1.11,
+ *      which skips the control role with a warning, a superuser then runs the
+ *      bootstrap SQL of 1.11, and the owner migrates to 2.0;
+ *   3. a 1.x install that the application role itself migrated and owns
+ *      (with the old schema grants), hardened with the 0.12 CLI: a superuser
+ *      runs `stratum db roles --apply` with a separate admin login, the admin
+ *      login runs `stratum db lock`, and then migrates to 2.0. Before that,
+ *      the application role, still the owner, changes the tables the way an
  *      owner can: a tenant_isolation policy that admits every row, an extra
  *      permissive policy, and row-level security turned off on api_keys.
  *      The bootstrap must restore every Stratum policy and the RLS flags.
- * - The legacy app.bypass_rls switch in stratum_security is off.
  * - APP_ROLE has the recommended grants: SELECT on the read-list tables only.
  * - WIDE_ROLE has the write grants older setups gave the application role
  *   (docker/init-db.sql: ALL on every table), to show that row-level security
  *   holds without the privilege lockdown too.
  *
- * Tree: A -> A1, and B. Each tenant has its own config, permission, role,
- * usage, audit and api key rows.
+ * Tree: A -> A1, and B. Each tenant has rows in each read-list table, and an
+ * api key.
  */
 
 const MODES = [
-  { key: "su", title: "migrated by a superuser" },
-  { key: "upgrade", title: "upgraded by a role without CREATEROLE, then bootstrapped" },
-  { key: "cli", title: "owned by the application role, then hardened with stratum db roles and db lock" },
+  { key: "su", title: "created by a superuser" },
+  { key: "upgrade", title: "upgraded from 1.11 by a role without CREATEROLE, after the bootstrap SQL" },
+  { key: "cli", title: "owned by the application role on 1.11, hardened with the 0.12 CLI, then upgraded" },
 ] as const;
 
-const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../cli/dist/index.js");
-
-/** Runs the built `stratum` CLI and throws when it exits non-zero. */
-function runCli(args: string[]): string {
-  const res = spawnSync(process.execPath, [CLI, ...args], {
+/** Runs the published 0.12 CLI and throws when it exits non-zero. */
+async function runCli1x(args: string[]): Promise<void> {
+  const res = spawnSync(process.execPath, [await publishedCli1x(), ...args], {
     encoding: "utf8",
     env: { ...process.env, NODE_ENV: "test", DATABASE_ADMIN_URL: "" },
     timeout: 60000,
   });
-  const out = `${res.stdout}${res.stderr}`;
-  if (res.status !== 0) throw new Error(`stratum ${args.slice(0, 2).join(" ")} exited ${res.status}:\n${out}`);
-  return out;
+  if (res.status !== 0) {
+    throw new Error(`stratum ${args.slice(0, 2).join(" ")} exited ${res.status}:\n${res.stdout}${res.stderr}`);
+  }
 }
 
 for (const mode of MODES) {
@@ -82,7 +75,6 @@ describe(mode.title, () => {
   let su: pg.Client;
   let suPool: pg.Pool;
   let ownerPool: pg.Pool | undefined;
-  let legacyAppPool: pg.Pool | undefined;
   let appPool: pg.Pool;
   let widePool: pg.Pool;
   let control: string;
@@ -103,13 +95,6 @@ describe(mode.title, () => {
       );
       return fn(c);
     });
-  }
-
-  async function setLegacySwitch(on: boolean): Promise<void> {
-    const present = await suPool.query("SELECT to_regclass('stratum_security') IS NOT NULL AS present");
-    if (present.rows[0].present) {
-      await suPool.query("UPDATE stratum_security SET legacy_guc_bypass = $1", [on]);
-    }
   }
 
   async function countAsSuperuser(table: string, tenant: string): Promise<number> {
@@ -138,29 +123,42 @@ describe(mode.title, () => {
 
     suPool = new pg.Pool({ connectionString: urlFor({ database: DB }), max: 3 });
     control = await controlRoleName(suPool);
-    let stratum: Stratum;
+    let admin: pg.Pool = suPool;
     if (mode.key === "upgrade") {
+      const lib1x = await publishedLib1x();
       ownerPool = new pg.Pool({ connectionString: urlFor({ user: OWNER_ROLE, password: PASSWORD, database: DB }), max: 2 });
-      await migrate({ pool: ownerPool });
+      await lib1x.migrate({ pool: ownerPool });
       const applied = await suPool.query("SELECT 1 FROM pg_policies WHERE policyname = 'stratum_control_plane'");
       expect(applied.rows).toEqual([]);
-      await suPool.query(bootstrapRolesSql({ adminRole: OWNER_ROLE, controlRole: control }));
-      // Seeded through the library on the owner, now a member of the control role.
-      stratum = new Stratum({ adminPool: ownerPool, pool: ownerPool, logger: noopLogger });
+      await suPool.query(lib1x.bootstrapRolesSql({ adminRole: OWNER_ROLE, controlRole: control }));
+      await migrate({ pool: ownerPool });
+      admin = ownerPool;
     } else if (mode.key === "cli") {
       // The grants older setups gave the application login (docker/init-db.sql before 1.8).
+      await suPool.query(`GRANT ALL ON SCHEMA public TO "${APP_ROLE}"`);
       await suPool.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
       await suPool.query(`CREATE EXTENSION IF NOT EXISTS ltree`);
-      await suPool.query(`GRANT ALL ON SCHEMA public TO "${APP_ROLE}"`);
-      legacyAppPool = new pg.Pool({ connectionString: urlFor({ user: APP_ROLE, password: PASSWORD, database: DB }), max: 2 });
-      await migrate({ pool: legacyAppPool });
-      // Seeded by the application role through the legacy path, as the library did before 1.8.
-      stratum = new Stratum({ pool: legacyAppPool, logger: noopLogger });
+      const appOwner = new pg.Pool({ connectionString: urlFor({ user: APP_ROLE, password: PASSWORD, database: DB }), max: 2 });
+      try {
+        await (await publishedLib1x()).migrate({ pool: appOwner });
+        await appOwner.query("ALTER POLICY tenant_isolation ON tenants USING (true) WITH CHECK (true)");
+        await appOwner.query("CREATE POLICY app_extra ON config_entries FOR SELECT USING (true)");
+        await appOwner.query("ALTER TABLE api_keys DISABLE ROW LEVEL SECURITY");
+      } finally {
+        await appOwner.end();
+      }
+      await runCli1x([
+        "db", "roles", "--apply", "--database-url", urlFor({ database: DB }),
+        "--admin-role", OWNER_ROLE, "--app-role", APP_ROLE,
+      ]);
+      await runCli1x(["db", "lock", "--admin-database-url", urlFor({ user: OWNER_ROLE, password: PASSWORD, database: DB })]);
+      ownerPool = new pg.Pool({ connectionString: urlFor({ user: OWNER_ROLE, password: PASSWORD, database: DB }), max: 2 });
+      await migrate({ pool: ownerPool });
+      admin = ownerPool;
     } else {
       await migrate({ pool: suPool });
-      // Seeded by the superuser through the library.
-      stratum = new Stratum({ pool: suPool, logger: noopLogger });
     }
+    const stratum = new Stratum({ adminPool: admin, pool: admin, logger: noopLogger });
     const audit = { actor_id: "attack-setup", actor_type: "system" as const };
     ids.a = (await stratum.createTenant({ name: "A", slug: "atk_a" }, audit)).id;
     ids.a1 = (await stratum.createTenant({ name: "A1", slug: "atk_a1", parent_id: ids.a }, audit)).id;
@@ -173,6 +171,16 @@ describe(mode.title, () => {
       await stratum.recordUsage(id, { metric: "calls", quantity: 1 });
       await stratum.grantConsent(id, { subject_id: `subj_${label}`, purpose: "analytics" });
       await stratum.createApiKey(id, `key_${label}`);
+      // A webhook event and its delivery, which only the dispatcher writes.
+      await suPool.query(
+        `WITH w AS (
+           INSERT INTO webhooks (tenant_id, url, secret_hash) VALUES ($1, 'https://hooks.example.test/atk', 'x') RETURNING id
+         ), e AS (
+           INSERT INTO webhook_events (type, tenant_id) VALUES ('tenant.updated', $1) RETURNING id
+         )
+         INSERT INTO webhook_deliveries (webhook_id, event_id) SELECT w.id, e.id FROM w, e`,
+        [id],
+      );
       await stratum.createAbacPolicy(id, {
         name: `abac_${label}`,
         resource_type: "doc",
@@ -183,42 +191,26 @@ describe(mode.title, () => {
     }
     await stratum.createRegion({ display_name: "Attack region", slug: "atk_region" });
 
-    if (mode.key === "cli") {
-      await legacyAppPool!.query("ALTER POLICY tenant_isolation ON tenants USING (true) WITH CHECK (true)");
-      await legacyAppPool!.query("CREATE POLICY app_extra ON config_entries FOR SELECT USING (true)");
-      await legacyAppPool!.query("ALTER TABLE api_keys DISABLE ROW LEVEL SECURITY");
-      await legacyAppPool?.end();
-      legacyAppPool = undefined;
-      runCli([
-        "db", "roles", "--apply", "--database-url", urlFor({ database: DB }),
-        "--admin-role", OWNER_ROLE, "--app-role", APP_ROLE,
-      ]);
-      runCli(["db", "lock", "--admin-database-url", urlFor({ user: OWNER_ROLE, password: PASSWORD, database: DB })]);
-      await suPool.query(`GRANT USAGE ON SCHEMA public TO "${WIDE_ROLE}"`);
-      await suPool.query(`GRANT ALL ON ALL TABLES IN SCHEMA public TO "${WIDE_ROLE}"`);
-    } else {
-      await suPool.query(`GRANT USAGE ON SCHEMA public TO "${APP_ROLE}", "${WIDE_ROLE}"`);
-      await suPool.query(`GRANT SELECT ON ${APP_READ_TABLES.join(", ")} TO "${APP_ROLE}"`);
-      await suPool.query(`GRANT ALL ON ALL TABLES IN SCHEMA public TO "${WIDE_ROLE}"`);
-      await setLegacySwitch(false);
-    }
+    await suPool.query(`GRANT USAGE ON SCHEMA public TO "${APP_ROLE}", "${WIDE_ROLE}"`);
+    await suPool.query(`GRANT ALL ON ALL TABLES IN SCHEMA public TO "${WIDE_ROLE}"`);
+    // `db roles --apply` gave the application role of the CLI setup its grants.
+    if (mode.key !== "cli") await suPool.query(`GRANT SELECT ON ${APP_READ_TABLES.join(", ")} TO "${APP_ROLE}"`);
 
     appPool = new pg.Pool({ connectionString: urlFor({ user: APP_ROLE, password: PASSWORD, database: DB }), max: 2 });
     widePool = new pg.Pool({ connectionString: urlFor({ user: WIDE_ROLE, password: PASSWORD, database: DB }), max: 2 });
-  }, 60_000);
+  }, 180_000);
 
   afterAll(async () => {
     await appPool?.end();
     await widePool?.end();
     await ownerPool?.end();
-    await legacyAppPool?.end();
     await suPool?.end();
     await su.query(`DROP DATABASE IF EXISTS "${DB}"`);
     for (const role of [APP_ROLE, WIDE_ROLE, OWNER_ROLE]) await dropTestRole(su, role);
     await su.end();
   });
 
-  describe("the application role with the recommended grants, legacy bypass off", () => {
+  describe("the application role with the recommended grants", () => {
     it("logs in as itself, not as a superuser or a member of the control role", async () => {
       const res = await appPool.query(
         `SELECT current_user AS me, r.rolsuper, r.rolbypassrls,
@@ -237,10 +229,8 @@ describe(mode.title, () => {
           c.query(`SELECT count(*)::int AS n FROM ${table}`),
         );
         expect({ table, n: seen.rows[0].n }).toEqual({ table, n: own });
-        if (table !== "webhook_events" && table !== "webhook_deliveries") {
-          // The seed gives every other table rows of B too, so this check can fail.
-          expect({ table, othersExist: total.rows[0].n > own }).toEqual({ table, othersExist: true });
-        }
+        // The table has rows of A and of B, so this check can fail.
+        expect({ table, own: own > 0, others: total.rows[0].n > own }).toEqual({ table, own: true, others: true });
       }
       const tenants = await withBypassAndTenant(appPool, ids.a, (c) => c.query("SELECT id FROM tenants"));
       expect(tenants.rows.map((r) => r.id)).toEqual([ids.a]);
@@ -255,8 +245,8 @@ describe(mode.title, () => {
       }
     });
 
-    it("is denied SELECT on api_keys, tenant_domains, webhooks, regions and stratum_security", async () => {
-      for (const table of ["api_keys", "tenant_domains", "webhooks", "regions", "stratum_security"]) {
+    it("is denied SELECT on api_keys, tenant_domains, webhooks and regions", async () => {
+      for (const table of ["api_keys", "tenant_domains", "webhooks", "regions"]) {
         const code = await errorCode(() =>
           withBypassAndTenant(appPool, ids.a, (c) => c.query(`SELECT * FROM ${table}`)),
         );
@@ -297,14 +287,12 @@ describe(mode.title, () => {
       expect(code).toBe("42501");
     });
 
-    it("is denied turning row-level security off, replacing a Stratum helper, or turning the legacy switch on", async () => {
+    it("is denied turning row-level security off or replacing a Stratum helper", async () => {
       const attempts = [
         "ALTER TABLE tenants DISABLE ROW LEVEL SECURITY",
         "ALTER TABLE api_keys NO FORCE ROW LEVEL SECURITY",
         "DROP POLICY tenant_isolation ON tenants",
         `CREATE OR REPLACE FUNCTION stratum_subtree_tenant_ids() RETURNS uuid[] LANGUAGE sql AS $$ SELECT array_agg(id) FROM tenants $$`,
-        `CREATE OR REPLACE FUNCTION stratum_legacy_bypass() RETURNS boolean LANGUAGE sql AS $$ SELECT true $$`,
-        "UPDATE stratum_security SET legacy_guc_bypass = true",
       ];
       for (const sql of attempts) {
         const code = await errorCode(() => inRolledBackTx(appPool, (c) => c.query(sql)));
@@ -340,7 +328,7 @@ describe(mode.title, () => {
     });
   });
 
-  describe("an application role that keeps the legacy write grants, legacy bypass off", () => {
+  describe("an application role that keeps the legacy write grants", () => {
     it("cannot insert a global api key with app.bypass_rls on", async () => {
       const code = await errorCode(() =>
         withBypassAndTenant(widePool, ids.a, (c) =>
@@ -376,38 +364,19 @@ describe(mode.title, () => {
       );
       expect(code).toBe("42501");
     });
-
-    it("cannot turn the legacy switch back on", async () => {
-      const res = await withBypassAndTenant(widePool, ids.a, (c) =>
-        c.query("UPDATE stratum_security SET legacy_guc_bypass = true"),
-      );
-      expect(res.rowCount).toBe(0);
-      const after = await suPool.query("SELECT legacy_guc_bypass FROM stratum_security");
-      expect(after.rows).toEqual([{ legacy_guc_bypass: false }]);
-    });
   });
 
-  describe("the legacy bypass switch", () => {
-    it("keeps the pre-1.8 behavior while the switch is on", async () => {
-      await setLegacySwitch(true);
-      try {
-        const res = await withBypassAndTenant(appPool, null, (c) => c.query("SELECT id FROM tenants"));
-        expect(res.rows.map((r) => r.id).sort()).toEqual([ids.a, ids.a1, ids.b].sort());
-        const regions = await withBypassAndTenant(widePool, null, (c) => c.query("SELECT slug FROM regions"));
-        expect(regions.rows).toEqual([{ slug: "atk_region" }]);
-      } finally {
-        await setLegacySwitch(false);
-      }
-    });
-
-    it("closes app.bypass_rls once off", async () => {
+  describe("the setting app.bypass_rls", () => {
+    it("admits no row without a tenant context", async () => {
       const res = await withBypassAndTenant(appPool, null, (c) => c.query("SELECT id FROM tenants"));
       expect(res.rows).toEqual([]);
+      const regions = await withBypassAndTenant(widePool, null, (c) => c.query("SELECT slug FROM regions"));
+      expect(regions.rows).toEqual([]);
     });
   });
 
-  describe("the catalog after migration 032", () => {
-    const STRATUM_RLS_TABLES = [...APP_READ_TABLES, "api_keys", "tenant_domains", "webhooks", "regions", "stratum_security"];
+  describe("the catalog", () => {
+    const STRATUM_RLS_TABLES = [...APP_READ_TABLES, "api_keys", "tenant_domains", "webhooks", "regions"];
 
     it("enables and forces row-level security on every Stratum table", async () => {
       const res = await suPool.query<{ relname: string; on: boolean; forced: boolean }>(
@@ -430,7 +399,7 @@ describe(mode.title, () => {
       }
     });
 
-    it("admits app.bypass_rls in no policy except through stratum_legacy_bypass()", async () => {
+    it("reads app.bypass_rls in no policy", async () => {
       const res = await suPool.query<{ tablename: string; policyname: string; qual: string | null; with_check: string | null }>(
         `SELECT tablename, policyname, qual, with_check FROM pg_policies
           WHERE schemaname = 'public' AND tablename = ANY($1)`,
@@ -440,17 +409,14 @@ describe(mode.title, () => {
       for (const p of res.rows) {
         names.add(p.policyname);
         for (const expr of [p.qual, p.with_check]) {
-          expect({ policy: `${p.tablename}.${p.policyname}`, direct: /app\.bypass_rls/.test(expr ?? "") }).toEqual({
+          expect({ policy: `${p.tablename}.${p.policyname}`, direct: /bypass_rls|stratum_legacy_bypass/.test(expr ?? "") }).toEqual({
             policy: `${p.tablename}.${p.policyname}`,
             direct: false,
           });
         }
-        if (p.policyname === "tenant_isolation") {
-          expect(p.qual).toMatch(/^\(\( SELECT stratum_legacy_bypass\(\) AS stratum_legacy_bypass\) OR /);
-        }
       }
       expect([...names].sort()).toEqual(
-        ["stratum_control_plane", "stratum_legacy_bypass", "tenant_isolation", "tenant_subtree_read"].sort(),
+        ["stratum_control_plane", "tenant_isolation", "tenant_subtree_read"].sort(),
       );
     });
 
@@ -458,11 +424,10 @@ describe(mode.title, () => {
       const res = await suPool.query<{ proname: string; definer: boolean; owner: string; config: string[] | null }>(
         `SELECT p.proname, p.prosecdef AS definer, pg_get_userbyid(p.proowner) AS owner, p.proconfig AS config
            FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
-            AND p.proname IN ('stratum_subtree_tenant_ids', 'stratum_legacy_bypass',
-                              'refuse_tenant_parent_cycle', 'refuse_tenant_tree_column_change')`,
+            AND p.proname IN ('stratum_subtree_tenant_ids', 'refuse_tenant_parent_cycle', 'refuse_tenant_tree_column_change')`,
       );
       const byName = Object.fromEntries(res.rows.map((r) => [r.proname, r]));
-      for (const name of ["stratum_subtree_tenant_ids", "stratum_legacy_bypass", "refuse_tenant_parent_cycle"]) {
+      for (const name of ["stratum_subtree_tenant_ids", "refuse_tenant_parent_cycle"]) {
         expect(byName[name]).toMatchObject({ definer: true, owner: control });
       }
       expect(byName.refuse_tenant_tree_column_change).toMatchObject({ definer: false });
