@@ -135,8 +135,11 @@ describe("Stratum tables in two schemas", () => {
     await install("tenancy_b");
   }, 120_000);
 
-  it.each([["doctor"], ["generate", "api-key"]])("%s %s names the schemas and --schema", (...args) => {
-    const { code, out } = withAdmin(args.filter(Boolean));
+  it.each([
+    ["doctor", ["doctor"]],
+    ["generate api-key", ["generate", "api-key"]],
+  ])("%s names the schemas and --schema", (_command, args) => {
+    const { code, out } = withAdmin(args);
     expect(code).toBe(1);
     expect(out).toContain("tenancy, tenancy_b");
     expect(out).toContain("--schema");
