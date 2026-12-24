@@ -19,7 +19,7 @@ What it provides:
 - **Tenant hierarchy.** A tree of tenants stored in PostgreSQL with a materialized path in
   the text column `ancestry_path`, plus a denormalized `depth` column. `pg_advisory_xact_lock` guards
   create and move so concurrent writes cannot corrupt the tree. See
-  `packages/lib/src/migrations/baseline.sql` and
+  `packages/lib/src/baseline.sql` and
   `packages/lib/src/services/tenant-service.ts`.
   Note: no depth limit is enforced in `packages/lib` or `packages/core`, and
   `stratum doctor` only reports tree depth as a check (it flags depths above its own
