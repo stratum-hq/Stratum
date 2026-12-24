@@ -61,7 +61,7 @@ Metrics with no matching events are absent.
   a `BIGINT` column; a total beyond `Number.MAX_SAFE_INTEGER` would lose
   precision.
 
-## Schema (`usage_events`, migration 020)
+## Schema (`usage_events`)
 
 ```sql
 CREATE TABLE usage_events (
@@ -95,9 +95,9 @@ CREATE UNIQUE INDEX uq_usage_idempotency
 Two independent layers, matching the rest of the library:
 
 1. **Application.** `aggregateUsage` always filters `WHERE tenant_id = ?`.
-2. **Database (defense in depth).** `usage_events` is tenant-scoped, so
-   migration 020 gives it the same fail-closed row-level-security policy as
-   migration 019 (`ENABLE` + `FORCE` + `tenant_isolation`). Under a data-plane
+2. **Database (defense in depth).** `usage_events` is tenant-scoped, so the
+   schema gives it the same fail-closed row-level security as the other tenant
+   tables (`ENABLE` + `FORCE` + `tenant_isolation`). Under a data-plane
    tenant context, a query with no `WHERE` clause still sees only that tenant's
    rows, and a write stamped for another tenant is rejected. See
    [ADR-0001](adr/0001-postgres-rls-defense-in-depth.md).

@@ -8,13 +8,14 @@
  * Restrictive policies can only narrow access further, so they are not
  * required to filter, but they cannot stand in for a permissive policy.
  *
- * The expression rules live in `@stratum-hq/db-adapters` (the checker that
- * `createPolicy` uses), so the CLI and `createPolicy` accept the same forms:
- * the ones Stratum and its adapters generate, with the operands in either
- * order, with casts, inside an AND with other conditions, and the subtree
- * read in the USING clause of a SELECT policy. Anything else is reported as
- * not isolated with a reason, so an unusual but correct policy is a false
- * alarm, never a false all-clear.
+ * The expression rules live in `@stratum-hq/db-adapters`, and `createPolicy`
+ * uses the same ones: the forms Stratum and its adapters generate, with the
+ * operands in either order, with casts, inside an AND with other conditions,
+ * and the subtree read in the USING clause of a SELECT policy. Anything else
+ * is reported as not isolated with a reason, so an unusual but correct policy
+ * is a false alarm, never a false all-clear. `createPolicy` is stricter in one
+ * point: it also needs a policy named tenant_isolation to be permissive, for
+ * all commands and for PUBLIC.
  *
  * A policy that reads app.bypass_rls or calls stratum_legacy_bypass() is
  * refused in any position, because 2.0 has no legacy path.

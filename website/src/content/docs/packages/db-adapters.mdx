@@ -315,18 +315,21 @@ npm install @electric-sql/pglite
 ```
 
 ```typescript
-import { Stratum } from "@stratum-hq/lib";
+import { Stratum, bootstrapRolesSql } from "@stratum-hq/lib";
 import { withTenantContext } from "@stratum-hq/db-adapters";
 import { createPglitePool, createRestrictedPool } from "@stratum-hq/db-adapters/pglite";
 
 // In-memory database. Pass PGlite options, such as { dataDir: "idb://my-db" }, to keep data.
-const pool = await createPglitePool();
+const adminPool = await createPglitePool();
 // Row-level security applies only to a role that is not a superuser.
-const appPool = await createRestrictedPool(pool);
+const appPool = await createRestrictedPool(adminPool);
 
 // The library runs on the superuser pool, and appPool is the application login.
-const stratum = new Stratum({ adminPool: pool, pool: appPool, autoMigrate: true });
+const stratum = new Stratum({ adminPool, pool: appPool, autoMigrate: true });
 await stratum.initialize();
+
+// Limit the application role to reading the Stratum tables, as in production.
+await adminPool.query(bootstrapRolesSql({ appRole: "stratum_app" }));
 
 const acme = await stratum.createTenant({ name: "Acme", slug: "acme" });
 await withTenantContext(appPool, acme.id, (client) =>

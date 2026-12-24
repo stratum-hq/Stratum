@@ -41,9 +41,9 @@ function schemaFlag(flags: Record<string, string | boolean>): string {
  * connection's stratum.control_role setting, else the role this database's
  * stratum_control_plane policies already name, else stratum_control. This is
  * the order the migrations use. The policies are the ones on the tenants
- * table, of `schema` when it is given.
+ * table of `schema`, the Stratum schema.
  */
-export async function resolveControlRole(pool: pg.Pool, flag: string | undefined, schema?: string): Promise<string> {
+export async function resolveControlRole(pool: pg.Pool, flag: string | undefined, schema: string): Promise<string> {
   if (flag !== undefined) return flag;
   const res = await pinnedQuery<{ role: string | null }>(
     pool,
@@ -51,9 +51,9 @@ export async function resolveControlRole(pool: pg.Pool, flag: string | undefined
               NULLIF(current_setting('stratum.control_role', true), ''),
               (SELECT min(r::text) FROM pg_policies p, unnest(p.roles) r
                 WHERE p.tablename = 'tenants' AND p.policyname = 'stratum_control_plane' AND r::text <> 'public'
-                  AND ($1::text IS NULL OR p.schemaname = $1::text))
+                  AND p.schemaname = $1::text)
             ) AS role`,
-    [schema ?? null],
+    [schema],
   );
   return res.rows[0]?.role ?? STRATUM_CONTROL_ROLE;
 }
@@ -129,7 +129,7 @@ async function roles(flags: Record<string, string | boolean>): Promise<void> {
   const pool = await connectDb(flags);
   try {
     await refuseUnnamedMigratingLogin(pool, adminRole);
-    const controlRole = await resolveControlRole(pool, controlFlag);
+    const controlRole = await resolveControlRole(pool, controlFlag, schema);
     for (const [flag, role] of [["--admin-role", adminRole], ["--app-role", appRole]] as const) {
       if (role === undefined) continue;
       const exists = await pinnedQuery(pool, "SELECT 1 FROM pg_roles WHERE rolname = $1", [role]);

@@ -13,3 +13,4 @@ or `STRATUM_ALLOW_LEGACY_KEY_HASHES=true` for the control plane. The
 The server and the migration command of the control plane exit with code 1 and
 name `DATABASE_ADMIN_URL` when it is missing or empty. `npm run migrate` now
 runs the migrations: before, it did nothing.
+`GET /api/v1/health` always returns `admin_db`.

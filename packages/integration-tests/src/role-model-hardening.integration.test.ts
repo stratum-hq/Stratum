@@ -13,9 +13,9 @@ import { BASE_URL, ROLE_PREFIX, dropTestRole, scratchDatabase, urlFor } from "./
  * - the control-role opt-in counts only when the migrating session sets it;
  * - `stratum db roles --apply` runs only as a superuser or the named admin
  *   login;
- * - with adminPool and enforceRls, an application login that can create
- *   objects in the Stratum schema stops initialize(), also when the control
- *   role is not applied; without adminPool it is a warning;
+ * - with enforceRls, an application login that can create objects in the
+ *   Stratum schema stops initialize(), also when the control role is not
+ *   applied;
  * - applying the control role takes every Stratum function from its former
  *   owner;
  * - autoMigrate refuses an adminPool that logs in as the application login;

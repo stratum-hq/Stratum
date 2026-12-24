@@ -55,10 +55,16 @@ Checks:
 - PostgreSQL version (16+ required)
 - BYPASSRLS privilege (must be disabled for the application role)
 - Stratum schema tables (tenants, config_entries, etc.)
-- The role model: whether the control role is applied, and whether the login of `--database-url` is limited to the application's share (see [Hardening: separate admin and app roles](/guides/hardening-roles/)). With `--admin-database-url` (or `DATABASE_ADMIN_URL`), it also checks the admin login.
-- RLS status of the tables in the `public` schema, without the Stratum tables
+- The isolation and role checks of [`doctor`](#stratum-doctor): RLS and policies of the tenant tables, the Stratum policies, the integrity check of the Stratum schema, and the role model (see [Hardening: separate admin and app roles](/guides/hardening-roles/)). With `--admin-database-url` (or `DATABASE_ADMIN_URL`), it also checks the admin login
+- RLS status of the tables in the [checked schemas](#the-checked-schemas), without the Stratum tables
 
-If a check fails, `health` exits with code 1, as `doctor` does: for example a login with `BYPASSRLS`, or PostgreSQL older than 16. A warning, such as a missing Stratum schema or a table that needs migration, does not change the exit code. `health` needs no admin login, because it reads no Stratum table across tenants. See [Exit codes](#exit-codes).
+If a check fails, `health` exits with code 1, as `doctor` does: for example an unsafe application login, a missing Stratum schema, a changed Stratum policy, or PostgreSQL older than 16. A warning does not change the exit code. `health` needs no admin login, because it reads no Stratum table across tenants. Without one, it does not check the admin login, and a comparison that the application login cannot run is a warning. `health` does not run the data checks of `doctor` (orphaned tenants, parent cycles, API keys, tree depth) or the encryption key check. See [Exit codes](#exit-codes).
+
+On a 1.x database, `health` and `scan` exit with code 1 and name the [upgrade guide](/guides/v2-migration/).
+
+### The checked schemas
+
+`doctor`, `health` and `scan` check the tables in each schema on the search path of the `--database-url` login, in `public` and in the [Stratum schema](#the-stratum-schema), and print the names of the schemas. A table outside `public` has its schema in its name. The commands do not check other schemas, such as the tenant schemas of schema-per-tenant isolation.
 
 ### stratum doctor
 
@@ -77,15 +83,20 @@ Checks:
 - Database connectivity
 - PostgreSQL patch level: the server has the known row-level security fixes of its major version (see [Patched PostgreSQL versions](#patched-postgresql-versions))
 - Stratum schema tables, in the [Stratum schema](#the-stratum-schema)
-- RLS enabled and forced on every table with a `tenant_id` column, in the `public` schema and the Stratum schema
+- RLS enabled and forced on every table with a `tenant_id` column, in the [checked schemas](#the-checked-schemas)
 - RLS policies that filter by tenant, on the same tables
 - Legacy setting policies: no policy on a table of any schema reads `app.bypass_rls` or calls `stratum_legacy_bypass()`. `doctor` does not change such a policy
 - Control role: whether the control role is applied
-- Application login: the login of `--database-url` is not a superuser, has no `BYPASSRLS`, is not a member of the control role, and is not the admin login
-- App role: the login of `--database-url` owns no Stratum object or the schema, writes no Stratum table, and reads no credential table
+- App role: the login of `--database-url` is safe as the application login. It is the same definition that `initialize()` applies with `enforceRls: true`:
+  - it is not a superuser, has no `BYPASSRLS`, and cannot use a role that has one of them;
+  - it is not a member of the control role, and is not the admin login;
+  - it owns no Stratum object and not the Stratum schema, and cannot create objects in that schema;
+  - it writes no Stratum table or column, reads no credential table or column, and has no `TRIGGER` privilege on a Stratum table
 - Admin role: the login of `--admin-database-url` can act as the control plane
 - Stratum policies: how RLS and the policies of the Stratum tables differ from the canonical set of `@stratum-hq/lib` (`stratum db roles --apply` restores it)
-- Indexes on `tenant_id`, on the tables with that column in the `public` schema and the Stratum schema
+- Stratum schema integrity: the [integrity check](/guides/hardening-roles/#the-integrity-check) of `db roles`, which changes nothing
+- Indexes on `tenant_id`, on the tables with that column in the checked schemas
+- Legacy API key hashes: the number of active keys with a legacy hash (a warning, see [API key hashes](/guides/hardening-roles/#api-key-hashes))
 - Orphaned tenants: a parent that is missing or archived
 - Tenant parent cycles: tenants whose parent chain comes back to the same tenant
 - Stale API keys: not used for 90 days or more
@@ -98,14 +109,15 @@ Checks:
 `doctor` exits with code 1 when the setup does not work or does not isolate tenants:
 
 - the admin login is not a member of the control role, or `doctor` cannot check the role model;
-- the application login is a superuser, has `BYPASSRLS`, is a member of the control role, or is the same login as the admin login, or `doctor` cannot check it;
+- the application login is not safe, as the "App role" check defines it;
+- an object on a Stratum table is not from the Stratum migrations;
 - a policy on a Stratum table that is not from Stratum is permissive, applies to a role other than the control role, and does not filter by tenant;
 - a Stratum table has no forced row-level security, or a Stratum policy is missing or changed, or `doctor` cannot compare the policies;
 - a table with a `tenant_id` column has no forced row-level security, or no policy that filters by tenant;
 - a policy reads `app.bypass_rls` or calls `stratum_legacy_bypass()`;
 - another check fails, for example a tenant parent cycle or an encryption key that the library refuses.
 
-Any other policy on a Stratum table that is not from Stratum, such as a restrictive one, is a warning. So are rights of the application login that are wider than necessary. A warning does not change the exit code.
+Any other policy on a Stratum table that is not from Stratum, such as a restrictive one, is a warning. So are a control role that is a superuser or has `BYPASSRLS`, and other members of the control role. A warning does not change the exit code.
 
 The lists of tables come from `pg_catalog`, so they also hold a table that the login has no right on.
 
@@ -194,7 +206,7 @@ stratum scan --generate > migration.sql        # SQL to a file, report on the te
 stratum scan --exclude users,sessions --generate > migration.sql
 ```
 
-The report groups the tables of the `public` schema, and of no other schema, by what they lack: a `tenant_id` column, RLS, a policy that filters by tenant, or `FORCE ROW LEVEL SECURITY`. Stratum's own tables are left out.
+The report groups the tables of the [checked schemas](#the-checked-schemas) by what they lack: a `tenant_id` column, RLS, a policy that filters by tenant, or `FORCE ROW LEVEL SECURITY`. Stratum's own tables are left out.
 
 With `--generate` (or `-g`), the command writes only SQL to stdout and the report to stderr, so redirecting stdout gives a file that `psql -f migration.sql` runs. The SQL runs in one transaction. It adds a nullable `tenant_id` column (with a foreign key to `tenants(id)` when that table exists), enables and forces RLS, creates a `tenant_isolation` policy and an index on `tenant_id`. It does not touch a table whose existing policies do not filter by tenant; it lists those in a comment instead. New `tenant_id` columns start out `NULL`: backfill them, then set them `NOT NULL`, as the comment at the end of the file explains. Review the SQL before you run it.
 
