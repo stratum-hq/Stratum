@@ -201,7 +201,7 @@ describe("after stratum db roles --apply", () => {
 
   it("doctor without an admin connection reports its data checks as not run instead of a pass", () => {
     const { out } = runCli(["doctor", "--database-url", appUrl]);
-    expect(out).toContain("using the legacy app.bypass_rls path");
+    expect(out).toContain("trying the legacy app.bypass_rls path");
     expect(line(out, "Tree depth")).toMatch(/Could not query/);
     expect(line(out, "Tenant parent cycles")).toMatch(/Could not query/);
     expect(out).toContain("legacy app.bypass_rls path is closed");
