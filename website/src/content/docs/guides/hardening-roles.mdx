@@ -148,7 +148,7 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 
 `docker/init-db.sql`, `stratum scaffold docker` and projects from `@stratum-hq/create` use this setup. The creator is the bootstrap superuser, and your migrations connect to it with `DATABASE_SUPERUSER_URL`. Stratum's own login runs the Stratum migrations: `stratum_admin` in the Docker setups, `STRATUM_ADMIN_DATABASE_URL` in the projects. Never run the Stratum migrations as the creator. If they did run as the creator, `stratum db roles --apply --app-role <app login>` removes the privileges the application login received on the Stratum tables.
 
-The same `"$user"` entry works against the admin login when the application login has `CREATE` on the database: it could create a schema named after the admin login, which would then come first on the admin login's path. `stratum doctor` and `initialize()` warn about this. Set the admin login's path to the Stratum schema (`ALTER ROLE <admin login> IN DATABASE <database> SET search_path = <Stratum schema>;`), or do not grant the application login `CREATE ON DATABASE`.
+The default search path is `"$user", public`. This matters for the admin login when the application login has `CREATE` on the database: it could create a schema named after the admin login, which would then come first on the admin login's path. `stratum doctor` and `initialize()` warn about this. Set the admin login's path to the Stratum schema (`ALTER ROLE <admin login> IN DATABASE <database> SET search_path = <Stratum schema>;`), or do not grant the application login `CREATE ON DATABASE`.
 
 ### Managed PostgreSQL
 
