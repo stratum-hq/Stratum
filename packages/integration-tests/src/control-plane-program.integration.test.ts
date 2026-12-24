@@ -64,11 +64,11 @@ afterEach(async () => {
 
 describe("control-plane program without DATABASE_ADMIN_URL", () => {
   it.each([
-    ["server", SERVER, undefined],
-    ["server", SERVER, ""],
-    ["migration command", MIGRATE, undefined],
-    ["migration command", MIGRATE, ""],
-  ])("the %s exits with code 1 and one line when the variable is %j", async (_name, program, adminUrl) => {
+    ["server", undefined, SERVER],
+    ["server", "", SERVER],
+    ["migration command", undefined, MIGRATE],
+    ["migration command", "", MIGRATE],
+  ])("the %s exits with code 1 and one line when the variable is %j", async (_name, adminUrl, program) => {
     const running = run(program, {
       DATABASE_URL: `postgres://stratum_app:${PASSWORD}@127.0.0.1:1/stratum`,
       DATABASE_ADMIN_URL: adminUrl,
