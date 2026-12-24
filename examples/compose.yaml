@@ -1,0 +1,31 @@
+# PostgreSQL 16 with the two logins of Stratum, for local development only.
+# Start it with: docker compose up -d --wait
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: postgres_dev
+      POSTGRES_DB: app
+    ports:
+      - "127.0.0.1:5432:5432"
+    configs:
+      - source: logins
+        target: /docker-entrypoint-initdb.d/logins.sql
+    healthcheck:
+      # The server accepts TCP connections only after it has run logins.sql.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "app"]
+      interval: 1s
+      retries: 60
+
+configs:
+  logins:
+    content: |
+      -- The control role. Only its members read the rows of all tenants.
+      CREATE ROLE stratum_control NOLOGIN;
+      GRANT USAGE, CREATE ON SCHEMA public TO stratum_control;
+      -- The admin login, for Stratum only. It owns the Stratum tables.
+      CREATE ROLE stratum_admin LOGIN PASSWORD 'admin_dev';
+      GRANT stratum_control TO stratum_admin;
+      GRANT CREATE ON SCHEMA public TO stratum_admin;
+      -- The application login, for your own queries.
+      CREATE ROLE stratum_app LOGIN PASSWORD 'app_dev';

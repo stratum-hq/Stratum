@@ -30,7 +30,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "packages/*/package.json",
-        "packages/{core,lib,sdk,hono}/src/**",
+        "packages/{cli,core,create,lib,sdk,hono}/src/**",
+        "packages/*/README.md",
         "packages/integration-tests/pgbouncer/**",
         "examples/**",
         "scripts/**"

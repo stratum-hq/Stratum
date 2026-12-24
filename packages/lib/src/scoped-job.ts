@@ -29,7 +29,7 @@ export interface RunScopedJobOptions {
 
   /**
    * The read scope of the job's client. "subtree" also lets the job read the
-   * rows of every descendant of the tenant (migration 031). Writes stay
+   * rows of every descendant of the tenant (the subtree read scope). Writes stay
    * limited to the tenant. Default "exact".
    */
   scope?: TenantScope;

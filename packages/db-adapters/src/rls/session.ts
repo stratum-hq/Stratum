@@ -6,7 +6,7 @@ import { rollback } from "../transaction.js";
  *
  * - "exact": the rows of the tenant only. This is the default.
  * - "subtree": the rows of the tenant and of every descendant, through the
- *   tenant_subtree_read policies of migration 031. Writes stay limited to the
+ *   tenant_subtree_read policies of the Stratum schema. Writes stay limited to the
  *   exact tenant in both scopes, and so do reads of credential-bearing rows
  *   (api_keys, webhooks and sensitive config_entries).
  */

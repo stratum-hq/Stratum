@@ -65,7 +65,7 @@ if (!adminUrl) {
   throw new Error("DATABASE_ADMIN_URL must be set: Stratum connects with its own admin login.");
 }
 const adminPool = new Pool({ connectionString: adminUrl });
-export const stratum = new Stratum({ pool, adminPool, allowLegacyKeyHashes: false });`;
+export const stratum = new Stratum({ pool, adminPool });`;
 
 /** The handler of a generated module that closes the two pools. */
 const LIB_SHUTDOWN = `process.on("SIGTERM", () => Promise.all([pool.end(), adminPool.end()]));`;

@@ -65,7 +65,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     routerOptions: { maxParamLength: 254 },
   });
 
-  // The library runs on the admin login, as the control role of migration 032.
+  // The library runs on the admin login, as a member of the control role.
   const adminPool = getAdminPool();
   const stratum = new Stratum({
     pool: getPool(),

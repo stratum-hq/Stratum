@@ -30,7 +30,7 @@
  * applies to exactly the control role (default stratum_control): that role is
  * the library's own, and a session cannot join it by setting anything.
  *
- * It also recognises the subtree read of migration 031: the
+ * It also recognises the subtree read: the
  * stratum_subtree_tenant_ids() match ANDed with the app.tenant_scope =
  * 'subtree' check. That form counts only in the USING clause of a SELECT
  * policy. In any other policy, the same clause would let UPDATE or DELETE
@@ -55,15 +55,15 @@ export interface PolicyRow {
 const TENANT_SETTING = "app.current_tenant_id";
 /** The setting of the 1.x legacy path. No policy may read it. */
 const BYPASS_SETTING = "app.bypass_rls";
-/** The setting that opts a session in to the subtree read scope (migration 031). */
+/** The setting that opts a session in to the subtree read scope. */
 const SCOPE_SETTING = "app.tenant_scope";
-/** The function that returns the current tenant and its descendants (migration 031). */
+/** The function that returns the current tenant and its descendants. */
 const SUBTREE_FUNCTION = "stratum_subtree_tenant_ids";
 /** The function of the 1.x legacy path. No policy may call it. */
 const LEGACY_FUNCTION = "stratum_legacy_bypass";
-/** The policy of migration 032 that admits the control role. */
+/** The Stratum policy that admits the control role. */
 const CONTROL_POLICY = "stratum_control_plane";
-/** The default control role of migration 032. */
+/** The default control role. */
 export const DEFAULT_CONTROL_ROLE = "stratum_control";
 
 /**
@@ -178,7 +178,7 @@ const SCOPE_MATCH = new RegExp(
  * tenant_id = ANY ((SELECT stratum_subtree_tenant_ids())::uuid[]) after
  * normalize and flatten. PostgreSQL qualifies the function with its schema
  * when that schema is not on the search path of the reading session. Only the
- * schema that holds Stratum's tenants table, where migration 031 creates the
+ * schema that holds Stratum's tenants table, where the Stratum migrations create the
  * function, may qualify it: a function of the same name in another schema
  * could return any ids.
  */
@@ -213,7 +213,7 @@ function filtersByTenant(expr: string, subtree: RegExp | null): boolean {
   const conjuncts = splitTopLevel(e, "and");
   if (conjuncts.length > 1) {
     if (conjuncts.some((c) => filtersByTenant(c, subtree))) return true;
-    // The subtree read of migration 031: the descendants of the current
+    // The subtree read: the descendants of the current
     // tenant, only when the session opted in with app.tenant_scope.
     return (
       subtree !== null &&
@@ -271,7 +271,7 @@ export function permissivePolicyIssue(
 }
 
 /**
- * True for the stratum_control_plane policy of migration 032 when it is
+ * True for the stratum_control_plane policy when it is
  * permissive and applies to exactly `controlRole`. Only that role's members
  * can use it, whatever it admits.
  */
@@ -310,7 +310,7 @@ function tenantIsolationShapeIssue(p: PolicyRow): string | null {
  * @param functionSchema - The schema of Stratum's tenants table, the only
  *   schema that may qualify stratum_subtree_tenant_ids(). When it is
  *   undefined, only the unqualified function counts.
- * @param controlRole - The control role of migration 032. A policy named
+ * @param controlRole - The control role. A policy named
  *   stratum_control_plane that applies to exactly this role is accepted.
  */
 export function tablePolicyIssues(

@@ -53,7 +53,7 @@ console.log(key.plaintext_key); // shown once: store it now
 await Promise.all([pool.end(), adminPool.end()]);
 ```
 
-Run it after the server has started once, so the tables exist. Then send the key in the `X-API-Key` header, and create further keys and roles through `/api/v1/api-keys` and `/api/v1/roles`. `stratum generate api-key` from `@stratum-hq/cli` also creates a global key, but with the default `read` and `write` scopes, so it cannot manage keys.
+Run it after the server has started once, so the tables exist. Then send the key in the `X-API-Key` header, and create further keys and roles through `/api/v1/api-keys` and `/api/v1/roles`. `stratum generate api-key` from `@stratum-hq/cli`, with `DATABASE_ADMIN_URL` set, also creates a global key, but with the default `read` and `write` scopes, so it cannot manage keys.
 
 ## Configuration
 

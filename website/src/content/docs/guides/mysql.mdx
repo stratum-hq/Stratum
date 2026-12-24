@@ -45,6 +45,8 @@ Each tenant gets a dedicated MySQL database with its own connection pool. This i
 
 ## Getting started
 
+Stratum keeps its own tables in PostgreSQL, and needs two PostgreSQL logins there: an admin login for Stratum and an application login. The [quick start](/getting-started/quick-start/#1-start-postgresql) creates both with one command. The logins have no effect on MySQL.
+
 Install the package:
 
 ```bash
@@ -59,9 +61,10 @@ import { Pool } from "pg";
 import { Stratum } from "@stratum-hq/lib";
 import { MysqlSharedAdapter } from "@stratum-hq/mysql";
 
-// Control plane: always PostgreSQL
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const stratum = new Stratum({ pool, autoMigrate: true });
+// Control plane: always PostgreSQL, with two logins
+const adminPool = new Pool({ connectionString: process.env.DATABASE_ADMIN_URL }); // Stratum only
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });            // the application
+const stratum = new Stratum({ adminPool, pool, autoMigrate: true });
 await stratum.initialize();
 
 // MySQL adapter for application data

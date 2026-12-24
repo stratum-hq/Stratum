@@ -9,7 +9,8 @@ for billing or quota. It is intentionally small: two operations, one table.
 ```typescript
 import { Stratum } from "@stratum-hq/lib";
 
-const stratum = new Stratum({ pool });
+// adminPool: the admin login, for Stratum only. pool: the application login.
+const stratum = new Stratum({ adminPool, pool });
 
 // Record a usage event. quantity defaults to 1.
 await stratum.recordUsage(tenantId, { metric: "api.calls", quantity: 3 });

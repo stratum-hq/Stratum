@@ -33,31 +33,39 @@ npm install @stratum-hq/sdk
 
 ## Quick example
 
-```typescript
+Stratum uses two database logins. The admin login is for Stratum only, and your own queries use the application login. The [quick start](/getting-started/quick-start/) creates both with one command.
+
+```js
 import { Pool } from "pg";
 import { Stratum } from "@stratum-hq/lib";
 
+// The admin login: only Stratum uses it.
+const adminPool = new Pool({ connectionString: process.env.DATABASE_ADMIN_URL });
+// The application login: your queries use it, under row-level security.
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const stratum = new Stratum({ pool });
 
-// Create a root tenant
-const root = await stratum.createTenant({
-  name: "AcmeSec",
-  slug: "acmesec",
-  isolation_strategy: "SHARED_RLS",
-});
+// autoMigrate creates the Stratum tables on the first run.
+const stratum = new Stratum({ adminPool, pool, autoMigrate: true });
+await stratum.initialize();
 
-// Create a child tenant
-const msp = await stratum.createTenant({
-  name: "NorthStar MSP",
-  slug: "northstar_msp",
-  parent_id: root.id,
-});
+// Create a parent tenant and a child tenant. A second run finds both.
+const msp = await stratum.getTenantBySlug("northstar").catch(() =>
+  stratum.createTenant({ name: "NorthStar MSP", slug: "northstar" }),
+);
+const client = await stratum.getTenantBySlug("client_alpha").catch(() =>
+  stratum.createTenant({
+    name: "Client Alpha",
+    slug: "client_alpha",
+    parent_id: msp.id,
+  }),
+);
 
-// Config with inheritance
-await stratum.setConfig(root.id, "max_users", { value: 1000, locked: false });
-const config = await stratum.resolveConfig(msp.id);
-// { max_users: { value: 1000, inherited: true, source_tenant_id: root.id } }
+// Set a value on the parent. The child inherits it.
+await stratum.setConfig(msp.id, "max_seats", { value: 500 });
+const config = await stratum.resolveConfig(client.id);
+console.log(config.max_seats.value); // 500
+
+await Promise.all([pool.end(), adminPool.end()]);
 ```
 
 ## What Stratum includes

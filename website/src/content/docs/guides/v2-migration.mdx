@@ -17,7 +17,7 @@ This page describes the coming 2.0 release. Do not use it on a production databa
 
 1. Upgrade to the last 1.11 release of `@stratum-hq/lib` and run its `migrate()`. 2.0 migrates only a database that has each 1.11 migration.
 
-2. If Stratum and your application use one login, separate them now. Follow the [upgrade order](/guides/hardening-roles/#upgrade-order) of the hardening guide. In that order, running processes continue to work. Give every 1.11 process the option `adminPool`: such a process also continues to work during and after the 2.0 migration. A process without it, on a login that row-level security limits, cannot read or create tenants on the 2.0 schema.
+2. If Stratum and your application use one login, separate them now. Follow [Upgrade a 1.x database](/guides/hardening-roles/#upgrade-a-1x-database) in the hardening guide. In that order, running processes continue to work. Give every 1.11 process the option `adminPool`: such a process also continues to work during and after the 2.0 migration. A process without it, on a login that row-level security limits, cannot read or create tenants on the 2.0 schema.
 
 3. Run the readiness check of the 1.11 CLI with Node.js 22.12 or later, and correct what it reports:
 
@@ -26,7 +26,9 @@ This page describes the coming 2.0 release. Do not use it on a production databa
      --database-url "$DATABASE_URL" --admin-database-url "$DATABASE_ADMIN_URL"
    ```
 
-4. Make a backup of the database. 2.0 has no down migration.
+4. If `STRATUM_API_KEY_HMAC_SECRET` is set, rotate the API keys that have a legacy hash. In 2.0 they do not authenticate by default. See [API key hashes](/guides/hardening-roles/#api-key-hashes).
+
+5. Make a backup of the database. 2.0 has no down migration.
 
 </Steps>
 

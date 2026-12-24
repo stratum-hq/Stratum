@@ -17,19 +17,35 @@ Each example is self-contained. Install dependencies and run from inside its dir
 
 ## Prerequisites
 
-- Node.js 20+
-- PostgreSQL 16+
-- `DATABASE_URL` environment variable pointing to your database
+- Node.js 22.12 or later
+- PostgreSQL 16 or later, or Docker with Docker Compose 2.23.1 or later
 
-## Quick start
+## Two database logins
 
-Run the minimal quickstart (no HTTP server):
+Each example uses two logins. The admin login is for Stratum only: it creates the Stratum tables and reads them across tenants. The application login is for your own queries: row-level security applies to it.
+
+`compose.yaml` in this directory starts PostgreSQL and creates both logins:
 
 ```bash
 cd examples
-npm install   # if you have a root package.json, otherwise cd into the example
-DATABASE_URL=postgres://localhost/mydb npx tsx quickstart.ts
+docker compose up -d --wait
+export DATABASE_ADMIN_URL=postgres://stratum_admin:admin_dev@localhost:5432/app
+export DATABASE_URL=postgres://stratum_app:app_dev@localhost:5432/app
 ```
+
+For your own PostgreSQL, see [Set up the roles](https://docs.stratum-hq.org/guides/hardening-roles/#set-up-the-roles).
+
+## Quick start
+
+`quickstart.ts` and `flat-tenancy.ts` use the packages of this repository. Build them one time, then run a script from the root of the repository:
+
+```bash
+npm ci && npm run build
+npx tsx examples/quickstart.ts
+npx tsx examples/flat-tenancy.ts
+```
+
+You can run each script again.
 
 ## Installing dependencies for framework examples
 
@@ -48,7 +64,8 @@ All examples read the following variables:
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `DATABASE_URL` | PostgreSQL connection string | `postgres://localhost:5432/stratum_dev` |
+| `DATABASE_URL` | The application login | `postgres://localhost:5432/stratum_dev` in the Express and Hono examples |
+| `DATABASE_ADMIN_URL` | The admin login of Stratum | None |
 | `PORT` | HTTP listen port (framework examples) | `3000` |
 
 The `with-express`, `with-hono` and `with-nextjs` examples also read:
@@ -70,11 +87,11 @@ The `with-nextjs` example also reads:
 |----------|-------------|---------|
 | `ROOT_DOMAIN` | Base domain for subdomain tenant routing | `app.example.com` |
 
-The `with-better-auth` example needs these, with no default for `DATABASE_URL`:
+The `with-better-auth` example has its own `setup.sql`, and needs these:
 
 | Variable | Description |
 |----------|-------------|
-| `DATABASE_URL` | The application login |
+| `DATABASE_URL` | The application login, with no default |
 | `DATABASE_ADMIN_URL` | The admin login of Stratum |
 | `BETTER_AUTH_SECRET` | Signs the session cookie. Generate one with `openssl rand -hex 32`. |
 | `BETTER_AUTH_URL` | The public URL of the server |
