@@ -33,6 +33,12 @@ const FILES = [
   "src/tenant.ts",
   "src/main.ts",
 ];
+// Two connections make the requests share them. The shorter limits keep the test
+// fast, and keep the connect timeout below the transaction limit, as in the guide.
+const SHORTER = [
+  ["max: 10", "max: 2, connectionTimeoutMillis: 4_000"],
+  ["timeout: 30_000", "timeout: 6_000"],
+];
 
 /** Return the section `## Prisma 8` of the guide. */
 function recipe(): string {
@@ -113,17 +119,50 @@ seen.afterRollback = await connections();
 seen.statementError = await outcome(() => withTenant(A, (tx) => order(tx, B, "forged")));
 seen.afterError = await connections();
 
+// A second connection inside the callback: each of the two holds one and needs one more.
+let started = 0;
+let release;
+const bothStarted = new Promise((resolve) => { release = resolve; });
+const holdAndAskForMore = (more) => outcome(() => withTenant(A, async () => {
+  if (++started === 2) release();
+  await bothStarted;
+  await more();
+  return "got a second connection";
+}));
+const heldSince = Date.now();
+seen.exhausted = await Promise.all([
+  holdAndAskForMore(() => db.orm.public.Order.all()),
+  holdAndAskForMore(() => withTenant(A, (tx) => tx.orm.public.Order.all())),
+]);
+seen.waited = Date.now() - heldSince;
+seen.tooSlow = await outcome(() => withTenant(A, async (tx) => {
+  await order(tx, A, "too-slow");
+  await new Promise((resolve) => setTimeout(resolve, 7_000));
+}));
+seen.afterTimeout = await connections();
+seen.slowRows = (await withTenant(A, (tx) => tx.orm.public.Order.where({ product: "too-slow" }).all())).length;
+seen.rawSetting = await withTenant(A, async (tx) => {
+  await tx.query(tx.raw.sql\`SELECT set_config('app.current_tenant_id', \${B}, true)\`
+    .returnsRow({ set_config: "pg/text@1" }).build());
+  return (await tx.orm.public.Order.all()).map((o) => o.product);
+});
+
 seen.outerRead = await db.orm.public.Order.all();
 seen.outerCreate = await outcome(() => db.orm.public.Order.create({ tenantId: A, product: "outer" }));
 
-seen.parallel = await Promise.all(Array.from({ length: 40 }, (_, i) => {
-  const tenant = i % 2 ? B : A;
-  return withTenant(tenant, async (tx) => {
-    const [{ pid }] = await tx.query(settings());
-    const rows = await tx.orm.public.Order.all();
-    return { tenant, pid, owners: [...new Set(rows.map((o) => o.tenantId))] };
-  });
-}));
+const request = (tenant) => withTenant(tenant, async (tx) => {
+  const [{ pid }] = await tx.query(settings());
+  const rows = await tx.orm.public.Order.all();
+  return { tenant, pid, owners: [...new Set(rows.map((o) => o.tenantId))] };
+});
+const wave = (length, tenantOf) =>
+  Promise.all(Array.from({ length }, (_, i) => request(tenantOf(i))));
+// One wave of each tenant uses both connections, so each connection serves both.
+seen.parallel = [
+  ...(await wave(10, () => A)),
+  ...(await wave(10, () => B)),
+  ...(await wave(40, (i) => (i % 2 ? B : A))),
+];
 
 await db.close();
 console.log("SEEN " + JSON.stringify(seen));
@@ -136,7 +175,8 @@ import { withTenant } from "./tenant.ts";
 
 let called = false;
 const messages = [];
-for (const id of ["", "not-a-uuid", "0a0a0a0a-0000-4000-8000-00000000000a' OR true --"]) {
+const valid = "0a0a0a0a-0000-4000-8000-00000000000a";
+for (const id of ["", "not-a-uuid", valid + "' OR true --", [valid], undefined]) {
   try {
     await withTenant(id, async () => { called = true; });
     messages.push("no error");
@@ -156,7 +196,14 @@ function run(cmd: string, args: string[], databaseUrl = appUrl): string {
   const res = spawnSync(cmd, args, {
     cwd: dir,
     encoding: "utf8",
-    env: { ...process.env, DATABASE_URL: databaseUrl, DO_NOT_TRACK: "1" },
+    env: {
+      ...process.env,
+      PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH}`,
+      // For the `node` command of the guide. See `node` below.
+      NODE_OPTIONS: "--experimental-strip-types",
+      DATABASE_URL: databaseUrl,
+      DO_NOT_TRACK: "1",
+    },
   });
   if (res.status !== 0) {
     throw new Error(`${cmd} ${args.join(" ")} failed (${res.status})\n${res.stdout}\n${res.stderr}`);
@@ -164,9 +211,14 @@ function run(cmd: string, args: string[], databaseUrl = appUrl): string {
   return res.stdout;
 }
 
+/** Run a shell block of the guide, as a reader does. */
+function shell(script: string): string {
+  return run("bash", ["-e", "-c", script]);
+}
+
 // Node before 22.18 needs the flag to run TypeScript. A later Node accepts it.
 const node = (file: string, args: string[] = [], databaseUrl?: string): string =>
-  run(process.execPath, ["--experimental-strip-types", file, ...args], databaseUrl);
+  run(process.execPath, [file, ...args], databaseUrl);
 
 function result<T>(out: string): T {
   const line = out.split("\n").find((l) => l.startsWith("SEEN "));
@@ -217,14 +269,16 @@ describe("the Prisma 8 recipe of the Prisma guide", () => {
       run(command, [...args, "--no-audit", "--no-fund", "--ignore-scripts"]);
     }
     for (const file of FILES) {
-      // Two connections make the parallel requests share and reuse them.
-      const text = file === "src/prisma/db.ts" ? replaced(block(file), "max: 10", "max: 2") : block(file);
+      let text = block(file);
+      if (file === "src/prisma/db.ts") {
+        for (const [from, to] of SHORTER) text = replaced(text, from, to);
+      }
       fs.writeFileSync(path.join(dir, file), text);
     }
-    run("npx", ["prisma", "contract", "emit"]);
-    run("npx", ["tsc", "--noEmit"]);
-
-    mainOutput = node("src/main.ts", [TENANT_A]);
+    shell(block("Generate"));
+    const runBlock = replaced(block("Run"), /postgres:\/\/app_user:\S+/g, `'${appUrl}'`);
+    // The client writes its warning to stderr.
+    mainOutput = shell(`exec 2>&1\n${runBlock}`);
     await inDatabase((client) => client.query("TRUNCATE orders, order_lines"));
 
     fs.writeFileSync(path.join(dir, "src/check.ts"), CHECK);
@@ -247,6 +301,7 @@ describe("the Prisma 8 recipe of the Prisma guide", () => {
   it("runs the example program of the recipe", () => {
     expect(mainOutput).toContain("Widget");
     expect(mainOutput).toContain("W-1");
+    expect(mainOutput.match(/CONTRACT\.SIGNATURE_MISSING/g)).toHaveLength(1);
   });
 
   it("does not let tenant A read a row of tenant B", () => {
@@ -283,6 +338,23 @@ describe("the Prisma 8 recipe of the Prisma guide", () => {
     }
   });
 
+  it("fails when each connection of the pool is held by a callback that needs one more", () => {
+    // The first error frees a connection, so the other callback can still get it.
+    expect(seen.waited).toBeGreaterThanOrEqual(4_000);
+    expect(seen.exhausted).toContainEqual(expect.stringMatching(/connect/i));
+  });
+
+  it("rolls back a transaction that is longer than the time limit, and keeps no tenant", () => {
+    expect(seen.tooSlow).toMatch(/time(d )?out/i);
+    expect(seen.slowRows).toBe(0);
+    const rows = seen.afterTimeout as { tenant: string | null }[];
+    expect(rows.map((r) => r.tenant || null)).toEqual(Array(6).fill(null));
+  });
+
+  it("lets raw SQL on the transaction set another tenant, as the guide warns", () => {
+    expect(seen.rawSetting).toEqual(["b-order"]);
+  });
+
   it("returns no row and accepts no row without a tenant", () => {
     expect(seen.outerRead).toEqual([]);
     expect(seen.outerCreate).toBe("42501");
@@ -302,7 +374,7 @@ describe("the Prisma 8 recipe of the Prisma guide", () => {
     const closed = appUrl.replace(/@[^/]+\//, "@127.0.0.1:1/");
     expect(result(node("src/invalid.ts", [], closed))).toEqual({
       called: false,
-      messages: Array(3).fill("The tenant ID is not a UUID."),
+      messages: Array(5).fill("The tenant ID is not a UUID."),
     });
   });
 });
