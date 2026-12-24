@@ -388,3 +388,4 @@ Risks:
 - 2026-12-23: Epic 3 is built. The preconditions of the 2.0 migration have two more rows, the CLI of 2.0 has no readiness checks, and tenant schemas migrate one after the other.
 - 2026-12-23: Epic 4 is built. `stratum doctor` fails when the setup does not isolate tenants, the four checks use one definition of a safe application login (#746), `purgeTenant` reports an unknown tenant (#741), and the search of AC2 permits the code that compares a 1.x schema.
 - 2026-12-24: Epic 5 is built. Knex starts at 3.0.1, because 3.0.0 does not load. CI reads the peer rows from `scripts/peer-rows.json`. The ranges of `@stratum-hq/core` and `@stratum-hq/sdk` move to #696.
+- 2026-12-24: Epic 6 is built. The Prisma adapters have no peer range, and two of them need the option `driverAdapter`. The Prisma 8 recipe needs a newer Node.js than Stratum. `stratum init` and `stratum scaffold prisma` write Prisma 7 clients.
