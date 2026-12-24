@@ -40,7 +40,7 @@ Stratum's Prisma adapter is a thin wrapper that uses `prisma.$extends` with `$al
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { prismaWithTenant } from "@stratum-hq/db-adapters";
-import { PrismaClient } from "./generated/prisma/client";
+import { PrismaClient } from "./generated/prisma/client.js";
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
@@ -228,7 +228,7 @@ import jwt from "jsonwebtoken";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Stratum } from "@stratum-hq/lib";
 import { prismaWithTenant } from "@stratum-hq/db-adapters";
-import { PrismaClient } from "./generated/prisma/client";
+import { PrismaClient } from "./generated/prisma/client.js";
 
 const app = express();
 app.use(express.json());
