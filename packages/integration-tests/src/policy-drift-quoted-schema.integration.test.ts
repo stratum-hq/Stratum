@@ -19,7 +19,7 @@ beforeAll(async () => {
   const setup = new pg.Client({ connectionString: urlFor({ database: DB }) });
   await setup.connect();
   try {
-    await setup.query(`CREATE EXTENSION "uuid-ossp"; CREATE EXTENSION ltree; CREATE SCHEMA "${SCHEMA}"`);
+    await setup.query(`CREATE SCHEMA "${SCHEMA}"`);
   } finally {
     await setup.end();
   }

@@ -72,7 +72,6 @@ beforeAll(async () => {
   await su.query(`CREATE DATABASE "${DB}"`);
   suPool = new pg.Pool({ connectionString: suUrl, max: 2 });
   control = await controlRoleName(suPool);
-  await suPool.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS ltree`);
   await migrate({ pool: suPool, controlRole: control });
   await su.query(`GRANT "${control}" TO "${ADMIN}"`);
   await suPool.query(`GRANT CREATE ON DATABASE "${DB}" TO "${APP}"`);

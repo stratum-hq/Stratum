@@ -42,7 +42,7 @@ Tree queries use `ancestry_path`, a text column with a prefix index. It does not
 
 ## Search your own SQL for `ancestry_ltree`
 
-If a view, an index or a policy of yours uses the column, the migration fails and changes nothing. PostgreSQL does not record that the body of a function, or a query of your application, uses a column. Search for both before you migrate.
+If a view of yours, or a policy on another table, uses the column, the migration fails and changes nothing. An index of yours on the column is removed with the column. PostgreSQL does not record that the body of a function, or a query of your application, uses a column. Search for both before you migrate.
 
 Search the functions of the database:
 
@@ -53,7 +53,7 @@ SELECT n.nspname AS schema, p.proname AS function
  WHERE p.prosrc ILIKE '%ancestry_ltree%';
 ```
 
-The list includes the two Stratum functions that maintain the column. The migration removes them.
+The list includes functions of Stratum. The migration removes or replaces them, so check only your own.
 
 Search the source of your application, for example:
 
