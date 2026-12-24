@@ -37,8 +37,8 @@ function guideScript(title: string): string {
  * Run a script of the guide in `work`. The script resolves each package in
  * `modules`, a map from the package name to its directory.
  */
-async function runGuideScript(title: string, modules: Record<string, string>): Promise<void> {
-  const project = path.join(work, `project-${title}`);
+async function runGuideScript(title: string, modules: Record<string, string>, cwd = work): Promise<void> {
+  const project = fs.mkdtempSync(path.join(work, "project-"));
   for (const [name, target] of Object.entries(modules)) {
     const at = path.join(project, "node_modules", name);
     fs.mkdirSync(path.dirname(at), { recursive: true });
@@ -46,7 +46,7 @@ async function runGuideScript(title: string, modules: Record<string, string>): P
   }
   const script = path.join(project, title);
   fs.writeFileSync(script, guideScript(title));
-  await promisify(execFile)(process.execPath, [script], { cwd: work });
+  await promisify(execFile)(process.execPath, [script], { cwd });
 }
 
 /** The rows, roles, grants, policies and owners of a database, in a fixed order. */
@@ -148,11 +148,13 @@ describe("the PGlite steps of the migration guide", () => {
     fs.cpSync(dir1x, refused, { recursive: true });
     await expect(PGlite.create({ dataDir: refused })).rejects.toThrow("PGlite failed to initialize properly");
 
-    await runGuideScript("migrate-2.0.mjs", {
+    const current = {
       "@electric-sql/pglite": path.dirname(path.dirname(createRequire(import.meta.url).resolve("@electric-sql/pglite"))),
       "@stratum-hq/lib": path.join(ROOT, "packages/lib"),
       "@stratum-hq/db-adapters": path.join(ROOT, "packages/db-adapters"),
-    });
+    };
+    await runGuideScript("migrate-2.0.mjs", current);
+    await expect(runGuideScript("migrate-2.0.mjs", current)).rejects.toThrow("./data-2.0 exists");
 
     const dataDir = path.join(work, "data-2.0");
     const db = new PGlite({ dataDir, extensions: { ltree, uuid_ossp } });
@@ -179,12 +181,44 @@ describe("the PGlite steps of the migration guide", () => {
       { id: 3 },
     ]);
 
-    // The last part of the guide: after the drop, PGlite needs no extension.
-    await db.exec('DROP EXTENSION "ltree"; DROP EXTENSION "uuid-ossp";');
+    // The time zone that the guide sets stays after the reset of the session and in the next instance.
     await db.close();
+    const zone = "SELECT current_setting('TimeZone') AS zone";
+    const extensions = { ltree, uuid_ossp };
+    const zoned = await createPglitePool({ dataDir, extensions, postgresqlconf: "timezone = 'Europe/Berlin'" });
+    await zoned.query(zone);
+    expect((await zoned.query(zone)).rows).toEqual([{ zone: "Europe/Berlin" }]);
+    expect((await (await createRestrictedPool(zoned)).query(zone)).rows).toEqual([{ zone: "Europe/Berlin" }]);
+    await zoned.end();
+    const again = new PGlite({ dataDir, extensions });
+    expect((await again.query(zone)).rows).toEqual([{ zone: "Europe/Berlin" }]);
+
+    // The last part of the guide: after the drop, PGlite needs no extension.
+    await again.exec('DROP EXTENSION "ltree"; DROP EXTENSION "uuid-ossp";');
+    await again.close();
     const plain = new PGlite({ dataDir });
     const { rows } = await plain.query<{ name: string }>("SELECT name FROM tenants ORDER BY depth");
     expect(rows.map((r) => r.name)).toEqual(["Root", "Child", "Leaf"]);
     await plain.close();
+
+    // A view of the application on the removed column: migrate() refuses, and the
+    // third script of the guide continues without a new restore.
+    const withView = new PGlite1x({ dataDir: dir1x, extensions: extensions1x });
+    await withView.exec("CREATE VIEW tenant_paths AS SELECT id, ancestry_ltree FROM tenants");
+    await withView.close();
+    await runGuideScript("dump-1x.mjs", tools);
+    fs.rmSync(dataDir, { recursive: true });
+    await expect(runGuideScript("migrate-2.0.mjs", current)).rejects.toThrow(
+      /2\.0 migration changed nothing:[\s\S]*tenant_paths/,
+    );
+    await runGuideScript("fix-2.0.mjs", current);
+    const fixed = new PGlite({ dataDir, extensions });
+    expect((await fixed.query("SELECT 1 FROM _migrations WHERE name LIKE '100\\_%'")).rows).toHaveLength(1);
+    await fixed.close();
+
+    // Without ./data, the first script stops and makes no directory.
+    const empty = fs.mkdtempSync(path.join(work, "empty-"));
+    await expect(runGuideScript("dump-1x.mjs", tools, empty)).rejects.toThrow("is not a PGlite data directory");
+    expect(fs.readdirSync(empty)).toEqual([]);
   }, 300_000);
 });

@@ -114,7 +114,17 @@ A PGlite data directory of 1.x also contains the extensions `ltree` and `uuid-os
 
 PGlite 0.5 moved some extensions to their own packages, for example `vector` to `@electric-sql/pglite-pgvector`. If your directory uses such an extension, pass it in the first script from `@electric-sql/pglite` and in the second script from its new package. The `contrib` extensions, such as `ltree`, did not move.
 
-PGlite 0.4 takes the time zone of a session from the computer. PGlite 0.6 uses `UTC`. The stored values do not change. If your SQL depends on the local time zone, for example a cast from `timestamptz` to `date`, set it with `SET TimeZone`.
+PGlite 0.4 takes the time zone of a session from the computer. PGlite 0.6 uses `UTC`. The stored values do not change. A cast from `timestamptz` to `date` can then give a different day. `SET TimeZone` does not stay, because the pool of `createPglitePool` resets the session after each query. To keep a zone, pass the PGlite option `postgresqlconf`:
+
+```ts
+const pool = await createPglitePool({
+  dataDir: "./data-2.0",
+  extensions: { ltree, uuid_ossp },
+  postgresqlconf: "timezone = 'Europe/Berlin'",
+});
+```
+
+PGlite writes this line to the `postgresql.conf` file of the directory, so the zone stays.
 
 <Aside type="caution">
 Before you start, stop your application and make a copy of `./data`. The first script changes the directory. The copy is your way back to 1.x.
@@ -128,9 +138,10 @@ Before you start, stop your application and make a copy of `./data`. The first s
    npm install @electric-sql/pglite-tools@0.3.6
    ```
 
-2. Run this script. It runs the 1.11 migrations, applies the control role, turns off the legacy switch and writes the dump. PGlite has no database URL for `stratum db roles` and `stratum db lock`, so the script runs their SQL. A dump of one database has no roles, so the script writes each role and each role membership before the dump. It does not write role settings from `ALTER ROLE ... SET`.
+2. Run this script. It runs the 1.11 migrations, applies the control role, turns off the legacy switch and writes the dump. PGlite has no database URL for `stratum db roles` and `stratum db lock`, so the script runs their SQL. A dump of one database has no roles, so the script writes each role and each role membership before the dump. It does not write the password, the connection limit or the expiry date of a role, or its settings from `ALTER ROLE ... SET`.
 
    ```js title="dump-1x.mjs"
+   import { existsSync } from "node:fs";
    import { writeFile } from "node:fs/promises";
    import { PGlite } from "@electric-sql/pglite";
    import { ltree } from "@electric-sql/pglite/contrib/ltree";
@@ -139,6 +150,7 @@ Before you start, stop your application and make a copy of `./data`. The first s
    import { createPglitePool } from "@stratum-hq/db-adapters/pglite";
    import { bootstrapRolesSql, migrate } from "@stratum-hq/lib";
 
+   if (!existsSync("./data/PG_VERSION")) throw new Error("./data is not a PGlite data directory. No dump was written.");
    const db = await PGlite.create({ dataDir: "./data", extensions: { ltree, uuid_ossp } });
    await migrate({ pool: await createPglitePool(db) });
    await db.exec(bootstrapRolesSql());
@@ -178,9 +190,10 @@ Before you start, stop your application and make a copy of `./data`. The first s
    npm install @stratum-hq/lib@^2.0.0 @stratum-hq/db-adapters@^2.0.0 @electric-sql/pglite@^0.6.0
    ```
 
-4. Run this script. It restores the dump into the new directory `./data-2.0` and runs the 2.0 migration. If it fails, delete `./data-2.0` before you run it again.
+4. Run this script. It restores the dump into the new directory `./data-2.0` and runs the 2.0 migration. If the restore fails, delete `./data-2.0` before you run it again.
 
    ```js title="migrate-2.0.mjs"
+   import { existsSync } from "node:fs";
    import { readFile } from "node:fs/promises";
    import { PGlite } from "@electric-sql/pglite";
    import { ltree } from "@electric-sql/pglite/contrib/ltree";
@@ -188,12 +201,35 @@ Before you start, stop your application and make a copy of `./data`. The first s
    import { createPglitePool } from "@stratum-hq/db-adapters/pglite";
    import { migrate } from "@stratum-hq/lib";
 
+   if (existsSync("./data-2.0")) throw new Error("./data-2.0 exists. After a refusal of migrate(), run fix-2.0.mjs. If not, delete it.");
+   const dump = await readFile("stratum-1x.sql", "utf8");
    const db = await PGlite.create({ dataDir: "./data-2.0", extensions: { ltree, uuid_ossp } });
-   await db.exec(await readFile("stratum-1x.sql", "utf8"));
+   await db.exec(dump);
    // The dump empties the search path of the session.
    await db.exec("RESET search_path");
-   await migrate({ pool: await createPglitePool(db) });
-   await db.close();
+   try {
+     await migrate({ pool: await createPglitePool(db) });
+   } finally {
+     await db.close();
+   }
+   ```
+
+   If the error starts with `[stratum] The 2.0 migration changed nothing:`, the restore is complete. Do not delete `./data-2.0`. Change each object that the error names, then run the migration again with this script. Replace the statement with your own. This example removes a view that reads `ancestry_ltree`. Create such a view again on `ancestry_path`.
+
+   ```js title="fix-2.0.mjs"
+   import { PGlite } from "@electric-sql/pglite";
+   import { ltree } from "@electric-sql/pglite/contrib/ltree";
+   import { uuid_ossp } from "@electric-sql/pglite/contrib/uuid_ossp";
+   import { createPglitePool } from "@stratum-hq/db-adapters/pglite";
+   import { migrate } from "@stratum-hq/lib";
+
+   const db = await PGlite.create({ dataDir: "./data-2.0", extensions: { ltree, uuid_ossp } });
+   try {
+     await db.exec("DROP VIEW tenant_paths");
+     await migrate({ pool: await createPglitePool(db) });
+   } finally {
+     await db.close();
+   }
    ```
 
 5. Point your application at `./data-2.0`. Keep your encryption key and your API key secret: the rows did not change.
