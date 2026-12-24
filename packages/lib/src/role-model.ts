@@ -3,6 +3,7 @@ import type { StratumLogger } from "./logger.js";
 import { STRATUM_TABLES } from "./stratum-tables.js";
 import { STRATUM_CONTROL_ROLE, assertRoleName } from "./migration-sql.js";
 import { pinnedQuery, quoteIdentifier, schemaOfTable } from "./pinned-query.js";
+import { SERVER_VERSION_GUARD_SQL } from "./server-version.js";
 
 /**
  * The role model of the control role.
@@ -57,7 +58,7 @@ export const STRATUM_FUNCTIONS = [
  */
 export const STRATUM_FUNCTION_BODY_MD5: Readonly<Record<string, string>> = Object.freeze({
   update_updated_at_column: "301a884953d37769916294bb60562e05",
-  stratum_apply_control_role: "90f9e37815bfdb949c64c99bf0827eef",
+  stratum_apply_control_role: "608dcc9885444c029320e677bf636bb7",
 });
 
 /**
@@ -111,11 +112,13 @@ function sqlArray(names: readonly string[]): string {
  * superuser, or a role with CREATEROLE that owns the Stratum tables. It is
  * idempotent.
  *
+ * It first refuses a server that does not meet the server precondition.
+ *
  * - Creates the NOLOGIN control role when it does not exist, and lets it use
  *   and create objects in the schema (it owns the 032 helpers).
  * - With `adminRole`: makes the admin login a member of the control role
- *   (WITH INHERIT TRUE, SET TRUE on PostgreSQL 16 and later), and moves the
- *   Stratum tables and functions that `appRole` owns to it.
+ *   (WITH INHERIT TRUE, SET TRUE), and moves the Stratum tables and functions
+ *   that `appRole` owns to it.
  * - Applies the control role to the Stratum objects through
  *   stratum_apply_control_role(), when it exists. It needs a superuser or
  *   the owner of the Stratum tables.
@@ -143,6 +146,7 @@ export function bootstrapRolesSql(options: BootstrapRolesOptions = {}): string {
     `-- Stratum role model. Run as a superuser, or a role with CREATEROLE that owns the Stratum tables.`,
     `-- Only pg_catalog is on the search path while it runs; every Stratum object is named with its schema.`,
     `SET search_path = pg_catalog, pg_temp;`,
+    SERVER_VERSION_GUARD_SQL,
     integrityCheckSql(schema),
     `DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ${literal(control)}) THEN
@@ -157,13 +161,11 @@ REVOKE CREATE ON SCHEMA ${quote(schema)} FROM PUBLIC;`,
   if (options.adminRole !== undefined) {
     const admin = options.adminRole;
     parts.push(
+      // In a DO block: a server parses the whole query text before it runs the
+      // guard, and an older server cannot parse this GRANT.
       `-- The admin login (adminPool) is a member of the control role.
 DO $$ BEGIN
-  IF current_setting('server_version_num')::int >= 160000 THEN
-    EXECUTE 'GRANT ${quote(control)} TO ${quote(admin)} WITH INHERIT TRUE, SET TRUE';
-  ELSE
-    EXECUTE 'GRANT ${quote(control)} TO ${quote(admin)}';
-  END IF;
+  EXECUTE 'GRANT ${quote(control)} TO ${quote(admin)} WITH INHERIT TRUE, SET TRUE';
 END $$;`,
     );
     if (options.appRole !== undefined) {
@@ -448,14 +450,12 @@ async function adminRoleIssues(subject: RoleSubject, control: string): Promise<A
   const res = await pinnedQuery<{
     me: string;
     rolsuper: boolean;
-    pg16: boolean;
     exists: boolean;
     usage: boolean | null;
     elevated: boolean | null;
   }>(
     subject.pool,
     `SELECT r.rolname::text AS me, r.rolsuper,
-            current_setting('server_version_num')::int >= 160000 AS pg16,
             EXISTS (SELECT 1 FROM pg_roles c WHERE c.rolname = $1) AS exists,
             (SELECT pg_has_role(r.oid, c.oid, 'USAGE') FROM pg_roles c WHERE c.rolname = $1) AS usage,
             (SELECT c.rolsuper OR c.rolbypassrls FROM pg_roles c WHERE c.rolname = $1) AS elevated
@@ -478,7 +478,7 @@ async function adminRoleIssues(subject: RoleSubject, control: string): Promise<A
   if (!row.exists) return found([`the control role "${control}" does not exist; run the Stratum migrations`]);
   return found([
     `the admin role "${row.me}" is not a member of the control role "${control}" with INHERIT; run: ` +
-      `GRANT ${quote(control)} TO ${quoteIdentifier(row.me)}${row.pg16 ? " WITH INHERIT TRUE, SET TRUE" : ""};`,
+      `GRANT ${quote(control)} TO ${quoteIdentifier(row.me)} WITH INHERIT TRUE, SET TRUE;`,
   ]);
 }
 
@@ -496,7 +496,7 @@ export async function adminLoginIssues(pool: pg.Pool, controlRole: string): Prom
  * an error with enforceRls, and a failure of `stratum doctor` and `health`.
  *
  * Rights count for the login and for each role it can take with SET ROLE. A
- * membership of PostgreSQL 16 with SET FALSE, INHERIT FALSE and no ADMIN
+ * membership with SET FALSE, INHERIT FALSE and no ADMIN
  * OPTION passes on no attribute and no privilege. Membership in the control
  * role and ownership count for each membership, also for that one.
  *
@@ -537,13 +537,11 @@ async function appRoleIssues(
        SELECT oid, rolname, rolsuper, rolbypassrls, rolreplication FROM pg_roles
         WHERE rolname = COALESCE($5::text, current_user)
      ), reach AS (
-       -- The login, and each role whose rights it can take. Before
-       -- PostgreSQL 16 every membership permits SET ROLE.
+       -- The login, and each role whose rights it can take.
        SELECT x.oid, x.rolname::text AS name, x.rolsuper OR x.rolbypassrls AS elevated, x.rolreplication
          FROM pg_roles x, r
         WHERE x.oid = r.oid
-           OR pg_has_role(r.oid, x.oid, CASE WHEN current_setting('server_version_num')::int >= 160000
-                                              THEN 'SET' ELSE 'MEMBER' END)
+           OR pg_has_role(r.oid, x.oid, 'SET')
            OR pg_has_role(r.oid, x.oid, 'MEMBER WITH ADMIN OPTION')
      )
      SELECT r.rolname::text AS me, r.rolsuper, r.rolbypassrls, r.rolreplication,

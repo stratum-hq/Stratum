@@ -1,5 +1,4 @@
 import type { Context, Next, MiddlewareHandler } from "hono";
-import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { controlPlaneErrorResponse, runWithTenantContext, tenantErrorResponse } from "@stratum-hq/sdk";
 import type { ResolvedTenantContext } from "@stratum-hq/core";
 import { IsolationStrategy } from "@stratum-hq/core";
@@ -120,7 +119,9 @@ export function stratumMiddleware(
     } catch (err) {
       const response = tenantErrorResponse(err, tenantId) ?? controlPlaneErrorResponse(err);
       if (!response) throw err;
-      return c.json(response.body, response.status as ContentfulStatusCode);
+      // The statuses of the two helpers. The status types of Hono differ between
+      // the versions of the peer range, and literal types fit each of them.
+      return c.json(response.body, response.status as 403 | 404 | 410 | 500 | 504);
     }
 
     return runWithTenantContext(ctx, () => next());

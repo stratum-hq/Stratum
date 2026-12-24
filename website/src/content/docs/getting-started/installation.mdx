@@ -7,7 +7,7 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 
 ## Prerequisites
 
-- **Node.js** >= 20
+- **Node.js** >= 22.12
 - **PostgreSQL** 16+. Stratum's own tables live here even when your application data is in MongoDB or MySQL. Stratum needs no PostgreSQL extension, and no superuser for one.
 - **npm** >= 10
 - **MongoDB** 6.0+, only for `@stratum-hq/mongodb`. Its `watchDeletes` option needs a replica set or a sharded cluster; see [MongoDB](/guides/mongodb/#change-streams-and-delete-events).
@@ -61,7 +61,7 @@ npm install @stratum-hq/nestjs
 npm install @stratum-hq/hono
 
 # MongoDB tenant isolation (shared collection, collection or database per tenant)
-npm install @stratum-hq/mongodb mongodb
+npm install @stratum-hq/mongodb mongodb@7
 
 # MySQL tenant isolation (shared table, table or database per tenant)
 npm install @stratum-hq/mysql mysql2

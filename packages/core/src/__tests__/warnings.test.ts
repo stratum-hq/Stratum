@@ -66,7 +66,10 @@ describe("warnUnsupportedNode", () => {
     warnUnsupportedNode();
     warnUnsupportedNode();
     expect(emitWarning).toHaveBeenCalledOnce();
-    expect(emitWarning.mock.calls[0][1]).toEqual({ type: "DeprecationWarning", code: "STRATUM_NODE_VERSION" });
+    expect(emitWarning.mock.calls[0][1]).toEqual({ type: "Warning", code: "STRATUM_NODE_VERSION" });
+    expect(emitWarning.mock.calls[0][0]).toBe(
+      `Node.js ${version} is not supported. Stratum requires Node.js 22.12 or later.`,
+    );
   });
 
   it.each(["22.12.0", "23.0.0", "24.1.0"])("does not warn on Node.js %s", (version) => {

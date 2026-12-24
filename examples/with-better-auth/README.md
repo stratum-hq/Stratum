@@ -9,7 +9,7 @@ explains the code and shows the requests to try.
 
 ## Run
 
-You need Node.js 20.19 or later and an empty PostgreSQL database.
+You need Node.js 22.12 or later and an empty PostgreSQL database.
 
 ```bash
 npm install

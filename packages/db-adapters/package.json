@@ -59,8 +59,8 @@
     "pg-connection-string": "^2.6.0"
   },
   "peerDependencies": {
-    "@electric-sql/pglite": "^0.4.2",
-    "drizzle-orm": ">=0.29.0"
+    "@electric-sql/pglite": "^0.6.0",
+    "drizzle-orm": ">=0.45.2 <1.0.0"
   },
   "peerDependenciesMeta": {
     "@electric-sql/pglite": {
@@ -71,7 +71,7 @@
     }
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.4.6",
+    "@electric-sql/pglite": "^0.6.0",
     "@prisma/client": "^5.10.0",
     "@types/pg": "^8.11.0",
     "drizzle-orm": "^0.45.3",
@@ -83,7 +83,7 @@
   "homepage": "https://docs.stratum-hq.org/packages/db-adapters/",
   "bugs": "https://github.com/stratum-hq/Stratum/issues",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.12.0"
   },
   "repository": {
     "type": "git",

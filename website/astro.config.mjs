@@ -46,9 +46,6 @@ export default defineConfig({
     resolve: {
       // The PGlite adapter lives in packages/, so its import of PGlite would
       // otherwise resolve from the repository root instead of this site.
-      // package.json pins PGlite 0.4.2: later 0.4.x releases read
-      // process.exitCode behind a globalThis.process?.env check, and the
-      // Vite client build replaces that check with {}, so they fail in a browser.
       dedupe: ["@electric-sql/pglite"],
     },
     // PGlite loads its WebAssembly relative to its own module, which breaks

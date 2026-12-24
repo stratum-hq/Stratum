@@ -83,6 +83,8 @@ await adapter.closeAll();
 
 ### TypeORM Subscriber
 
+TypeORM 1.x requires Node.js `^20.19.0 || ^22.13.0 || >=24.11.0`, so use this helper on Node.js 22.13 or a later 22 release, or on Node.js 24.11 or later.
+
 ```typescript
 import { registerStratumSubscriber } from "@stratum-hq/mysql";
 

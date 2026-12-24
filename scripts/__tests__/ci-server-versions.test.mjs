@@ -39,6 +39,13 @@ it("runs each MongoDB server of the integration jobs on MongoDB 8", () => {
   expect(images(mongoIntegration, "mongo")).toEqual(["8", "8"]);
 });
 
+it("starts MongoDB 8 for the peer rows, in each Docker Compose file and in the generated projects", () => {
+  expect(images(workflow("peer-ranges.yml"), "mongo")).toEqual(["8"]);
+  for (const path of ["docker-compose.yml", "packages/create/src/generators/docker-compose.ts"]) {
+    expect(images(readFileSync(join(ROOT, path), "utf8"), "mongo"), path).toEqual(["8"]);
+  }
+});
+
 it("runs the integration suite of @stratum-hq/mysql against the MySQL service, in one job of the matrix", () => {
   const step = integration.split(/^ {6}- /m).find((text) => text.includes("--filter=@stratum-hq/mysql"));
   expect(step).toMatch(/^ {8}if: matrix\.postgres == '16'$/m);

@@ -158,7 +158,7 @@ describe("createPresetProject", () => {
     expect(fs.existsSync(path.join(projectDir, "init.sql"))).toBe(false);
 
     const docker = fs.readFileSync(path.join(projectDir, "docker-compose.yml"), "utf8");
-    expect(docker).toContain("mongo:7");
+    expect(docker).toContain("mongo:8");
 
     const pkg = JSON.parse(fs.readFileSync(path.join(projectDir, "package.json"), "utf8"));
     expect(pkg.dependencies["mongoose"]).toBeDefined();
@@ -222,8 +222,8 @@ describe("createPresetProject", () => {
     expect(pkg.dependencies["next"]).toBe("^16.4.5");
     expect(pkg.dependencies["react"]).toBe("^19.2.0");
     expect(pkg.dependencies["react-dom"]).toBe("^19.2.0");
-    // The Prisma 7 floor, which is later than the Next.js 16 floor of 20.9.
-    expect(pkg.engines.node).toBe("^20.19.0 || ^22.12.0 || >=24.0.0");
+    // The range of the Prisma presets leaves out Node.js 23.
+    expect(pkg.engines.node).toBe("^22.12.0 || >=24.0.0");
     expect(pkg.scripts.dev).toBe("next dev");
   });
 
