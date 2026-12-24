@@ -166,8 +166,8 @@ export async function crossTenantRunner(
   }
   log.warn(
     adminPool
-      ? "The admin login is not a member of the control role; using the legacy app.bypass_rls path."
-      : "No --admin-database-url (DATABASE_ADMIN_URL); using the legacy app.bypass_rls path, which 2.0 removes.",
+      ? "The admin login is not a member of the control role; trying the legacy app.bypass_rls path, which only a 1.x schema has."
+      : "No --admin-database-url (DATABASE_ADMIN_URL); trying the legacy app.bypass_rls path, which only a 1.x schema has.",
   );
   return (fn) => withRlsBypass(adminPool ?? pool, fn);
 }

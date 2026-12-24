@@ -96,8 +96,8 @@ export interface StratumOptions {
    */
   pool: pg.Pool;
   /**
-   * The library's own pool: a login that is a member of the control role
-   * Every library query and autoMigrate run on it. Optional
+   * The library's own pool: a login that is a member of the control
+   * role. Every library query and autoMigrate run on it. Optional
    * in 1.x, with a deprecation warning when absent; required in 2.0.
    */
   adminPool?: pg.Pool;
