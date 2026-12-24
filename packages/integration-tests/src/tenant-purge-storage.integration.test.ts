@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import pg from "pg";
+import { randomUUID } from "node:crypto";
 import { Stratum } from "@stratum-hq/lib";
 import {
   createSchema,
@@ -153,5 +154,43 @@ describe("purge removes isolated storage (integration)", () => {
     await withConn(async (c) => expect(await schemaExists(c, slug)).toBe(true));
     const left = await getPool().query("SELECT 1 FROM tenants WHERE id = $1", [t.id]);
     expect(left.rows).toHaveLength(0);
+  });
+
+  it("purges a database tenant again after a first try that dropped the database and stopped", async () => {
+    const victim = await databaseTenant();
+    await withProvisioningConn((c) => dropDatabase(c, victim.slug));
+
+    await stratum.purgeTenant(victim.id);
+
+    const left = await getPool().query("SELECT 1 FROM tenants WHERE id = $1", [victim.id]);
+    expect(left.rows).toHaveLength(0);
+  });
+
+  it("throws TenantNotFoundError for an ID that is not in the database, and changes nothing", async () => {
+    const other = await databaseTenant();
+    const before = await getPool().query("SELECT count(*)::int AS n FROM audit_logs");
+
+    await expect(
+      stratum.purgeTenant(randomUUID(), { actor_id: "test", actor_type: "system" }),
+    ).rejects.toMatchObject({ code: "TENANT_NOT_FOUND" });
+
+    const after = await getPool().query("SELECT count(*)::int AS n FROM audit_logs");
+    expect(after.rows).toEqual(before.rows);
+    const tenants = await getPool().query("SELECT id FROM tenants");
+    expect(tenants.rows.map((r) => r.id)).toEqual([other.id]);
+    await withConn(async (c) => expect(await databaseExists(c, other.slug)).toBe(true));
+  });
+
+  it("keeps the audit entry of a purge when a second purge finds no tenant", async () => {
+    const t = await schemaTenant();
+    const actor = { actor_id: "test", actor_type: "system" } as const;
+    await stratum.purgeTenant(t.id, actor);
+
+    await expect(stratum.purgeTenant(t.id, actor)).rejects.toMatchObject({ code: "TENANT_NOT_FOUND" });
+
+    const entries = await getPool().query("SELECT action FROM audit_logs WHERE resource_id = $1", [t.id]);
+    expect(entries.rows).toEqual([{ action: "tenant.purged" }]);
+    const events = await getPool().query("SELECT 1 FROM webhook_events WHERE tenant_id = $1", [t.id]);
+    expect(events.rows).toHaveLength(0);
   });
 });

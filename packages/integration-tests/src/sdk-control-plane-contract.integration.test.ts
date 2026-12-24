@@ -212,6 +212,11 @@ describe("SDK against the real control plane (integration)", () => {
       expect((await stratum.getTenant(childId, true)).status).toBe("archived");
     });
 
+    it("maps a purge of a tenant that does not exist to TenantNotFoundError", async () => {
+      const client = await operatorClient();
+      await expect(client.purgeTenant("00000000-0000-4000-8000-000000000000")).rejects.toBeInstanceOf(TenantNotFoundError);
+    });
+
     it("purges a tenant through purgeTenant", async () => {
       const client = await operatorClient();
       await client.purgeTenant(childId);
