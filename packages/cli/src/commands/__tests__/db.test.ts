@@ -42,6 +42,14 @@ describe("stratum db", () => {
     expect(firstLines.every((l) => l.startsWith("--"))).toBe(true);
   });
 
+  it("db roles prints all statements in one transaction", async () => {
+    await db(["roles"], { "admin-role": "acme_admin", "app-role": "acme_app", "grant-references": true });
+    const statements = output().split("\n").filter((l) => l !== "" && !l.startsWith("--"));
+    expect(statements[0]).toBe("BEGIN;");
+    expect(statements.at(-1)).toBe("COMMIT;");
+    expect(statements.filter((l) => l === "BEGIN;" || l === "COMMIT;")).toHaveLength(2);
+  });
+
   it("db roles tells a login that is not a superuser to name itself with --admin-role", async () => {
     await db(["roles"], {});
     const header = output().split("\n").filter((l) => l.startsWith("--"));

@@ -28,7 +28,10 @@ function matches(pattern, allowed) {
     .flatMap((file) =>
       readFileSync(join(ROOT, file), "utf8")
         .split("\n")
-        .flatMap((line, i) => (pattern.test(line) ? [`${relative(".", file)}:${i + 1}: ${line.trim()}`] : [])),
+        // 160_000 is the same number as 160000.
+        .flatMap((line, i) =>
+          pattern.test(line.replace(/(\d)_(?=\d)/g, "$1")) ? [`${relative(".", file)}:${i + 1}: ${line.trim()}`] : [],
+        ),
     );
 }
 
@@ -43,9 +46,16 @@ it("has no server_version_num of 16 or earlier outside the precondition and the 
   expect(matches(/\b(9\d{4}|1[0-6]\d{4})\b/, [PRECONDITION, PATCHED])).toEqual([]);
 });
 
-it("has no comparison of a major server version with 16 or earlier", () => {
+it("has no comparison of a major server version with 16 or earlier, except the one of health and doctor", () => {
   // The Next.js template compares the version of Next.js.
-  expect(matches(/\bmajor\w*\s*(<|>)=?\s*(9|1[0-6])\b/, ["packages/cli/src/utils/nextjs-middleware-template.ts"])).toEqual([]);
+  const template = ["packages/cli/src/utils/nextjs-middleware-template.ts"];
+  const found = [
+    ...matches(/major\w*\s*(<|>)=?\s*(9|1[0-6])\b/i, template),
+    ...matches(/\b(9|1[0-6])\s*(<|>)=?\s*\w*major/i, template),
+  ];
+  expect(found.map((match) => match.replace(/:\d+:/, ":"))).toEqual([
+    "packages/cli/src/utils/server-version.ts: if (major >= 16) return null;",
+  ]);
 });
 
 it("has no text about the behavior of a server before PostgreSQL 16", () => {

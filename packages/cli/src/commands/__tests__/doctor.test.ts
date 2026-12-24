@@ -60,7 +60,7 @@ const STRATUM_TABLES = [
  * which Stratum tables the schema check finds, and `maxDepth` is the deepest
  * active tenant. Everything else reports a clean, healthy database.
  */
-function makeFakePool(schemaTables: string[], maxDepth = 3, versionNum = 170012, schema1x = false) {
+function makeFakePool(schemaTables: string[], maxDepth = 3, versionNum = 170012, schema1x = false, version = "16.9") {
   const pool = {
     query: vi.fn((sql: string) => {
       if (sql.includes("ancestry_ltree")) {
@@ -70,7 +70,7 @@ function makeFakePool(schemaTables: string[], maxDepth = 3, versionNum = 170012,
         return Promise.resolve({ rows: [{ server_version_num: String(versionNum) }] });
       }
       if (sql.includes("SHOW server_version")) {
-        return Promise.resolve({ rows: [{ server_version: "16.9" }] });
+        return Promise.resolve({ rows: [{ server_version: version }] });
       }
       if (sql.includes("pg_tables") && sql.includes("ANY($1)")) {
         return Promise.resolve({ rows: schemaTables.map((t) => ({ tablename: t })) });
@@ -189,6 +189,31 @@ describe("doctor", () => {
       expect(errorSpy.mock.calls.flat().join("\n")).toContain(COMMAND);
       expect(logSpy.mock.calls.flat().join("\n")).not.toContain("Schema tables");
       expect(pool.end).toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+  });
+
+  describe("a server older than PostgreSQL 16", () => {
+    it("fails with the version and reads no schema", async () => {
+      const pool = makeFakePool([], 3, 150006, false, "15.6");
+      (connectDb as Mock).mockResolvedValue(pool);
+
+      await expect(doctor({})).rejects.toMatchObject({ code: 1 });
+
+      expect(output()).toContain("PostgreSQL 15.6 (16+ required)");
+      expect(output()).toContain("0 passed, 1 failed");
+      expect(output()).not.toContain("Schema tables");
+      expect(requireAdminDb).not.toHaveBeenCalled();
+      expect(pool.end).toHaveBeenCalled();
+    });
+
+    it("still names the command of the 0.12 CLI on a 1.x schema", async () => {
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES, 3, 150006, true, "15.6"));
+
+      await expect(doctor({})).rejects.toMatchObject({ code: 1 });
+
+      expect(errorSpy.mock.calls.flat().join("\n")).toContain("npx @stratum-hq/cli@0.12 doctor --target 2.0");
       errorSpy.mockRestore();
     });
   });
