@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { BaseAdapter } from "../base-adapter.js";
 import pg from "pg";
+import { assertExtends } from "./prisma-driver-adapter.js";
 
 // Minimal interface for Prisma client operations used here.
 // Using a structural type avoids a hard runtime dependency on @prisma/client.
@@ -46,6 +47,7 @@ export class PrismaAdapter extends BaseAdapter {
   }
 
   withTenant<C extends PrismaClientLike>(prisma: C, contextFn: () => string): C {
+    assertExtends(prisma);
     const requireTenantId = (): string => {
       const tenantId = contextFn();
       if (!tenantId) {

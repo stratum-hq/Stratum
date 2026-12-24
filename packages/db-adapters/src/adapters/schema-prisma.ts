@@ -1,8 +1,8 @@
 import { validateSlug } from "@stratum-hq/core";
 import { tenantSchemaName } from "../schema/manager.js";
 import {
-  newDatasourceClient,
-  type PrismaDatasourceClientClass,
+  assertClientClass,
+  newPrismaClient,
   type PrismaDriverAdapterClientClass,
   type PrismaDriverAdapterOptions,
 } from "./prisma-driver-adapter.js";
@@ -22,15 +22,10 @@ interface PrismaClientLike {
  * gets its own Prisma client whose connection settings name the tenant's
  * schema. Clients are cached per tenant slug, least recently used first out.
  *
- * Prisma 5 and 6 read the schema from the `schema` parameter of the datasource URL:
- *   const adapter = new SchemaPrismaAdapter(PrismaClient, baseUrl);
- *
- * Prisma 7 has no datasource URL option and ignores a `schema` URL parameter.
- * Give the driver adapter class, and the adapter passes it the tenant's schema:
+ * Give the Prisma 7 client class and the driver adapter class. The adapter
+ * passes the tenant's schema to the driver adapter:
  *   import { PrismaPg } from '@prisma/adapter-pg';
  *   const adapter = new SchemaPrismaAdapter(PrismaClient, baseUrl, { driverAdapter: PrismaPg });
- *
- * Then, with either form:
  *   const prisma = adapter.getClient('acme_corp');
  *   const rows = await prisma.someModel.findMany();
  */
@@ -39,34 +34,19 @@ export class SchemaPrismaAdapter<C extends PrismaClientLike = PrismaClientLike, 
   private readonly maxClients: number;
   private readonly createClient: (schemaName: string) => C;
 
-  constructor(PrismaClient: PrismaDatasourceClientClass<C>, baseDatasourceUrl: string, maxClients?: number);
   constructor(
     PrismaClient: PrismaDriverAdapterClientClass<C, A>,
     baseDatasourceUrl: string,
     options: PrismaDriverAdapterOptions<A>,
-  );
-  constructor(
-    PrismaClient: PrismaDatasourceClientClass<C> | PrismaDriverAdapterClientClass<C, A>,
-    baseDatasourceUrl: string,
-    maxClientsOrOptions: number | PrismaDriverAdapterOptions<A> = 50,
   ) {
-    if (typeof maxClientsOrOptions === "number") {
-      const Client = PrismaClient as PrismaDatasourceClientClass<C>;
-      this.maxClients = maxClientsOrOptions;
-      this.createClient = (schemaName) => {
-        const url = new URL(baseDatasourceUrl);
-        url.searchParams.set("schema", schemaName);
-        return newDatasourceClient(Client, url.toString());
-      };
-    } else {
-      const Client = PrismaClient as PrismaDriverAdapterClientClass<C, A>;
-      const { driverAdapter: DriverAdapter, maxClients = 50 } = maxClientsOrOptions;
-      this.maxClients = maxClients;
-      this.createClient = (schemaName) =>
-        new Client({
-          adapter: new DriverAdapter({ connectionString: baseDatasourceUrl }, { schema: schemaName }),
-        });
-    }
+    assertClientClass("SchemaPrismaAdapter", PrismaClient, options);
+    const { driverAdapter: DriverAdapter, maxClients = 50 } = options;
+    this.maxClients = maxClients;
+    this.createClient = (schemaName) =>
+      newPrismaClient(
+        PrismaClient,
+        new DriverAdapter({ connectionString: baseDatasourceUrl }, { schema: schemaName }),
+      );
   }
 
   /** Returns a Prisma client bound to the tenant's schema. */

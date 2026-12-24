@@ -37,17 +37,22 @@ This breaks in several ways:
 Stratum's Prisma adapter is a thin wrapper that uses `prisma.$extends` with `$allOperations` to wrap every query in a transaction. Before the query executes, it calls `set_config('app.current_tenant_id', tenantId, true)` to set the tenant context. PostgreSQL RLS policies handle the rest.
 
 ```typescript
-import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { prismaWithTenant } from "@stratum-hq/db-adapters";
+import { PrismaClient } from "./generated/prisma/client.js";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+});
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 // All queries through tenantPrisma are automatically scoped by RLS
 const tenantPrisma = prismaWithTenant(prisma, () => currentTenantId, pool);
 const orders = await tenantPrisma.order.findMany(); // Only this tenant's orders
 ```
+
+The adapter supports Prisma 7. A client without `$extends` gets an error before any query. For Prisma 8, use the [recipe](#prisma-8).
 
 That is the entire integration. Three arguments: your Prisma client, a function that returns the current tenant ID, and a `pg` connection pool. Every query that runs through `tenantPrisma` is automatically tenant-scoped at the database level.
 
@@ -147,17 +152,26 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON orders TO stratum_app;
 
 The key line is the `CREATE POLICY`. It tells PostgreSQL: "For every SELECT, INSERT, UPDATE, and DELETE on this table, only allow rows where `tenant_id` matches the value stored in the `app.current_tenant_id` session variable." Stratum's adapter sets that variable before every query.
 
-### 3. Prisma schema
+### 3. Install dependencies
+
+Each Prisma package names major version 7. Without it, `npm install prisma` installs a later major version.
+
+```bash
+npm install @stratum-hq/lib @stratum-hq/db-adapters pg express jsonwebtoken @prisma/client@7 @prisma/adapter-pg@7
+npm install -D prisma@7 @types/pg @types/express @types/jsonwebtoken
+```
+
+### 4. Prisma schema
 
 ```prisma
 // prisma/schema.prisma
 generator client {
-  provider = "prisma-client-js"
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 model Order {
@@ -170,6 +184,21 @@ model Order {
 
   @@map("orders")
 }
+```
+
+Prisma 7 reads the connection URL of its CLI from `prisma.config.ts`:
+
+```typescript
+// prisma.config.ts
+import { defineConfig } from "prisma/config";
+
+export default defineConfig({
+  schema: "prisma/schema.prisma",
+  datasource: {
+    // prisma generate needs no database, so DATABASE_URL can be unset for it.
+    url: process.env.DATABASE_URL,
+  },
+});
 ```
 
 Point `DATABASE_URL` at the application login, so Prisma connects as `stratum_app`:
@@ -185,17 +214,9 @@ npx prisma generate
 ```
 
 <Aside type="note">
-  Use `npx prisma db pull` instead of `prisma generate` if you created the tables
-  manually (as in step 2). This introspects your database and generates the schema
-  from existing tables.
+  If you created the tables manually (as in step 2), `npx prisma db pull` writes
+  the models from your database. Run `npx prisma generate` after it.
 </Aside>
-
-### 4. Install dependencies
-
-```bash
-npm install @stratum-hq/lib @stratum-hq/db-adapters pg @prisma/client@7 jsonwebtoken
-npm install -D prisma@7 @types/pg @types/jsonwebtoken
-```
 
 ### 5. Express app with tenant middleware
 
@@ -204,9 +225,10 @@ npm install -D prisma@7 @types/pg @types/jsonwebtoken
 import express from "express";
 import { Pool } from "pg";
 import jwt from "jsonwebtoken";
-import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { Stratum } from "@stratum-hq/lib";
 import { prismaWithTenant } from "@stratum-hq/db-adapters";
+import { PrismaClient } from "./generated/prisma/client.js";
 
 const app = express();
 app.use(express.json());
@@ -224,7 +246,13 @@ const adminPool = new Pool({
     || "postgres://stratum:stratum_dev@localhost:5432/stratum",
 });
 
-const prisma = new PrismaClient();
+// Prisma 7 connects through a driver adapter.
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({
+    connectionString: process.env.DATABASE_URL
+      || "postgres://stratum_app:stratum_app_dev@localhost:5432/stratum",
+  }),
+});
 const stratum = new Stratum({ adminPool, pool, autoMigrate: true });
 
 // The tenant binding comes from a signed token, so the server does not start
@@ -246,6 +274,16 @@ function verifiedTenantId(authorization: string | undefined, secret: string): st
       : null;
   } catch {
     return null;
+  }
+}
+
+// The tenant middleware sets these two properties on each request.
+declare global {
+  namespace Express {
+    interface Request {
+      tenantPrisma: typeof prisma;
+      tenantId: string;
+    }
   }
 }
 

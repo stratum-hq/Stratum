@@ -15,7 +15,7 @@ import {
 } from "@stratum-hq/db-adapters";
 import { getPool, closePool, runMigrations, cleanTestData } from "./helpers/db.js";
 import { APP_READ_TABLES, BASE_URL, ROLE_PREFIX } from "./helpers/role-model.js";
-import { PrismaStandIn } from "./helpers/prisma-standin.js";
+import { PrismaStandIn, StandInDriverAdapter } from "./helpers/prisma-standin.js";
 
 /**
  * Tenant isolation through PgBouncer with pool_mode = transaction and a pool of
@@ -312,7 +312,9 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
   });
 
   it("prismaWithTenant keeps each tenant to its own rows", async () => {
-    const prisma = new PrismaStandIn({ datasources: { db: { url: `${poolerUrl(APP_ROLE)}?schema=pooler_prisma` } } });
+    const prisma = new PrismaStandIn({
+      adapter: new StandInDriverAdapter({ connectionString: poolerUrl(APP_ROLE) }, { schema: "pooler_prisma" }),
+    });
     try {
       const read = async (tenantId: string) => {
         const db = prismaWithTenant(prisma as never, () => tenantId, appPool) as unknown as PrismaStandIn;
@@ -326,7 +328,9 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
   });
 
   it.each(["callback", "array"])("prismaWithTenant keeps the context in the %s form of $transaction", async (form) => {
-    const prisma = new PrismaStandIn({ datasources: { db: { url: `${poolerUrl(APP_ROLE)}?schema=pooler_prisma` } } });
+    const prisma = new PrismaStandIn({
+      adapter: new StandInDriverAdapter({ connectionString: poolerUrl(APP_ROLE) }, { schema: "pooler_prisma" }),
+    });
     try {
       const db = prismaWithTenant(prisma as never, () => TENANT_A, appPool) as unknown as {
         widget: { findMany(): PromiseLike<unknown[]> };

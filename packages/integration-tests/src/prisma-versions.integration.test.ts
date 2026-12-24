@@ -9,17 +9,16 @@ import { getDatabaseName, tenantSchemaName } from "@stratum-hq/db-adapters";
 import { ROLE_PREFIX, dropTestRole, urlFor } from "./helpers/role-model.js";
 
 /**
- * Runs the Prisma helpers of @stratum-hq/db-adapters with a real generated
- * Prisma 6 client and a real generated Prisma 7 client against real Postgres.
- * Prisma 7 has no `datasources` option, so its clients connect through
- * PrismaPg from @prisma/adapter-pg. Each tenant must reach only its own
- * schema, its own database, or its own rows.
+ * Runs the Prisma helpers of @stratum-hq/db-adapters with real generated
+ * Prisma 7 clients against real Postgres: the first 7 release and the latest
+ * one. The clients connect through PrismaPg from @prisma/adapter-pg. Each
+ * tenant must reach only its own schema, its own database, or its own rows.
  *
  * Each Prisma version installs in a temporary project, so the test needs
- * network access to the npm registry. Prisma 6 also downloads its query
- * engine. A child process in that project runs the workspace build of
- * @stratum-hq/db-adapters and prints what each tenant client saw.
- * Databases and roles are cluster-wide, so every name carries the test prefix.
+ * network access to the npm registry. A child process in that project runs the
+ * workspace build of @stratum-hq/db-adapters and prints what each tenant client
+ * saw. Databases and roles are cluster-wide, so every name carries the test
+ * prefix.
  */
 
 const BASE_URL =
@@ -31,23 +30,23 @@ const PREFIX = ROLE_PREFIX.replace(/[^a-z0-9_]/g, "");
 const TENANT_A = "0a0a0a0a-0000-4000-8000-00000000000a";
 const TENANT_B = "0b0b0b0b-0000-4000-8000-00000000000b";
 
-const VERSIONS = [
-  { major: 6, packages: ["prisma@6.19.3", "@prisma/client@6.19.3"] },
-  { major: 7, packages: ["prisma@7.10.0", "@prisma/client@7.10.0", "@prisma/adapter-pg@7.10.0"] },
-];
+// The first 7 release and the latest 7 release. `id` names the test objects.
+const VERSIONS = ["7.0.0", "7"].map((version, i) => ({
+  id: `p7${"ab"[i]}`,
+  version,
+  packages: [`prisma@${version}`, `@prisma/client@${version}`, `@prisma/adapter-pg@${version}`],
+}));
 
 const ORDERS_TABLE = "CREATE TABLE orders (id text PRIMARY KEY, tenant_id text NOT NULL)";
 
-function schemaFile(major: number): string {
-  // Prisma 7 reads the connection URL from prisma.config.ts, not from the schema.
-  const url = major >= 7 ? "" : '\n  url      = env("DATABASE_URL")';
-  return `generator client {
+// Prisma 7 reads the connection URL from prisma.config.ts, not from the schema.
+const SCHEMA_FILE = `generator client {
   provider = "prisma-client-js"
   output   = "./client"
 }
 
 datasource db {
-  provider = "postgresql"${url}
+  provider = "postgresql"
 }
 
 model Order {
@@ -57,21 +56,17 @@ model Order {
   @@map("orders")
 }
 `;
-}
 
-// The application code under test. Prisma 5 and 6 take the datasource URL.
-// Prisma 7 takes the driver adapter class.
+// The application code under test.
 const CHECK = `
 const { PrismaClient } = require("./client");
 const { SchemaPrismaAdapter, DatabasePrismaAdapter, prismaWithTenant } = require(process.env.DB_ADAPTERS);
-const major = Number(process.env.PRISMA_MAJOR);
-const PrismaPg = major >= 7 ? require("@prisma/adapter-pg").PrismaPg : undefined;
+const { PrismaPg } = require("@prisma/adapter-pg");
 const [mode, url, a, b] = process.argv.slice(2);
 
 function rlsClient(url) {
   const parsed = new URL(url);
   const schema = parsed.searchParams.get("schema");
-  if (!PrismaPg) return new PrismaClient({ datasources: { db: { url } } });
   parsed.searchParams.delete("schema");
   parsed.searchParams.set("options", "-c search_path=" + schema);
   return new PrismaClient({ adapter: new PrismaPg({ connectionString: parsed.toString() }, { schema }) });
@@ -85,11 +80,22 @@ async function useTenants(getClient, tenantOf) {
   return seen;
 }
 
+/** Returns the login of each tenant client, and whether row-level security can bind it. */
+async function logins(getClient) {
+  const seen = [];
+  for (const slug of [a, b]) {
+    const [role] = await getClient(slug).$queryRaw\`SELECT current_user::text AS name, rolsuper, rolbypassrls
+      FROM pg_roles WHERE rolname = current_user\`;
+    seen.push(role.name, String(role.rolsuper), String(role.rolbypassrls));
+  }
+  return seen;
+}
+
 async function main() {
-  const options = PrismaPg ? { driverAdapter: PrismaPg } : 50;
+  const options = { driverAdapter: PrismaPg };
   let seen;
   if (mode === "legacy") {
-    // The Prisma 5 and 6 form, as a caller without types can write it for Prisma 7.
+    // The Prisma 5 and 6 form, as a caller without types can write it.
     // a is a schema slug and b is a database slug.
     seen = {};
     const attempts = {
@@ -108,10 +114,12 @@ async function main() {
   } else if (mode === "schema") {
     const adapter = new SchemaPrismaAdapter(PrismaClient, url, options);
     seen = await useTenants((s) => adapter.getClient(s), (s) => s);
+    seen.logins = await logins((s) => adapter.getClient(s));
     await adapter.disconnectAll();
   } else if (mode === "database") {
     const adapter = new DatabasePrismaAdapter({}, PrismaClient, url, options);
     seen = await useTenants((s) => adapter.getClient(s), (s) => s);
+    seen.logins = await logins((s) => adapter.getClient(s));
     await adapter.disconnectAll();
   } else if (mode === "transactions") {
     // a is the tenant, and b is the tenant that owns the seed row.
@@ -181,23 +189,26 @@ afterAll(async () => {
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-for (const { major, packages } of VERSIONS) {
-  describe(`Prisma ${major}`, () => {
+for (const { id, version, packages } of VERSIONS) {
+  describe(`Prisma ${version}`, () => {
     let dir: string;
-    const schemaSlugs = [`${PREFIX}p${major}_sa`, `${PREFIX}p${major}_sb`];
-    const dbSlugs = [`${PREFIX}p${major}_da`, `${PREFIX}p${major}_db`];
-    const rlsSchema = `${PREFIX}p${major}_rls`;
-    const appRole = `${PREFIX}p${major}_app`;
+    const schemaSlugs = [`${PREFIX}${id}_sa`, `${PREFIX}${id}_sb`];
+    const dbSlugs = [`${PREFIX}${id}_da`, `${PREFIX}${id}_db`];
+    const rlsSchema = `${PREFIX}${id}_rls`;
+    const appRole = `${PREFIX}${id}_app`;
+    // The login of the schema and database adapters.
+    const tenantRole = `${PREFIX}${id}_tenant`;
+    const tenantUrl = urlFor({ user: tenantRole, password: "tenant_pw" });
+    const tenantLogins = [tenantRole, "false", "false", tenantRole, "false", "false"];
 
     function check(mode: string, url: string, a: string, b: string): Record<string, string[]> {
       const out = run("node", ["check.cjs", mode, url, a, b], dir, {
         ...process.env,
         DATABASE_URL: BASE_URL,
         DB_ADAPTERS,
-        PRISMA_MAJOR: String(major),
       });
       const line = out.split("\n").find((l) => l.startsWith("SEEN "));
-      if (!line) throw new Error(`no result from the Prisma ${major} check:\n${out}`);
+      if (!line) throw new Error(`no result from the Prisma ${version} check:\n${out}`);
       return JSON.parse(line.slice(5)) as Record<string, string[]>;
     }
 
@@ -210,14 +221,15 @@ for (const { major, packages } of VERSIONS) {
       }
       await admin.query(`DROP SCHEMA IF EXISTS "${rlsSchema}" CASCADE`);
       await dropTestRole(admin, appRole);
+      await dropTestRole(admin, tenantRole);
     }
 
     beforeAll(async () => {
-      dir = path.join(tmp, `prisma-${major}`);
+      dir = path.join(tmp, id);
       fs.mkdirSync(dir);
       run("npm", ["init", "-y"], dir);
       run("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", ...packages], dir);
-      fs.writeFileSync(path.join(dir, "schema.prisma"), schemaFile(major));
+      fs.writeFileSync(path.join(dir, "schema.prisma"), SCHEMA_FILE);
       run("npx", ["prisma", "generate", "--schema", "schema.prisma"], dir, {
         ...process.env,
         DATABASE_URL: BASE_URL,
@@ -225,10 +237,15 @@ for (const { major, packages } of VERSIONS) {
       fs.writeFileSync(path.join(dir, "check.cjs"), CHECK);
 
       await dropFixtures();
+      // A superuser bypasses grants and row-level security, so the tenant
+      // clients connect as a login without those attributes.
+      await admin.query(`CREATE ROLE "${tenantRole}" LOGIN PASSWORD 'tenant_pw' NOSUPERUSER NOBYPASSRLS`);
       for (const slug of schemaSlugs) {
         const schema = tenantSchemaName(slug);
         await admin.query(`CREATE SCHEMA "${schema}"`);
         await admin.query(ORDERS_TABLE.replace("orders", `"${schema}".orders`));
+        await admin.query(`GRANT USAGE ON SCHEMA "${schema}" TO "${tenantRole}"`);
+        await admin.query(`GRANT SELECT, INSERT ON "${schema}".orders TO "${tenantRole}"`);
       }
       for (const slug of dbSlugs) {
         const db = getDatabaseName(slug);
@@ -236,6 +253,7 @@ for (const { major, packages } of VERSIONS) {
         const tenantDb = new pg.Client({ connectionString: urlFor({ database: db }) });
         await tenantDb.connect();
         await tenantDb.query(ORDERS_TABLE);
+        await tenantDb.query(`GRANT SELECT, INSERT ON orders TO "${tenantRole}"`);
         await tenantDb.end();
       }
     }, 300_000);
@@ -246,8 +264,8 @@ for (const { major, packages } of VERSIONS) {
 
     it("routes two tenants to two schemas with SchemaPrismaAdapter", async () => {
       const [a, b] = schemaSlugs;
-      const seen = check("schema", BASE_URL, a, b);
-      expect(seen).toEqual({ [a]: [a], [b]: [b] });
+      const seen = check("schema", tenantUrl, a, b);
+      expect(seen).toEqual({ [a]: [a], [b]: [b], logins: tenantLogins });
       for (const slug of schemaSlugs) {
         const r = await admin.query(`SELECT tenant_id FROM "${tenantSchemaName(slug)}".orders`);
         expect(r.rows.map((row) => row.tenant_id)).toEqual([slug]);
@@ -256,8 +274,8 @@ for (const { major, packages } of VERSIONS) {
 
     it("routes two tenants to two databases with DatabasePrismaAdapter", async () => {
       const [a, b] = dbSlugs;
-      const seen = check("database", BASE_URL, a, b);
-      expect(seen).toEqual({ [a]: [a], [b]: [b] });
+      const seen = check("database", tenantUrl, a, b);
+      expect(seen).toEqual({ [a]: [a], [b]: [b], logins: tenantLogins });
       for (const slug of dbSlugs) {
         const tenantDb = new pg.Client({ connectionString: urlFor({ database: getDatabaseName(slug) }) });
         await tenantDb.connect();
@@ -267,31 +285,28 @@ for (const { major, packages } of VERSIONS) {
       }
     });
 
-    it.runIf(major >= 7)(
-      "refuses the datasource URL form with an error that names the driverAdapter option",
-      async () => {
-        const countRows = async () => {
-          let n = 0;
-          for (const slug of schemaSlugs) {
-            const r = await admin.query(`SELECT count(*)::int AS n FROM "${tenantSchemaName(slug)}".orders`);
-            n += r.rows[0].n;
-          }
-          for (const slug of dbSlugs) {
-            const tenantDb = new pg.Client({ connectionString: urlFor({ database: getDatabaseName(slug) }) });
-            await tenantDb.connect();
-            const r = await tenantDb.query("SELECT count(*)::int AS n FROM orders");
-            await tenantDb.end();
-            n += r.rows[0].n;
-          }
-          return n;
-        };
-        const before = await countRows();
-        const seen = check("legacy", BASE_URL, schemaSlugs[0], dbSlugs[0]);
-        expect(seen.schema[0]).toMatch(/driverAdapter/);
-        expect(seen.database[0]).toMatch(/driverAdapter/);
-        expect(await countRows()).toBe(before);
-      },
-    );
+    it("refuses the datasource URL form with an error that names the driverAdapter option", async () => {
+      const countRows = async () => {
+        let n = 0;
+        for (const slug of schemaSlugs) {
+          const r = await admin.query(`SELECT count(*)::int AS n FROM "${tenantSchemaName(slug)}".orders`);
+          n += r.rows[0].n;
+        }
+        for (const slug of dbSlugs) {
+          const tenantDb = new pg.Client({ connectionString: urlFor({ database: getDatabaseName(slug) }) });
+          await tenantDb.connect();
+          const r = await tenantDb.query("SELECT count(*)::int AS n FROM orders");
+          await tenantDb.end();
+          n += r.rows[0].n;
+        }
+        return n;
+      };
+      const before = await countRows();
+      const seen = check("legacy", BASE_URL, schemaSlugs[0], dbSlugs[0]);
+      expect(seen.schema[0]).toMatch(/driverAdapter/);
+      expect(seen.database[0]).toMatch(/driverAdapter/);
+      expect(await countRows()).toBe(before);
+    });
 
     it("limits each tenant to its own rows with prismaWithTenant under RLS", async () => {
       // A superuser bypasses RLS, so the client connects as a login role without it.

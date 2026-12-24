@@ -80,6 +80,14 @@ describe("scaffold", () => {
     expect(read("stratum-prisma.ts")).toContain("prismaWithTenant");
   });
 
+  it("prisma template makes a Prisma 7 client and names version 7 in each install command", async () => {
+    await scaffold(["prisma"], { out: tmpDir });
+    expect(read("stratum-prisma.ts")).toContain("new PrismaClient({ adapter: new PrismaPg(");
+    const output = logSpy.mock.calls.flat().join("\n");
+    expect(output).toContain("@prisma/client@7 @prisma/adapter-pg@7");
+    expect(output).toContain("npm install -D prisma@7");
+  });
+
   it("docker template writes a compose file pinned to postgres 16", async () => {
     await scaffold(["docker"], { out: tmpDir });
     expect(exists("docker-compose.stratum.yml")).toBe(true);

@@ -42,7 +42,7 @@ const tenantPrisma = prismaWithTenant(prisma, () => getTenantContext().tenant_id
 const orders = await tenantPrisma.order.findMany();
 ```
 
-The Prisma helpers support Prisma 5, 6 and 7. Prisma 7 has no `datasources` option, so give `SchemaPrismaAdapter` and `DatabasePrismaAdapter` a driver adapter class:
+The Prisma helpers support Prisma 7 only. For Prisma 8, use the [recipe](https://docs.stratum-hq.org/guides/prisma-rls/#prisma-8). Name the major version when you install, for example `npm install @prisma/client@7 @prisma/adapter-pg@7` and `npm install -D prisma@7`. Give `SchemaPrismaAdapter` and `DatabasePrismaAdapter` a driver adapter class:
 
 ```typescript
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -101,7 +101,7 @@ await setSchemaSearchPath(client, "acme", ["extensions"]); // inside BEGIN ... C
 
 Extra schemas come **after** the tenant schema, and each entry must be a plain identifier (`/^[a-zA-Z_][a-zA-Z0-9_]*$/`, validated like tenant schema names). The trade-off: an unqualified table name missing from the tenant schema resolves in the extra schemas too, so list only schemas that hold no tenant data. Prefer a dedicated extensions schema over `public`. Column defaults that call an extension function, such as `DEFAULT gen_random_bytes(16)`, are bound when the table is created and work without any extra schema.
 
-Prisma qualifies every table with its datasource schema, so `search_path` does not route it. For Prisma, use `new SchemaPrismaAdapter(PrismaClient, datasourceUrl).getClient(tenantSlug)`, which gives each tenant a client bound to its own schema. With Prisma 7, add `{ driverAdapter: PrismaPg }` as the third argument, because Prisma 7 ignores the `schema` URL parameter.
+Prisma qualifies every table with its datasource schema, so `search_path` does not route it. For Prisma, use `new SchemaPrismaAdapter(PrismaClient, datasourceUrl, { driverAdapter: PrismaPg }).getClient(tenantSlug)`, which gives each tenant a client bound to its own schema. The driver adapter is necessary because Prisma 7 ignores the `schema` URL parameter.
 
 ## Database-per-tenant pools
 
