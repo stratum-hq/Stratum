@@ -22,7 +22,9 @@ const APP = `${ROLE_PREFIX}pre_app`;
 const OTHER = `${ROLE_PREFIX}pre_other`;
 /** A control role that no test database has before a printed command creates it. */
 const NEW_CONTROL = `${ROLE_PREFIX}pre_new_control`;
-const ROLES = [APP, ADMIN, OTHER, NEW_CONTROL];
+/** A login whose name `db roles` does not accept. */
+const ODD_LOGIN = `${ROLE_PREFIX}Ad-M2`;
+const ROLES = [APP, ADMIN, OTHER, ODD_LOGIN, NEW_CONTROL, `${NEW_CONTROL}_a`, `${NEW_CONTROL}_b`];
 const PASSWORD = "pre_pw";
 
 const login = (database: string, user: string) => urlFor({ database, user, password: PASSWORD });
@@ -35,10 +37,10 @@ let cli1x: string;
 const databases: string[] = [];
 let copies = 0;
 
-async function createDatabase(suffix: string, template?: string): Promise<string> {
+async function createDatabase(suffix: string, template?: string, owner = ADMIN): Promise<string> {
   const database = scratchDatabase(`pre_${suffix}`);
   await base.query(`DROP DATABASE IF EXISTS ${q(database)} WITH (FORCE)`);
-  const sql = `CREATE DATABASE ${q(database)} OWNER ${q(ADMIN)}` + (template ? ` TEMPLATE ${q(template)}` : "");
+  const sql = `CREATE DATABASE ${q(database)} OWNER ${q(owner)}` + (template ? ` TEMPLATE ${q(template)}` : "");
   // pool.end() and a stopped CLI return before the server ends their sessions.
   for (let attempt = 1; ; attempt += 1) {
     try {
@@ -65,8 +67,10 @@ async function withPool<T>(connectionString: string, fn: (pool: pg.Pool) => Prom
 /** Run statements as a superuser. */
 const sql = (database: string, text: string) => withPool(urlFor({ database }), (pool) => pool.query(text));
 
-const migrate20 = (database: string, controlRole?: string) =>
-  withPool(login(database, ADMIN), (pool) => migrate({ pool, controlRole }));
+const migrate20As = (database: string, user: string, controlRole?: string) =>
+  withPool(login(database, user), (pool) => migrate({ pool, controlRole }));
+
+const migrate20 = (database: string, controlRole?: string) => migrate20As(database, ADMIN, controlRole);
 
 /** The schema and the rows of each table of a database. */
 async function snapshot(database: string): Promise<string[]> {
@@ -124,18 +128,28 @@ function doctor(database: string): { code: number | null; failed: string[]; out:
 }
 
 /**
- * Run each command and statement that a message prints: the CLI commands with
- * the published CLI, the SQL as a superuser.
+ * Run each command and statement that a message prints, in the printed order:
+ * the CLI commands with the published CLI, the SQL as a superuser. `manual`
+ * gives the SQL for an item that names an object and prints no statement.
  */
-async function doPrinted(database: string, message: string): Promise<number> {
+async function doPrinted(
+  database: string,
+  message: string,
+  { admin = ADMIN, manual = {} as Record<string, string> } = {},
+): Promise<number> {
   let done = 0;
   for (const line of message.split("\n")) {
+    const object = manual[line.trim()];
+    if (object) {
+      await sql(database, object);
+      done += 1;
+    }
     const command = /^ {4}npx @stratum-hq\/cli@0\.12 (.*)$/.exec(line);
     const statement = /(?:^ {4}|run as a superuser: )((?:GRANT|ALTER|DROP|SELECT|UPDATE) .*;)$/.exec(line);
     if (command) {
       const args = command[1].split(" ");
       const env: Record<string, string> =
-        args[1] === "lock" ? { DATABASE_ADMIN_URL: login(database, ADMIN) } : { DATABASE_URL: urlFor({ database }) };
+        args[1] === "lock" ? { DATABASE_ADMIN_URL: login(database, admin) } : { DATABASE_URL: urlFor({ database }) };
       const run = cli(args, env);
       expect(run.code, `${line}\n${run.out}`).toBe(0);
     }
@@ -168,7 +182,7 @@ beforeAll(async () => {
   await base.connect();
   control = await controlRoleName(base);
   for (const role of ROLES) await dropTestRole(base, role);
-  for (const role of [APP, ADMIN, OTHER]) {
+  for (const role of [APP, ADMIN, OTHER, ODD_LOGIN]) {
     await base.query(`CREATE ROLE ${q(role)} LOGIN PASSWORD '${PASSWORD}' NOSUPERUSER NOBYPASSRLS`);
   }
   await base.query(`DO $$ BEGIN CREATE ROLE ${q(control)} NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$`);
@@ -367,7 +381,7 @@ describe("one failed precondition", () => {
     }
   }, 120_000);
 
-  it("lists every failed precondition in one error, with the control role before the switch", async () => {
+  it("lists every failed precondition in one error, with the integrity check first", async () => {
     const database = await copy();
     await sql(
       database,
@@ -375,7 +389,7 @@ describe("one failed precondition", () => {
        CREATE RULE pre_rule AS ON INSERT TO regions DO ALSO NOTIFY pre;
        UPDATE stratum_security SET legacy_guc_bypass = true`,
     );
-    expect(listed(await refusal(database))).toEqual(["Control role", "Integrity", "Legacy switch"]);
+    expect(listed(await refusal(database))).toEqual(["Integrity", "Control role", "Legacy switch"]);
   });
 
   it("refuses a switch that a changed policy hides from the login", async () => {
@@ -516,6 +530,161 @@ describe("the printed commands, run with the published CLI", () => {
     expect(await doPrinted(database, message)).toBe(2);
     await run((pool) => migrate({ pool }));
   }, 120_000);
+});
+
+describe("a login that cannot read _migrations", () => {
+  it("gets the statements of the 1.11 doctor that change the owner, after a superuser ran 1.11", async () => {
+    const database = await createDatabase("superuser_owner");
+    await sql(database, `CREATE EXTENSION ltree; CREATE EXTENSION "uuid-ossp"`);
+    await withPool(urlFor({ database }), (pool) => lib1x.migrate({ pool, controlRole: control }));
+    const roles = cli(["db", "roles", "--apply", "--control-role", control, "--admin-role", ADMIN, "--app-role", APP], {
+      DATABASE_URL: urlFor({ database }),
+    });
+    expect(roles.code, roles.out).toBe(0);
+    const locked = cli(["db", "lock"], { DATABASE_ADMIN_URL: login(database, ADMIN) });
+    expect(locked.code, locked.out).toBe(0);
+
+    const message = await refusal(database);
+
+    expect(listed(message)).toEqual(["Owner"]);
+    const statements = (text: string) => [...text.matchAll(/^ {4}(?:→ )?(ALTER .*;)$/gm)].map((m) => m[1]).sort();
+    expect(statements(message)).toContain(`ALTER TABLE public._migrations OWNER TO ${ADMIN};`);
+    expect(statements(message)).toEqual(statements(doctor(database).out));
+    await doPrinted(database, message);
+    await migrate20(database);
+  }, 120_000);
+
+  it("gets a refusal for a 2.0 schema, and a login that reads it needs no other right", async () => {
+    const database = await copy();
+    await migrate20(database);
+    await sql(database, `GRANT USAGE ON SCHEMA public TO ${q(OTHER)}`);
+    const asOther = () => migrate20As(database, OTHER);
+
+    expect(await refusal(database, asOther)).toContain(`GRANT ${q(control)} TO ${q(OTHER)}`);
+
+    await sql(database, `GRANT SELECT ON _migrations TO ${q(OTHER)}`);
+    await asOther();
+
+    await sql(database, "ALTER TABLE _migrations OWNER TO CURRENT_USER; REVOKE ALL ON _migrations FROM PUBLIC");
+    await sql(database, `REVOKE ALL ON _migrations FROM ${q(ADMIN)}`);
+    const message = await refusal(database);
+    expect(message).toContain(`ALTER TABLE public._migrations OWNER TO ${ADMIN};`);
+    await doPrinted(database, message);
+    await migrate20(database);
+  }, 120_000);
+});
+
+describe("several failed preconditions", () => {
+  it("are listed in the order in which the printed actions work", async () => {
+    const database = await copy();
+    await sql(
+      database,
+      `DROP POLICY stratum_control_plane ON tenants;
+       CREATE RULE pre_rule AS ON INSERT TO regions DO ALSO NOTIFY pre;
+       UPDATE stratum_security SET legacy_guc_bypass = true;
+       ALTER TABLE webhooks OWNER TO CURRENT_USER;
+       CREATE VIEW public.pre_switch AS SELECT legacy_guc_bypass FROM stratum_security`,
+    );
+
+    const message = await refusal(database);
+
+    expect(message).toContain("Do the actions in this order");
+    expect(listed(message)).toEqual(["Integrity", "Owner", "Control role", "Legacy switch", "Dependent objects"]);
+    await doPrinted(database, message, {
+      manual: {
+        "rule pre_rule on regions": "DROP RULE pre_rule ON regions",
+        "view public.pre_switch": "DROP VIEW public.pre_switch",
+      },
+    });
+    await migrate20(database);
+  }, 120_000);
+
+  it.each([
+    ["a login that owns the objects", false],
+    ["another owner of a table and a function", true],
+  ])(
+    "print the GRANT for a login name that `db roles` refuses: %s",
+    async (_name, otherOwner) => {
+      const database = await createDatabase(`odd_login_${otherOwner}`, undefined, ODD_LOGIN);
+      const newControl = `${NEW_CONTROL}_${otherOwner ? "b" : "a"}`;
+      await sql(database, `CREATE EXTENSION ltree; CREATE EXTENSION "uuid-ossp"`);
+      await withPool(login(database, ODD_LOGIN), (pool) => lib1x.migrate({ pool, controlRole: newControl }));
+      if (otherOwner) {
+        await sql(database, "ALTER TABLE webhooks OWNER TO CURRENT_USER; ALTER FUNCTION update_updated_at_column() OWNER TO CURRENT_USER");
+      }
+      const run = () => migrate20As(database, ODD_LOGIN, newControl);
+
+      const message = await refusal(database, run);
+
+      expect(message).toContain(`GRANT "${newControl}" TO ${q(ODD_LOGIN)} WITH INHERIT TRUE, SET TRUE;`);
+      expect(message).toContain("create a separate admin login first");
+      expect(message).toContain("https://docs.stratum-hq.org/guides/hardening-roles/");
+      await doPrinted(database, message, { admin: ODD_LOGIN });
+      await run();
+    },
+    120_000,
+  );
+});
+
+describe("an object of the application that depends on what the migration removes", () => {
+  it.each([
+    ["a view", "CREATE VIEW public.dep AS SELECT * FROM stratum_security", "view public.dep", "DROP VIEW public.dep"],
+    [
+      "a materialized view",
+      "CREATE MATERIALIZED VIEW public.dep AS SELECT updated_at FROM stratum_security",
+      "materialized view public.dep",
+      "DROP MATERIALIZED VIEW public.dep",
+    ],
+    [
+      "a foreign key",
+      "CREATE TABLE public.dep (id boolean CONSTRAINT dep_fk REFERENCES stratum_security (id))",
+      "constraint dep_fk on table public.dep",
+      "DROP TABLE public.dep",
+    ],
+    [
+      "an SQL function",
+      "CREATE FUNCTION public.dep() RETURNS boolean LANGUAGE sql BEGIN ATOMIC SELECT legacy_guc_bypass FROM public.stratum_security; END",
+      "function public.dep()",
+      "DROP FUNCTION public.dep()",
+    ],
+    [
+      "a policy on another table",
+      `CREATE TABLE public.dep (id int); ALTER TABLE public.dep ENABLE ROW LEVEL SECURITY;
+       CREATE POLICY dep_policy ON public.dep USING (EXISTS (SELECT 1 FROM public.stratum_security))`,
+      "policy dep_policy on table public.dep",
+      "DROP TABLE public.dep",
+    ],
+    [
+      "a column of the row type",
+      "CREATE TABLE public.dep (old public.stratum_security)",
+      "column old of table public.dep",
+      "DROP TABLE public.dep",
+    ],
+    [
+      "a trigger that calls maintain_ancestry_ltree()",
+      "CREATE TRIGGER dep_trigger BEFORE INSERT ON tenants FOR EACH ROW EXECUTE FUNCTION maintain_ancestry_ltree()",
+      "trigger dep_trigger on table public.tenants",
+      "DROP TRIGGER dep_trigger ON tenants",
+    ],
+    [
+      "a trigger that calls propagate_ancestry_ltree()",
+      "CREATE TABLE public.dep (id int); CREATE TRIGGER dep_trigger AFTER UPDATE ON public.dep FOR EACH ROW EXECUTE FUNCTION public.propagate_ancestry_ltree()",
+      "trigger dep_trigger on table public.dep",
+      "DROP TABLE public.dep",
+    ],
+  ])("%s: is named, and the 1.11 doctor does not report it", async (_name, create, object, drop) => {
+    const database = await copy();
+    await sql(database, create);
+    // The one difference from the 1.11 doctor (AC17): it has no check for these objects.
+    expect(doctor(database).failed).toEqual([]);
+
+    const message = await refusal(database);
+
+    expect(listed(message)).toEqual(["Dependent objects"]);
+    expect(message).toContain(`    ${object}`);
+    await sql(database, drop);
+    await migrate20(database);
+  }, 60_000);
 });
 
 describe("tenant schemas that are still on 1.x", () => {

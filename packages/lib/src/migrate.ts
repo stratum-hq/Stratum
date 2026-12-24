@@ -3,7 +3,7 @@ import path from "node:path";
 import pg from "pg";
 import { assertRoleName, setApplyControlRole, setControlRole } from "./migration-sql.js";
 import { MIGRATIONS_1X, SCHEMA_20_MIGRATION } from "./migration-names.js";
-import { assertPreconditions20, assertServerVersion } from "./preconditions.js";
+import { assertPreconditions20, assertReadsMigrations, assertServerVersion } from "./preconditions.js";
 import { defaultLogger } from "./logger.js";
 import { quoteIdentifier } from "./pinned-query.js";
 
@@ -185,6 +185,7 @@ export async function migrateSchema(
     );
   };
 
+  await assertReadsMigrations(client, schema, options.controlRole);
   const on20 = (await find20Migration(client, schema)) !== undefined;
   if (!on20) {
     const tenants = await client.query<{ found: boolean }>("SELECT pg_catalog.to_regclass($1) IS NOT NULL AS found", [

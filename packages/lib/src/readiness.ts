@@ -312,3 +312,64 @@ export async function ancestryLtreeDependents(db: pg.ClientBase, schema: string)
   );
   return res.rows.map((r) => r.what);
 }
+
+/**
+ * Return the objects that depend on what the 2.0 migration drops in `schema`
+ * and that no other check names: the table stratum_security with its row type,
+ * and the two ancestry_ltree functions. The migration drops nothing with
+ * CASCADE, so each of them makes it fail.
+ */
+export async function droppedObjectDependents(db: pg.ClientBase, schema: string): Promise<string[]> {
+  const res = await db.query<{ what: string }>(
+    `WITH r AS (
+       SELECT c.oid, c.relname, c.reltype FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = $1::text AND c.relname IN ('stratum_security', 'tenants') AND c.relkind IN ('r', 'p')
+     ), s AS (
+       SELECT oid, reltype FROM r WHERE relname = 'stratum_security'
+     ), dropped (classid, objid) AS (
+       SELECT 'pg_class'::regclass, s.oid FROM s
+       UNION ALL
+       SELECT 'pg_type'::regclass, t.oid FROM s JOIN pg_type t ON t.oid = s.reltype OR t.typelem = s.reltype
+       UNION ALL
+       SELECT 'pg_proc'::regclass, p.oid FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = $1::text AND p.proname IN ('maintain_ancestry_ltree', 'propagate_ancestry_ltree')
+          AND p.pronargs = 0
+     )
+     SELECT DISTINCT CASE
+              WHEN w.rulename = '_RETURN' THEN
+                CASE v.relkind WHEN 'm' THEN 'materialized view ' ELSE 'view ' END || w.ev_class::regclass::text
+              ELSE pg_describe_object(d.classid, d.objid, d.objsubid)
+            END AS what
+       FROM dropped x
+       JOIN pg_depend d ON d.refclassid = x.classid AND d.refobjid = x.objid AND d.deptype = 'n'
+       LEFT JOIN pg_rewrite w ON d.classid = 'pg_rewrite'::regclass AND w.oid = d.objid
+       LEFT JOIN pg_class v ON v.oid = w.ev_class
+       LEFT JOIN pg_trigger g ON d.classid = 'pg_trigger'::regclass AND g.oid = d.objid
+      -- The constraints and the other parts of stratum_security go with it.
+      WHERE NOT EXISTS (SELECT 1 FROM pg_depend own JOIN s ON own.refobjid = s.oid
+                         WHERE own.classid = d.classid AND own.objid = d.objid
+                           AND own.refclassid = 'pg_class'::regclass AND own.deptype IN ('a', 'i'))
+        -- The migration drops its own triggers before their functions.
+        AND NOT COALESCE(g.tgname = ANY ($2::text[]) AND g.tgrelid = (SELECT oid FROM r WHERE relname = 'tenants'), false)
+      ORDER BY 1`,
+    [schema, TENANT_LTREE_TRIGGERS],
+  );
+  return res.rows.map((r) => r.what);
+}
+
+/**
+ * Return one ALTER statement that gives the current login each function of
+ * `schema` that stratum_apply_control_role() does not re-create. Applying the
+ * control role moves such a function from a login that is not a member.
+ */
+export async function functionOwnerStatements(db: pg.ClientBase, schema: string): Promise<string[]> {
+  const res = await db.query<{ statement: string }>(
+    `SELECT format('ALTER FUNCTION %I.%I(%s) OWNER TO %I;', n.nspname, p.proname, oidvectortypes(p.proargtypes), current_user)
+         AS statement
+       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = $1::text AND p.proname = ANY ($2::text[])
+      ORDER BY 1`,
+    [schema, Object.keys(FUNCTION_BODY_MD5_1X)],
+  );
+  return res.rows.map((r) => r.statement);
+}

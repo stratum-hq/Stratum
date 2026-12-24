@@ -10,6 +10,8 @@ import {
   ancestryLtreeDependents,
   controlRoleBlockers,
   controlRoleProblems,
+  droppedObjectDependents,
+  functionOwnerStatements,
   integrityProblems,
   legacyBypassReferences,
   legacySwitchOn,
@@ -32,8 +34,28 @@ const PGLITE_GUIDE = "https://docs.stratum-hq.org/guides/v2-migration/#pglite";
 /** The form of the names of the 1.x migrations. A name of another form is from the application. */
 const MIGRATION_1X_NAME = /^0\d{2}_/;
 
+const SEPARATE_LOGIN_ADVICE =
+  "If the application uses this login, create a separate admin login first: " +
+  "https://docs.stratum-hq.org/guides/hardening-roles/ .";
+
+/**
+ * The position of an action in the list, so that each action works after the
+ * ones before it. `db roles` refuses what the integrity check finds, and
+ * `db lock` needs the control role and the membership.
+ */
+const STEP = {
+  integrity: 0,
+  superuser: 1,
+  owner: 2,
+  apply: 3,
+  membership: 4,
+  lock: 5,
+  application: 6,
+} as const;
+
 /** A failed precondition: what the operator does, and what the action concerns. */
 interface Failure {
+  step: number;
   check: string;
   action: string;
   items?: string[];
@@ -41,6 +63,14 @@ interface Failure {
 
 function refusal(text: string): Error {
   return new Error(`${REFUSED_20} ${text}\nWith PGlite, see ${PGLITE_GUIDE}`);
+}
+
+/** A refusal that lists each failure with its action. */
+function refusalList(what: string, failures: readonly Failure[]): Error {
+  const list = [...failures]
+    .sort((a, b) => a.step - b.step)
+    .map(({ check, action, items = [] }) => `- ${check}: ${action}${items.map((i) => `\n    ${i}`).join("")}`);
+  return refusal(`${what} Do the actions in this order:\n${list.join("\n")}`);
 }
 
 /**
@@ -148,7 +178,7 @@ async function assertLogin(client: pg.ClientBase, controlRole: string | undefine
       `the login ${quoteIdentifier(me)} is not a member of the control role ${quoteIdentifier(control)}. ` +
         "Run migrate() on the admin login. When this login is the admin login, and not the login of the " +
         `application, run as a superuser: GRANT ${quoteIdentifier(control)} TO ${quoteIdentifier(me)} ` +
-        "WITH INHERIT TRUE, SET TRUE;",
+        `WITH INHERIT TRUE, SET TRUE;\n${SEPARATE_LOGIN_ADVICE}`,
     );
   }
   return { me, superuser, control, controlExists: exists };
@@ -159,6 +189,7 @@ async function ownerFailures(client: pg.ClientBase, schema: string): Promise<Fai
   if (statements.length === 0) return [];
   return [
     {
+      step: STEP.owner,
       check: "Owner",
       action:
         "Run migrate() on the admin login that owns the Stratum objects. When this login is the admin login, " +
@@ -169,34 +200,60 @@ async function ownerFailures(client: pg.ClientBase, schema: string): Promise<Fai
 }
 
 /** The command or statement that applies the control role to `schema`. */
-function applyCommand(schema: string, { me, superuser, control }: Logins): Failure {
+function applyCommand(schema: string, { me, superuser, control, controlExists }: Logins): Failure {
+  const advice = controlExists ? "" : ` ${SEPARATE_LOGIN_ADVICE}`;
+  const apply = { step: STEP.apply, check: "Control role" };
   if (!ROLE_NAME.test(schema)) {
     const literal = (value: string): string => `'${value.replace(/'/g, "''")}'`;
     return {
-      check: "Control role",
-      action: "Run as a superuser:",
+      ...apply,
+      action: `Run as a superuser.${advice}`,
       items: [`SELECT ${quoteIdentifier(schema)}.stratum_apply_control_role(${literal(control)}, ${literal(schema)});`],
     };
   }
   const admin = !superuser && ROLE_NAME.test(me) && me !== control ? ` --admin-role ${me}` : "";
   return {
-    check: "Control role",
+    ...apply,
     action:
-      "Run with DATABASE_URL set to the URL of a superuser" +
-      (admin ? ". --admin-role names the login of this migrate() call, which must not be the application login:" : ":"),
+      "Run with DATABASE_URL set to the URL of a superuser." +
+      (admin ? " --admin-role names the login of this migrate() call, which must not be the application login." : "") +
+      advice,
     items: [`${CLI_1X} db roles --apply --schema ${schema} --control-role ${control}${admin}`],
   };
+}
+
+/**
+ * The statements after the control role is applied, when the command above
+ * cannot name the login: it gives the login no membership, and it moves the
+ * functions that the login owns.
+ */
+async function membershipFailures(client: pg.ClientBase, schema: string, logins: Logins): Promise<Failure[]> {
+  const { me, superuser, control, controlExists } = logins;
+  if (controlExists || superuser || (ROLE_NAME.test(me) && ROLE_NAME.test(schema))) return [];
+  return [
+    {
+      step: STEP.membership,
+      check: "Control role",
+      action: "Then run as a superuser, so that this login is a member of the control role and keeps its functions:",
+      items: [
+        `GRANT ${quoteIdentifier(control)} TO ${quoteIdentifier(me)} WITH INHERIT TRUE, SET TRUE;`,
+        ...(await functionOwnerStatements(client, schema)),
+      ],
+    },
+  ];
 }
 
 function lockCommand(schema: string): Failure {
   if (!ROLE_NAME.test(schema)) {
     return {
+      step: STEP.lock,
       check: "Legacy switch",
       action: "Run as a member of the control role:",
       items: [`UPDATE ${quoteIdentifier(schema)}.stratum_security SET legacy_guc_bypass = false, updated_at = now();`],
     };
   }
   return {
+    step: STEP.lock,
     check: "Legacy switch",
     action:
       "Run with DATABASE_ADMIN_URL set to the URL of the admin login, and with DATABASE_URL unset " +
@@ -216,7 +273,7 @@ async function controlRoleFailures(client: pg.ClientBase, schema: string, logins
   const failures: Failure[] =
     blockers.length === 0
       ? []
-      : [{ check: "Control role", action: "Run as a superuser first:", items: blockers }];
+      : [{ step: STEP.superuser, check: "Control role", action: "Run as a superuser first:", items: blockers }];
 
   const privilege = await client.query<{ temp: boolean; database: string }>(
     `SELECT has_database_privilege(current_database(), 'TEMPORARY') AS temp, current_database()::text AS database`,
@@ -224,6 +281,7 @@ async function controlRoleFailures(client: pg.ClientBase, schema: string, logins
   if (!privilege.rows[0].temp) {
     const { database } = privilege.rows[0];
     failures.push({
+      step: STEP.superuser,
       check: "Control role",
       action: "The comparison of the policies needs the TEMPORARY privilege. Run as a superuser:",
       items: [`GRANT TEMPORARY ON DATABASE ${quoteIdentifier(database)} TO ${quoteIdentifier(logins.me)};`],
@@ -236,6 +294,7 @@ async function controlRoleFailures(client: pg.ClientBase, schema: string, logins
   if (problems.length > 0) {
     const apply = applyCommand(schema, logins);
     failures.push({ ...apply, items: [...(apply.items ?? []), "It repairs:", ...problems.map((p) => `  ${p}`)] });
+    failures.push(...(await membershipFailures(client, schema, logins)));
   }
   return failures;
 }
@@ -245,12 +304,53 @@ async function legacySwitchFailures(client: pg.ClientBase, schema: string): Prom
   if (!(await readsEveryRow(client, schema, "stratum_security"))) {
     return [
       {
+        step: STEP.lock,
         check: "Legacy switch",
         action: "Row-level security hides the switch from this login. Repair the control role, then run migrate() again",
       },
     ];
   }
   return (await legacySwitchOn(client, schema)) ? [lockCommand(schema)] : [];
+}
+
+/**
+ * Refuse a login that cannot read `_migrations` of a schema that has the table
+ * tenants. migrate() calls it before it reads the recorded names, which tell
+ * whether the schema is on 1.x or 2.0. A login that can read them gets no
+ * further check here, so a schema on 2.0 asks nothing more of it.
+ *
+ * @throws When the login cannot read the table, with the action.
+ */
+export async function assertReadsMigrations(
+  client: pg.ClientBase,
+  schema: string,
+  controlRole?: string,
+): Promise<void> {
+  const quoted = quoteIdentifier(schema);
+  const { rows } = await client.query<{ reads: boolean }>(
+    `SELECT pg_catalog.has_table_privilege(m.migrations, 'SELECT') AS reads
+       FROM (SELECT pg_catalog.to_regclass($1)::pg_catalog.oid AS migrations,
+                    pg_catalog.to_regclass($2) AS tenants) m
+      WHERE m.migrations IS NOT NULL AND m.tenants IS NOT NULL`,
+    [`${quoted}._migrations`, `${quoted}.tenants`],
+  );
+  if (rows[0]?.reads !== false) return;
+  await client.query(`SET LOCAL search_path = ${PINNED_SEARCH_PATH}`);
+  const { me } = await assertLogin(client, controlRole);
+  const owner = await ownerFailures(client, schema);
+  throw refusalList(
+    `the login ${quoteIdentifier(me)} cannot read ${quoted}._migrations.`,
+    owner.length > 0
+      ? owner
+      : [
+          {
+            step: STEP.owner,
+            check: "Owner",
+            action: "Run as a superuser:",
+            items: [`GRANT SELECT ON ${quoted}._migrations TO ${quoteIdentifier(me)};`],
+          },
+        ],
+  );
 }
 
 /**
@@ -273,48 +373,51 @@ export async function assertPreconditions20(
   const logins = await assertLogin(client, controlRole);
 
   const failures: Failure[] = [];
-  const run = async (check: string, find: () => Promise<Failure[]>): Promise<void> => {
+  const run = async (step: number, check: string, find: () => Promise<Failure[]>): Promise<void> => {
     try {
       failures.push(...(await discarded(client, find)));
     } catch (err) {
       // A check that cannot run never passes.
-      failures.push({ check, action: `The check could not run: ${err instanceof Error ? err.message : String(err)}` });
+      failures.push({ step, check, action: `The check could not run: ${err instanceof Error ? err.message : String(err)}` });
     }
   };
-  const named = (check: string, action: string, items: string[]): Failure[] =>
-    items.length === 0 ? [] : [{ check, action, items }];
+  /** Run a check whose items are the objects that one action concerns. */
+  const objects = (step: number, check: string, action: string, find: () => Promise<string[]>): Promise<void> =>
+    run(step, check, async () => {
+      const items = await find();
+      return items.length === 0 ? [] : [{ step, check, action, items }];
+    });
 
-  await run("Owner", () => ownerFailures(client, schema));
-  await run("Control role", () => controlRoleFailures(client, schema, logins));
-  await run("Integrity", async () =>
-    named(
-      "Integrity",
-      "Remove each object, or restore the Stratum function from the migrations of @stratum-hq/lib 1.11:",
-      await integrityProblems(client, schema),
-    ),
+  await run(STEP.owner, "Owner", () => ownerFailures(client, schema));
+  await run(STEP.apply, "Control role", () => controlRoleFailures(client, schema, logins));
+  await objects(
+    STEP.integrity,
+    "Integrity",
+    "Remove each object, or restore the Stratum function from the migrations of @stratum-hq/lib 1.11:",
+    () => integrityProblems(client, schema),
   );
-  await run("Legacy switch", () => legacySwitchFailures(client, schema));
-  await run("Path column", async () =>
-    named(
-      "Path column",
-      "Change or drop each object, so that it does not use tenants.ancestry_ltree:",
-      await ancestryLtreeDependents(client, schema),
-    ),
+  await run(STEP.lock, "Legacy switch", () => legacySwitchFailures(client, schema));
+  await objects(
+    STEP.application,
+    "Path column",
+    "Change or drop each object, so that it does not use tenants.ancestry_ltree:",
+    () => ancestryLtreeDependents(client, schema),
   );
-  await run("Policies", async () =>
-    named(
-      "Policies",
-      "Change or drop each one, so that it does not read app.bypass_rls or call stratum_legacy_bypass():",
-      // The other Stratum schemas of the database still use the legacy path.
-      await legacyBypassReferences(client, await stratumSchemas(client)),
-    ),
+  await objects(
+    STEP.application,
+    "Policies",
+    "Change or drop each one, so that it does not read app.bypass_rls or call stratum_legacy_bypass():",
+    // The other Stratum schemas of the database still use the legacy path.
+    async () => legacyBypassReferences(client, await stratumSchemas(client)),
+  );
+  await objects(
+    STEP.application,
+    "Dependent objects",
+    "Change or drop each one, so that it does not use stratum_security, maintain_ancestry_ltree() or " +
+      "propagate_ancestry_ltree(), which 2.0 removes:",
+    () => droppedObjectDependents(client, schema),
   );
 
-  if (failures.length > 0) {
-    const list = failures.map(
-      ({ check, action, items = [] }) => `- ${check}: ${action}${items.map((i) => `\n    ${i}`).join("")}`,
-    );
-    throw refusal(`schema "${schema}" does not meet the preconditions.\n${list.join("\n")}`);
-  }
+  if (failures.length > 0) throw refusalList(`schema "${schema}" does not meet the preconditions.`, failures);
   await client.query(`SET LOCAL search_path = ${quoteIdentifier(schema)}, pg_temp`);
 }
