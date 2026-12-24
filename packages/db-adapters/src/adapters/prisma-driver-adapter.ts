@@ -67,70 +67,108 @@ export function newPrismaClient<C, A>(PrismaClient: PrismaDriverAdapterClientCla
   return client;
 }
 
-/** The members of a Prisma client that sets `search_path` for raw statements. */
-interface SearchPathClient {
-  $extends(extension: unknown): unknown;
-  $executeRaw(query: TemplateStringsArray, ...values: unknown[]): PromiseLike<number>;
-  $transaction(work: unknown, options?: unknown): Promise<unknown>;
+/** The statement methods of a driver connection and of its transactions. */
+interface Statements {
+  queryRaw(query: unknown): Promise<unknown>;
+  executeRaw(query: unknown): Promise<unknown>;
 }
 
-interface Operation {
-  model?: string;
-  args: unknown;
-  query(args: unknown): PromiseLike<unknown>;
-  /** Prisma sets `transaction` when the operation runs in a transaction. */
-  __internalParams?: { transaction?: unknown };
+/** The members of a driver transaction, as `@prisma/driver-adapter-utils` defines them. */
+interface DriverTransaction extends Statements {
+  options?: { usePhantomQuery?: boolean };
+  commit(): Promise<void>;
+  rollback(): Promise<void>;
+}
+
+interface DriverConnection extends Statements {
+  startTransaction(isolationLevel?: unknown): Promise<DriverTransaction>;
+  dispose?(): Promise<void>;
+}
+
+interface DriverFactory {
+  connect?(): Promise<DriverConnection>;
+}
+
+/** Commits or rolls back, and gives the connection back to its pool in each case. */
+async function endTransaction(tx: DriverTransaction, sql: "COMMIT" | "ROLLBACK"): Promise<void> {
+  try {
+    // With a phantom query, the driver sends the statement itself.
+    if (!tx.options?.usePhantomQuery) await tx.executeRaw({ sql, args: [], argTypes: [] });
+  } finally {
+    await (sql === "COMMIT" ? tx.commit() : tx.rollback());
+  }
 }
 
 /**
- * Returns the client with `search_path` set to the schema for raw statements.
- * Prisma qualifies the tables of model queries itself, but not of raw SQL.
+ * Returns the driver adapter with `search_path` set to the schema for each
+ * statement. Prisma qualifies the tables of model queries itself, but not the
+ * names in raw SQL, in triggers or in functions.
  *
- * The client sets `search_path` inside the transaction of the statement, and
- * PostgreSQL removes it at the end of that transaction. So the value has
+ * The wrapper works on the connection of the driver adapter, below the client
+ * of Prisma. So the extensions of the application do not see its statements,
+ * and the time limits of Prisma transactions do not apply to it:
+ *
+ *   - Each transaction of Prisma starts with `SET LOCAL search_path`.
+ *   - Each statement outside a transaction runs in a transaction of the driver
+ *     with the same `SET LOCAL`.
+ *
+ * PostgreSQL removes the value at the end of the transaction. So it has
  * precedence over the settings of the URL, the role and PGOPTIONS, and it stays
  * with its statement through a pooler in transaction mode.
  *
- * A raw statement outside `$transaction` gets a transaction of its own. Model
- * queries do not change.
+ * The other members of the driver adapter do not change. The first connection
+ * fails when the driver adapter has not the members that the wrapper needs.
  */
-export function withSearchPath<C>(client: C, schema: string): C {
-  const base = client as unknown as SearchPathClient;
-  // `search_path` folds an unquoted name to lower case.
-  const searchPath = /^[a-z_][a-z0-9_]*$/.test(schema) ? schema : `"${schema.replace(/"/g, '""')}"`;
-  const setSearchPath = (on: Pick<SearchPathClient, "$executeRaw">) =>
-    on.$executeRaw`SELECT set_config('search_path', ${searchPath}, true)`;
+export function withSearchPath<A>(driverAdapter: A, schema: string): A {
+  const factory = driverAdapter as unknown as DriverFactory;
+  const setSearchPath = { sql: `SET LOCAL search_path TO "${schema.replace(/"/g, '""')}"`, args: [], argTypes: [] };
 
-  return base.$extends({
-    client: {
-      // `this` is the client of the call. It keeps the extensions that the
-      // application adds, so they also apply inside the transaction.
-      async $transaction(this: unknown, work: unknown, options?: unknown): Promise<unknown> {
-        if (typeof work === "function") {
-          return base.$transaction.call(
-            this,
-            async (tx: SearchPathClient) => {
-              await setSearchPath(tx);
-              return (work as (tx: SearchPathClient) => unknown)(tx);
-            },
-            options,
-          );
-        }
-        const [, ...results] = (await base.$transaction.call(
-          this,
-          [setSearchPath(base), ...(work as unknown[])],
-          options,
-        )) as unknown[];
-        return results;
-      },
-    },
-    query: {
-      async $allOperations({ model, args, query, __internalParams }: Operation): Promise<unknown> {
-        // A transaction of this client already has the setting.
-        if (model || __internalParams?.transaction) return query(args);
-        const [, result] = (await base.$transaction([setSearchPath(base), query(args)])) as unknown[];
-        return result;
-      },
-    },
-  }) as C;
+  async function connect(): Promise<DriverConnection> {
+    const connection = await factory.connect?.();
+    if (
+      typeof connection?.queryRaw !== "function" ||
+      typeof connection.executeRaw !== "function" ||
+      typeof connection.startTransaction !== "function"
+    ) {
+      await connection?.dispose?.();
+      throw new Error(
+        "The driverAdapter class cannot set search_path: it needs connect(), which returns " +
+          "queryRaw, executeRaw and startTransaction, as PrismaPg from @prisma/adapter-pg does.",
+      );
+    }
+
+    const begin = async (isolationLevel?: unknown): Promise<DriverTransaction> => {
+      const tx = await connection.startTransaction(isolationLevel);
+      try {
+        await tx.executeRaw(setSearchPath);
+      } catch (err) {
+        // The caller needs the error of SET, not an error of ROLLBACK.
+        await endTransaction(tx, "ROLLBACK").catch(() => {});
+        throw err;
+      }
+      return tx;
+    };
+
+    const inTransaction = async <T>(statement: (tx: DriverTransaction) => Promise<T>): Promise<T> => {
+      const tx = await begin();
+      let result: T;
+      try {
+        result = await statement(tx);
+      } catch (err) {
+        await endTransaction(tx, "ROLLBACK").catch(() => {});
+        throw err;
+      }
+      await endTransaction(tx, "COMMIT");
+      return result;
+    };
+
+    // A derived object keeps each other member of the connection.
+    return Object.create(connection, {
+      queryRaw: { value: (query: unknown) => inTransaction((tx) => tx.queryRaw(query)) },
+      executeRaw: { value: (query: unknown) => inTransaction((tx) => tx.executeRaw(query)) },
+      startTransaction: { value: begin },
+    }) as DriverConnection;
+  }
+
+  return Object.create(factory as object, { connect: { value: connect } }) as A;
 }

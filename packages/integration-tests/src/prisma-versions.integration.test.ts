@@ -146,6 +146,96 @@ async function rawUse(db, slug, outer) {
   };
 }
 
+/**
+ * Runs what an application can do around a statement of a tenant client, and
+ * returns what each form saw. The base client is one that the adapter does not
+ * make, for the errors and their codes.
+ */
+async function behavior(url, a, b, concurrency) {
+  const adapter = new SchemaPrismaAdapter(PrismaClient, url, { driverAdapter: PrismaPg });
+  const db = adapter.getClient(a);
+  const other = adapter.getClient(b);
+  const base = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }, { schema: "tenant_" + a }) });
+  const rows = async (query) => [...new Set((await query).map((r) => r.tenant_id))].join();
+  const all = (on) => on.$queryRaw\`SELECT tenant_id FROM orders\`;
+  const forms = async (on) => [
+    await rows(all(on)),
+    await rows(on.$transaction((tx) => all(tx))),
+    await rows(on.$transaction([all(on)]).then(([r]) => r)),
+  ];
+  const seen = {};
+
+  // No time limit of a Prisma transaction applies to a statement.
+  await db.$executeRaw\`SELECT pg_sleep(6)\`;
+  await db.$transaction([db.$executeRaw\`SELECT pg_sleep(6)\`]);
+  const many = await Promise.allSettled(Array.from({ length: concurrency }, () => db.$executeRaw\`SELECT pg_sleep(1)\`));
+  seen.failedOfConcurrent = many.filter((r) => r.status === "rejected").map((r) => r.reason.code);
+
+  // Extensions of the application do not see or change the statements of the adapter.
+  seen.noop = await forms(db.$extends({ query: { $executeRaw: () => 0 } }));
+  seen.throwing = await forms(db.$extends({ query: { $executeRaw: () => { throw new Error("read only"); } } }));
+  const cached = db.$extends({ query: { $queryRaw: () => [{ tenant_id: "cached" }] } });
+  seen.answered = [await rows(all(cached)), await rows(all(db))];
+
+  const scoped = prismaWithTenant(db, () => "tid", {});
+  const context = (on) => on.$queryRaw\`SELECT current_setting('app.current_tenant_id', true) || ' ' || current_schema() AS tenant_id\`;
+  seen.withTenant = [
+    await rows(context(scoped)),
+    await rows(scoped.$transaction((tx) => context(tx))),
+    await rows(scoped.$transaction([context(scoped)]).then(([r]) => r)),
+    String(await scoped.order.count()),
+  ];
+
+  // A statement of one tenant client inside $transaction of another.
+  seen.crossClient = await Promise.all((await db.$transaction([all(other)])).map(rows));
+  seen.mixedClients = await Promise.all((await db.$transaction([all(db), all(other)])).map(rows));
+
+  const insert = (on, id) => on.$executeRawUnsafe(\`INSERT INTO "tenant_\${a}".orders VALUES ('\${id}', '\${a}')\`);
+  await insert(db, "dup");
+  const failures = {
+    missingTable: (c) => c.$queryRawUnsafe("SELECT * FROM nope"),
+    unique: (c) => insert(c, "dup"),
+    model: (c) => c.order.create({ data: { id: "dup", tenantId: a } }),
+    timeout: (c) => c.$executeRawUnsafe("SET LOCAL statement_timeout = 100; SELECT pg_sleep(1)"),
+    array: (c) => c.$transaction([insert(c, "atomic-array"), insert(c, "dup")]),
+    callback: (c) => c.$transaction(async (tx) => {
+      await insert(tx, "atomic-callback");
+      await tx.$queryRawUnsafe("SELECT * FROM nope");
+    }),
+  };
+  const failure = async (run) => {
+    try {
+      await run();
+    } catch (err) {
+      return JSON.stringify([err.code, err.meta]);
+    }
+    return "no error";
+  };
+  seen.codes = [];
+  seen.errorsThatDiffer = [];
+  for (const [name, run] of Object.entries(failures)) {
+    const [expected, actual] = [await failure(() => run(base)), await failure(() => run(db))];
+    seen.codes.push(name + " " + JSON.parse(actual)[0]);
+    if (actual !== expected) seen.errorsThatDiffer.push(name, expected, actual);
+  }
+
+  // More failures than the pool has connections, then as many statements.
+  const runs = Object.values(failures).filter((run) => run !== failures.timeout);
+  await Promise.all(Array.from({ length: 30 }, (_, i) => failure(() => runs[i % runs.length](db))));
+  const after = await Promise.all(Array.from({ length: 30 }, () => rows(all(db))));
+  seen.afterFailures = [...new Set(after)];
+  const [sessions] = await db.$queryRaw\`SELECT count(*) FILTER (WHERE state LIKE 'idle in%')::int AS stuck,
+    count(*)::int AS total FROM pg_stat_activity WHERE usename = current_user AND pid <> pg_backend_pid()\`;
+  seen.sessions = [String(sessions.stuck), String(sessions.total <= 30)];
+  seen.atomic = (await db.$queryRaw\`SELECT id FROM orders WHERE id LIKE 'atomic%'\`).map((r) => r.id);
+
+  // A trigger of a model write resolves its names in the tenant schema.
+  await db.order.create({ data: { id: "trigger", tenantId: a } });
+
+  await Promise.all([adapter.disconnectAll(), base.$disconnect()]);
+  return seen;
+}
+
 async function main() {
   const options = { driverAdapter: PrismaPg };
   let seen;
@@ -183,6 +273,8 @@ async function main() {
       (await adapter.getClient(s).$queryRaw\`SELECT DISTINCT tenant_id FROM orders\`).map((r) => r.tenant_id).join()));
     seen = { [a]: seenA, [b]: seenB, mixed: owners.filter((owner, i) => owner !== slugs[i]) };
     await adapter.disconnectAll();
+  } else if (mode === "behavior") {
+    seen = await behavior(url, a, b, Number(process.env.CONCURRENCY));
   } else if (mode === "database") {
     const adapter = new DatabasePrismaAdapter({}, PrismaClient, url, options);
     seen = await useTenants((s) => adapter.getClient(s), (s) => s);
@@ -307,7 +399,7 @@ for (const { id, version, packages } of VERSIONS) {
     /** What `rawUse` returns for a tenant that reaches only its own table. */
     function rawResult(path: string, outer: boolean) {
       const ids = ["-array", "-callback", ...(outer ? ["-outer"] : []), "-plain", "-unsafe"];
-      return { path, plain: ids, unsafe: ids, array: ids, callback: ids, extension: ["$executeRaw", "$queryRaw"] };
+      return { path, plain: ids, unsafe: ids, array: ids, callback: ids, extension: ["$queryRaw"] };
     }
 
     /** Runs raw SQL of two tenants on a server, and checks each table. */
@@ -351,6 +443,61 @@ for (const { id, version, packages } of VERSIONS) {
         }
       } finally {
         for (const client of clients) await client.end();
+      }
+    }
+
+    /** Runs `behavior` on a server, and checks the rows that a trigger wrote. */
+    async function expectUnchangedClientBehavior(server: string, concurrency: number): Promise<void> {
+      const [a, b] = schemaSlugs;
+      for (const schema of ["public", ...schemaSlugs.map(tenantSchemaName)]) {
+        await admin.query(`CREATE TABLE "${schema}".orders_log (id text)`);
+        await admin.query(`GRANT INSERT ON "${schema}".orders_log TO "${tenantRole}"`);
+      }
+      await admin.query("TRUNCATE public.orders");
+      await admin.query("INSERT INTO public.orders VALUES ('public-seed', 'public')");
+      for (const slug of schemaSlugs) {
+        const schema = tenantSchemaName(slug);
+        await admin.query(`TRUNCATE "${schema}".orders`);
+        await admin.query(`INSERT INTO "${schema}".orders VALUES ('seed', $1)`, [slug]);
+      }
+      // The function names its table without a schema.
+      await admin.query(`CREATE FUNCTION public.log_order() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN INSERT INTO orders_log VALUES (NEW.id); RETURN NEW; END $$`);
+      await admin.query(`CREATE TRIGGER log_order AFTER INSERT ON "${tenantSchemaName(a)}".orders
+        FOR EACH ROW WHEN (NEW.id = 'trigger') EXECUTE FUNCTION public.log_order()`);
+      try {
+        const url = withPublicSettings(loginUrl(server), "public");
+        const tenantContext = `tid ${tenantSchemaName(a)}`;
+        expect(check("behavior", url, a, b, { CONCURRENCY: String(concurrency) })).toEqual({
+          failedOfConcurrent: [],
+          noop: [a, a, a],
+          throwing: [a, a, a],
+          answered: ["cached", a],
+          withTenant: [tenantContext, tenantContext, tenantContext, "1"],
+          // Each statement runs with the client that made it, and never in `public`.
+          crossClient: [b],
+          mixedClients: [a, b],
+          codes: [
+            "missingTable P2010",
+            "unique P2010",
+            "model P2002",
+            "timeout P2010",
+            "array P2010",
+            "callback P2010",
+          ],
+          errorsThatDiffer: [],
+          afterFailures: [a],
+          sessions: ["0", "true"],
+          atomic: [],
+        });
+        const log = await admin.query(`SELECT id FROM "${tenantSchemaName(a)}".orders_log`);
+        expect(log.rows).toEqual([{ id: "trigger" }]);
+        expect((await admin.query("SELECT id FROM public.orders_log")).rows).toEqual([]);
+      } finally {
+        await admin.query("DROP FUNCTION public.log_order() CASCADE");
+        for (const schema of ["public", ...schemaSlugs.map(tenantSchemaName)]) {
+          await admin.query(`DROP TABLE "${schema}".orders_log`);
+        }
       }
     }
 
@@ -446,6 +593,15 @@ for (const { id, version, packages } of VERSIONS) {
       // PgBouncer has one server connection for each login and database.
       await expectRawUseStaysWithTheTenant(POOLER_URL!, false);
     });
+
+    it("keeps the limits, errors and extensions of a Prisma client", async () => {
+      await expectUnchangedClientBehavior(BASE_URL, 40);
+    }, 120_000);
+
+    it.skipIf(!POOLER_URL)("keeps them through PgBouncer in transaction mode", async () => {
+      // One server connection runs the statements in turn, so fewer of them wait.
+      await expectUnchangedClientBehavior(POOLER_URL!, 8);
+    }, 120_000);
 
     it("refuses the datasource URL form with an error that names the driverAdapter option", async () => {
       const countRows = async () => {

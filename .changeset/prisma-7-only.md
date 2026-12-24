@@ -10,9 +10,10 @@ Prisma 7 first.
   required options object, with the `driverAdapter` option. The form with only a
   datasource URL, and a number of clients as the last argument, do not exist. Use
   `{ driverAdapter: PrismaPg, maxClients }`.
-- The tenant clients of `SchemaPrismaAdapter` set `search_path`, so raw SQL uses
-  the tenant schema. The tenant clients of `DatabasePrismaAdapter` do the same
-  when the URL has a `schema` parameter.
+- Each statement of a tenant client of `SchemaPrismaAdapter` runs with
+  `search_path` set to the tenant schema, so raw SQL uses it. The clients of
+  `DatabasePrismaAdapter` do the same when the URL has a `schema` parameter. A
+  statement outside a transaction takes four round trips.
 - A client without `$extends`, such as a Prisma 8 client, gets an error that
   names Prisma 7, before any query.
 - `stratum init` and `stratum scaffold prisma` write a Prisma 7 client, and name
@@ -21,5 +22,6 @@ Prisma 7 first.
   package that the written files import.
 - In a Next.js project, the two commands write the import of the Prisma client
   without `.js`.
-- In a project on a Prisma major version other than 7, `stratum init` links the
-  page to follow and names no Prisma package in the install commands.
+- In a project on a Prisma major version other than 7, `stratum init` and
+  `stratum scaffold prisma` link the page to follow and name no Prisma package
+  in the install commands.

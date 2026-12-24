@@ -36,7 +36,7 @@ const orders = await withTenantContext(pool, tenantId, async (client) => {
 
 `RawAdapter` sends `RESET app.current_tenant_id` after `COMMIT`. That statement is outside the transaction, so it can reach a different server connection. Isolation does not depend on it, because the tenant context already ended with the transaction.
 
-The tenant clients of `SchemaPrismaAdapter` follow this rule. They set `search_path` inside the transaction of each raw statement, not for the connection. See [Raw SQL](/packages/db-adapters/#raw-sql).
+The tenant clients of `SchemaPrismaAdapter` follow this rule. They set `search_path` inside each transaction, not for the connection. See [Raw SQL](/packages/db-adapters/#raw-sql).
 
 ## What Stratum tests
 
@@ -49,13 +49,14 @@ Through this setup, the tests show these results:
 - The library, with `pool` and `adminPool` both on PgBouncer, keeps the config and the descendants of two tenant trees apart. `initialize()` with `enforceRls: true` passes, and `runScopedJob` reads the rows of one tenant.
 - A second client without a tenant context reads no row during and after a call of each adapter and of `runScopedJob`.
 - A `SET` for the session by one client lets a second client read the rows of that tenant.
-- PgBouncer refuses the startup parameters `options` and `statement_timeout`.
+- PgBouncer refuses the startup parameter `statement_timeout`, and `app.current_tenant_id` in the startup parameter `options`.
+- PgBouncer accepts `search_path` in `options`. On PostgreSQL 18, each client keeps its own value.
 
 The test runs the migrations on a direct connection. Stratum does not test the migrations, the CLI or the control plane through a pooler.
 
 ## Migrations and the CLI
 
-Run `migrate()`, `stratum migrate` and the `stratum db` commands on a direct connection to PostgreSQL, not through a pooler. Leave `autoMigrate` off when `adminPool` or `pool` connects through a pooler. `stratum db roles` sends the startup parameter `options`, which PgBouncer refuses by default.
+Run `migrate()`, `stratum migrate` and the `stratum db` commands on a direct connection to PostgreSQL, not through a pooler. Leave `autoMigrate` off when `adminPool` or `pool` connects through a pooler. `stratum db roles` chooses the schema with `search_path` in the startup parameter `options`, so [do not run it through a pooler](#pgbouncer).
 
 ## PgBouncer
 
@@ -68,7 +69,8 @@ pool_mode = transaction
 
 - **The default `pool_mode` is `session`.** Set `transaction` to share server connections between transactions.
 - **PgBouncer does not run `server_reset_query` in transaction mode by default** ([configuration](https://www.pgbouncer.org/config.html)). The setting `server_reset_query_always = 1` changes this. Do not use it to remove a tenant context. Keep the context local to the transaction.
-- **Startup parameters.** `pg` sends `statement_timeout` and `options` as startup parameters when you set them in the pool configuration, and PgBouncer refuses them. Set a timeout on the database role instead, with `ALTER ROLE ... SET statement_timeout`. If you add a parameter to `ignore_startup_parameters`, PgBouncer drops it, and the setting has no effect.
+- **Startup parameters.** PgBouncer refuses a startup parameter that it does not track, such as `statement_timeout`, or `app.current_tenant_id` in `options`. Set a timeout on the database role instead, with `ALTER ROLE ... SET statement_timeout`. If you add a parameter to `ignore_startup_parameters`, PgBouncer drops it, and the setting has no effect.
+- **Do not choose a tenant schema with a startup parameter.** PgBouncer 1.26.2 accepts `options=-c search_path=<schema>`. On PostgreSQL 16, one client then gets the path of another client after its first query. A check outside the Stratum test suite measured this. On PostgreSQL 18, each client keeps its own path, because the server reports `search_path` ([configuration](https://www.pgbouncer.org/config.html)). Set the path inside a transaction instead, as the schema adapters of `@stratum-hq/db-adapters` do.
 - **Session features.** `LISTEN`, session advisory locks and SQL `PREPARE` do not work in transaction mode ([features](https://www.pgbouncer.org/features.html)).
 
 ## Neon

@@ -57,7 +57,7 @@ export function prismaClientSpecifier(framework: string | null): string {
  * The Prisma major version of the project, from the version range in its
  * package.json. It is `null` when the range names no number.
  */
-function prismaMajor(cwd: string): number | null {
+export function prismaMajor(cwd: string): number | null {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf8"));
     const allDeps = { ...pkg.dependencies, ...pkg.devDependencies };
@@ -66,6 +66,16 @@ function prismaMajor(cwd: string): number | null {
   } catch {
     return null;
   }
+}
+
+/** Prints the page to follow for a project on a Prisma major version other than 7. */
+export function printPrismaPage(major: number): void {
+  log.warn(`Your project uses Prisma ${major}, and the generated Prisma code needs Prisma 7.`);
+  log.dim(
+    major < 7
+      ? `   Upgrade first: https://docs.stratum-hq.org/guides/v2-migration/#prisma`
+      : `   Use the recipe: https://docs.stratum-hq.org/guides/prisma-rls/#prisma-8`,
+  );
 }
 
 /** The packages that the package.json of the project names. */
@@ -247,12 +257,7 @@ export async function init(flags: Record<string, string | boolean>): Promise<voi
   if (installsPrisma) {
     log.dim(`   npm install -D prisma@7`);
   } else if (major !== null) {
-    log.warn(`Your project uses Prisma ${major}, and the generated Prisma code needs Prisma 7.`);
-    log.dim(
-      major < 7
-        ? `   Upgrade first: https://docs.stratum-hq.org/guides/v2-migration/#prisma`
-        : `   Use the recipe: https://docs.stratum-hq.org/guides/prisma-rls/#prisma-8`,
-    );
+    printPrismaPage(major);
   }
   console.log();
   log.info(`2. Set up your database:`);
