@@ -6,6 +6,7 @@ import {
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
 } from "./helpers/db.js";
 
 /** Polls until `check` returns true, or fails after `timeoutMs`. */
@@ -23,7 +24,7 @@ describe("webhook deliveries use the webhooks that existed when the event was cr
 
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   });
 
   afterEach(async () => {

@@ -15,9 +15,14 @@ async function warningsFor(nodeEnv: string | undefined, enforceRls = false): Pro
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   // initialize() also reads the catalog for the control-role check
   // (role-model.ts), on a client of the pool with the search path pinned.
-  const query = vi.fn().mockResolvedValue({ rows: [] });
-  const pool = { query, connect: vi.fn().mockResolvedValue({ query, release: vi.fn() }) } as unknown as pg.Pool;
-  const stratum = new Stratum({ pool, logger, autoMigrate: true, enforceRls });
+  // The two pools log in as two roles, as autoMigrate requires.
+  const poolOf = (login: string) => {
+    const query = vi.fn(async (sql: string) => ({
+      rows: sql === "SELECT current_user::text AS me" ? [{ me: login }] : [],
+    }));
+    return { query, connect: vi.fn().mockResolvedValue({ query, release: vi.fn() }) } as unknown as pg.Pool;
+  };
+  const stratum = new Stratum({ pool: poolOf("app"), adminPool: poolOf("admin"), logger, autoMigrate: true, enforceRls });
   await stratum.initialize();
   return logger.warn.mock.calls.map((c) => String(c[0]));
 }

@@ -187,11 +187,7 @@ async function roles(flags: Record<string, string | boolean>): Promise<void> {
       log.fail("The control role is not applied; the hardening is not active.");
       process.exit(1);
     }
-    log.info(
-      report.legacyBypass === false
-        ? "Next: deploy with adminPool (DATABASE_ADMIN_URL)."
-        : "Next: deploy with adminPool (DATABASE_ADMIN_URL), then run `stratum db lock`.",
-    );
+    log.info("Next: deploy with adminPool (DATABASE_ADMIN_URL).");
     console.log();
   } finally {
     await pool.end();

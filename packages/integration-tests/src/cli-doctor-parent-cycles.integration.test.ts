@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { Stratum } from "@stratum-hq/lib";
-import { getPool, closePool, runMigrations, cleanTestData } from "./helpers/db.js";
+import { getPool, closePool, runMigrations, cleanTestData, getAppPool, getAdminPool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 import { createControlLogin } from "./helpers/role-model.js";
 
@@ -155,7 +155,7 @@ beforeAll(async () => {
   await pool.query(`GRANT USAGE ON SCHEMA public TO ${APP_ROLE}`);
   await pool.query(`GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${APP_ROLE}`);
   adminUrl = await createControlLogin(pool, ADMIN_ROLE);
-  stratum = new Stratum({ pool });
+  stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
 });
 
 afterEach(async () => {

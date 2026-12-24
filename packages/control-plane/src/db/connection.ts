@@ -34,7 +34,7 @@ export function getPool(): pg.Pool {
  * The admin login's pool, from DATABASE_ADMIN_URL, or undefined when it is
  * not set. The admin login is a member of the control role of
  * @stratum-hq/lib migration 032: the library, the migrations and the
- * isolation service run on it, and the library sets no app.bypass_rls.
+ * isolation service run on it.
  */
 export function getAdminPool(): pg.Pool | undefined {
   const url = process.env.DATABASE_ADMIN_URL;

@@ -80,7 +80,7 @@ export async function assertIsolation(
 }
 
 /**
- * The part of a Stratum instance (`new Stratum({ pool })` from
+ * The part of a Stratum instance (`new Stratum({ pool, adminPool })` from
  * `@stratum-hq/lib`) that assertConfigInheritance uses.
  */
 export interface ConfigInheritanceTarget {
@@ -111,7 +111,7 @@ export async function assertConfigInheritance(
 ): Promise<void> {
   if (typeof stratum?.setConfig !== "function" || typeof stratum?.resolveConfig !== "function") {
     throw new TypeError(
-      "assertConfigInheritance expects a Stratum instance (new Stratum({ pool }) from @stratum-hq/lib).",
+      "assertConfigInheritance expects a Stratum instance (new Stratum({ pool, adminPool }) from @stratum-hq/lib).",
     );
   }
   const existing = (await stratum.resolveConfig(childId))[key];

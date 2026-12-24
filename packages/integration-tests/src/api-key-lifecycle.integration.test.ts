@@ -7,6 +7,7 @@ import {
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
 } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 import { createControlLogin } from "./helpers/role-model.js";
@@ -49,7 +50,7 @@ describe("API key lifecycle (integration)", () => {
 
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   });
 
   afterEach(async () => {
@@ -208,9 +209,13 @@ describe("API key lifecycle (integration)", () => {
 
       // One connection: validation must not need a second one while it holds
       // the first. The timeout turns a would-be deadlock into a failure.
-      const onePool = new pg.Pool({ connectionString: TEST_DATABASE_URL, max: 1, connectionTimeoutMillis: 2000 });
+      const onePool = new pg.Pool({
+        connectionString: getAdminPool().options.connectionString,
+        max: 1,
+        connectionTimeoutMillis: 2000,
+      });
       try {
-        const result = await new Stratum({ pool: onePool }).validateApiKey(key.plaintext_key);
+        const result = await new Stratum({ pool: getAppPool(), adminPool: onePool }).validateApiKey(key.plaintext_key);
         expect(result!.scopes).toEqual(["read"]);
         // The stamp takes the one connection only after validation releases it.
         expect((await keyRow(key.id)).last_used_at).not.toBeNull();

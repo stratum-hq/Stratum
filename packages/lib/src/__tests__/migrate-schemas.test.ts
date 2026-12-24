@@ -108,7 +108,7 @@ beforeEach(() => {
 });
 
 describe("migrateAllSchemas", () => {
-  it("discovers schemas from tenants table under the RLS bypass", async () => {
+  it("discovers schemas from tenants table and sets no session setting first", async () => {
     const pool = createMockPool(["acme", "globex"]);
     await migrateAllSchemas({ pool });
     const discovery = pool._clients.find((c: ReturnType<typeof createMockClient>) =>
@@ -116,10 +116,7 @@ describe("migrateAllSchemas", () => {
     );
     expect(discovery).toBeDefined();
     const sqls = discovery!.query.mock.calls.map((call: unknown[]) => String(call[0]));
-    const bypassAt = sqls.findIndex((q: string) => q.includes("app.bypass_rls = 'on'"));
-    const selectAt = sqls.findIndex((q: string) => q.includes("SELECT slug FROM tenants"));
-    expect(bypassAt).toBeGreaterThanOrEqual(0);
-    expect(bypassAt).toBeLessThan(selectAt);
+    expect(sqls.some((q: string) => q.includes("app.bypass_rls"))).toBe(false);
   });
 
   it("runs migrations per schema with correct search_path", async () => {

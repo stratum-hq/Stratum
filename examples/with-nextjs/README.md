@@ -27,6 +27,8 @@ Create a `.env.local` file:
 
 ```env
 DATABASE_URL=postgres://user:pass@localhost:5432/mydb
+# A login that is a member of the Stratum control role (adminPool)
+DATABASE_ADMIN_URL=postgres://admin:pass@localhost:5432/mydb
 ROOT_DOMAIN=app.example.com
 JWT_SECRET=<output of: openssl rand -hex 32>
 STRATUM_ENCRYPTION_KEY=<output of: openssl rand -hex 32>

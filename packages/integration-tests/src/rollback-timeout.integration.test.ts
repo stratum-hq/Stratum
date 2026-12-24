@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import pg from "pg";
-import { RawAdapter, withRlsBypass, withTenantContext } from "@stratum-hq/db-adapters";
+import { RawAdapter, withTenantContext } from "@stratum-hq/db-adapters";
 
 /**
  * With a client-side query_timeout, a slow statement fails in the client while
@@ -59,11 +59,6 @@ describe("a transaction whose ROLLBACK times out", () => {
         await c.query("SELECT pg_sleep(0.8)");
       }),
     );
-    expect(seen).toEqual(clean);
-  });
-
-  it("does not hand its connection to the next caller (withRlsBypass)", async () => {
-    const seen = await settingsAfter((pool) => withRlsBypass(pool, (c) => c.query("SELECT pg_sleep(0.8)")));
     expect(seen).toEqual(clean);
   });
 

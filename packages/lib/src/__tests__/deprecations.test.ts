@@ -35,14 +35,6 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("new Stratum() without adminPool", () => {
-  it("warns one time for two instances", () => {
-    new Stratum({ pool, logger: noopLogger });
-    new Stratum({ pool, logger: noopLogger });
-    expect(codes()).toEqual(["STRATUM_NO_ADMIN_POOL"]);
-  });
-});
-
 describe("allowLegacyKeyHashes not set", () => {
   it("warns one time for two instances when the HMAC secret exists", () => {
     vi.stubEnv("STRATUM_API_KEY_HMAC_SECRET", "s".repeat(32));

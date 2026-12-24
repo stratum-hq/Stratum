@@ -75,7 +75,7 @@ beforeAll(async () => {
   await suPool.query(`GRANT ALL ON SCHEMA public TO "${APP}"`);
 
   await migrate({ pool: suPool });
-  const stratum = new Stratum({ pool: suPool, logger: noopLogger });
+  const stratum = new Stratum({ pool: suPool, adminPool: suPool, logger: noopLogger });
   tenantId = (await stratum.createTenant({ name: "Roles A", slug: "cli_roles_a" })).id;
   await stratum.createTenant({ name: "Roles A1", slug: "cli_roles_a1", parent_id: tenantId });
   await giveStratumObjectsTo(suPool, APP);
@@ -185,7 +185,6 @@ describe("after stratum db roles --apply", () => {
     expect(line(out, "Control role")).toMatch(/Hardening active/);
     expect(line(out, "App role")).toMatch(/Not a member or owner/);
     expect(line(out, "Admin role")).toMatch(/Can act as the control plane/);
-    expect(line(out, "Legacy switch")).toMatch(/Off:/);
     expect(line(out, "Stratum policies")).toMatch(/match the Stratum policies/);
     expect(out).not.toContain("legacy app.bypass_rls path");
     const depth = out.match(/Tree depth\s+Max depth: (\d+)/);
