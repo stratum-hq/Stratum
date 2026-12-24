@@ -98,7 +98,7 @@ await setSchemaSearchPath(client, "acme", ["extensions"]); // inside BEGIN ... C
 
 Extra schemas come **after** the tenant schema, and each entry must be a plain identifier (`/^[a-zA-Z_][a-zA-Z0-9_]*$/`, validated like tenant schema names). The trade-off: an unqualified table name missing from the tenant schema resolves in the extra schemas too, so list only schemas that hold no tenant data. Prefer a dedicated extensions schema over `public`. Column defaults that call an extension function, such as `DEFAULT gen_random_bytes(16)`, are bound when the table is created and work without any extra schema.
 
-Prisma qualifies every table with its datasource schema, so `search_path` does not route it. For Prisma, use `new SchemaPrismaAdapter(PrismaClient, datasourceUrl, { driverAdapter: PrismaPg }).getClient(tenantSlug)`, which gives each tenant a client bound to its own schema. Its raw SQL (`$queryRaw`, `$executeRaw`) also uses that schema. The driver adapter is necessary because Prisma 7 ignores the `schema` URL parameter.
+Prisma qualifies every table with its datasource schema, so `search_path` does not route it. For Prisma, use `new SchemaPrismaAdapter(PrismaClient, datasourceUrl, { driverAdapter: PrismaPg }).getClient(tenantSlug)`, which gives each tenant a client bound to its own schema. Its raw SQL (`$queryRaw`, `$executeRaw`) also uses that schema. By default it searches no other schema; `extraSearchPath: ["public"]` adds one, for example for the operators of an extension. The driver adapter is necessary because Prisma 7 ignores the `schema` URL parameter.
 
 ## Database-per-tenant pools
 

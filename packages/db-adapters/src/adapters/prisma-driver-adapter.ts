@@ -2,6 +2,7 @@
 // adapter, such as PrismaPg from @prisma/adapter-pg, and the driver adapter
 // holds the connection string and the schema.
 // The types are structural, so this package needs no Prisma dependency.
+import { tenantSearchPath } from "../schema/session.js";
 
 /**
  * A driver adapter class with the constructor of PrismaPg from @prisma/adapter-pg:
@@ -18,6 +19,13 @@ export interface PrismaDriverAdapterOptions<A> {
   driverAdapter: PrismaDriverAdapterClass<A>;
   /** The maximum number of cached tenant clients. The default is 50. */
   maxClients?: number;
+  /**
+   * Schemas searched after the tenant schema, for example one holding
+   * extension functions or types. Default: none. An unqualified table missing
+   * from the tenant schema resolves in these schemas, so list only schemas
+   * that hold no tenant data.
+   */
+  extraSearchPath?: string[];
 }
 
 /** A PrismaClient class that takes a driver adapter. */
@@ -86,15 +94,12 @@ interface DriverConnection extends Statements {
 }
 
 interface DriverFactory {
-  connect?(): Promise<DriverConnection>;
+  connect?(): Promise<DriverConnection | undefined>;
 }
 
 const noArgs = (sql: string) => ({ sql, args: [], argTypes: [] });
 
-/**
- * Commits or rolls back. The connection goes back to its pool only when the
- * transaction ended.
- */
+/** Commits or rolls back, and then releases the connection. */
 async function endTransaction(tx: DriverTransaction, sql: "COMMIT" | "ROLLBACK"): Promise<void> {
   // With a phantom query, the driver sends the statement itself.
   if (!tx.options?.usePhantomQuery) {
@@ -109,8 +114,9 @@ async function endTransaction(tx: DriverTransaction, sql: "COMMIT" | "ROLLBACK")
 }
 
 /**
- * Closes the connection of a transaction whose end failed. The transaction can
- * still be open, and the next statement on the connection would commit its work.
+ * Gives up the connection of a transaction whose COMMIT or ROLLBACK failed. The
+ * transaction can still be open, and the next statement on the connection would
+ * commit its work.
  */
 async function discard(tx: DriverTransaction): Promise<void> {
   // A transaction of PrismaPg holds its pg client, and release(true) closes it.
@@ -123,6 +129,75 @@ async function discard(tx: DriverTransaction): Promise<void> {
     .executeRaw(noArgs("ROLLBACK"))
     .then(() => tx.rollback())
     .catch(() => {});
+}
+
+/**
+ * Returns a transaction for the client of Prisma, which sends COMMIT or ROLLBACK
+ * and calls commit() or rollback().
+ *
+ *   - The connection goes back to its pool only after a COMMIT or ROLLBACK that
+ *     succeeds. When none succeeded before commit() or rollback(), or one failed,
+ *     the transaction is ended here. Some query engines of Prisma call neither
+ *     method after a failed COMMIT.
+ *   - A transaction has one end. Some query engines send a second one, for
+ *     example when the time limit of a transaction expires while it commits. The
+ *     connection can run the transaction of another caller by then, so no later
+ *     call reaches it.
+ */
+function releaseWhenEnded(tx: DriverTransaction): DriverTransaction {
+  // With a phantom query, the driver sends the statement itself.
+  if (tx.options?.usePhantomQuery) return tx;
+  /** Whether the last COMMIT or ROLLBACK of Prisma succeeded. */
+  let outcome: Promise<boolean> | undefined;
+  let running = false; // that statement has no result yet
+  let closed = false; // the release of the connection started
+
+  const release = async (sql: "COMMIT" | "ROLLBACK") => {
+    closed = true;
+    const succeeded = await outcome;
+    if (succeeded) await (sql === "COMMIT" ? tx.commit() : tx.rollback());
+    else await endTransaction(tx, succeeded === false ? "ROLLBACK" : sql);
+  };
+  // After COMMIT or ROLLBACK, a statement would run outside the transaction and its search_path.
+  const refuseAfterEnd = () => {
+    if (closed || outcome) throw new Error("The transaction has ended.");
+  };
+
+  return replaceMembers(tx, {
+    queryRaw: async (query: unknown) => {
+      refuseAfterEnd();
+      return tx.queryRaw(query);
+    },
+    executeRaw: async (query: unknown) => {
+      const { sql } = query as { sql?: string };
+      if (sql !== "COMMIT" && sql !== "ROLLBACK") {
+        refuseAfterEnd();
+        return tx.executeRaw(query);
+      }
+      // A success, so that a late end does not change what the caller sees.
+      if (closed || running) return 0;
+      running = true;
+      const sent = tx.executeRaw(query);
+      outcome = sent.then(
+        () => true,
+        () => false,
+      );
+      try {
+        return await sent;
+      } catch (err) {
+        if (!closed) await release("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        running = false;
+      }
+    },
+    commit: async () => {
+      if (!closed) await release("COMMIT");
+    },
+    rollback: async () => {
+      if (!closed) await release("ROLLBACK");
+    },
+  }) as DriverTransaction;
 }
 
 const ignoreError = () => {};
@@ -163,8 +238,8 @@ function replaceMembers(original: object, members: Record<string, unknown>): obj
 }
 
 /**
- * Returns the driver adapter with `search_path` set to the schema for each
- * statement. Prisma qualifies the tables of model queries itself, but not the
+ * Returns the driver adapter with `search_path` set to the schema, and then the
+ * extra schemas, for each statement. Prisma qualifies the tables of model queries itself, but not the
  * names in raw SQL, in triggers or in functions.
  *
  * The wrapper works on the connection of the driver adapter, below the client
@@ -182,9 +257,13 @@ function replaceMembers(original: object, members: Record<string, unknown>): obj
  * The other members of the driver adapter do not change. The first connection
  * fails when the driver adapter has not the members that the wrapper needs.
  */
-export function withSearchPath<A>(driverAdapter: A, schema: string): A {
+export function withSearchPath<A>(driverAdapter: A, schema: string, extraSearchPath?: string[]): A {
   const factory = driverAdapter as unknown as DriverFactory;
-  const setSearchPath = noArgs(`SET LOCAL search_path TO "${schema.replace(/"/g, '""')}"`);
+  const searchPath = tenantSearchPath(`"${schema.replace(/"/g, '""')}"`, extraSearchPath);
+  const setSearchPath = noArgs(`SET LOCAL search_path TO ${searchPath}`);
+  const unsupported =
+    "The driverAdapter class cannot set search_path: it needs connect(), which returns " +
+    "queryRaw, executeRaw and startTransaction, as PrismaPg from @prisma/adapter-pg does.";
 
   async function connect(): Promise<DriverConnection> {
     const connection = await factory.connect?.();
@@ -194,10 +273,7 @@ export function withSearchPath<A>(driverAdapter: A, schema: string): A {
       typeof connection.startTransaction !== "function"
     ) {
       await connection?.dispose?.();
-      throw new Error(
-        "The driverAdapter class cannot set search_path: it needs connect(), which returns " +
-          "queryRaw, executeRaw and startTransaction, as PrismaPg from @prisma/adapter-pg does.",
-      );
+      throw new Error(unsupported);
     }
     listenToNewClients(connection);
 
@@ -229,7 +305,7 @@ export function withSearchPath<A>(driverAdapter: A, schema: string): A {
     return replaceMembers(connection, {
       queryRaw: (query: unknown) => inTransaction((tx) => tx.queryRaw(query)),
       executeRaw: (query: unknown) => inTransaction((tx) => tx.executeRaw(query)),
-      startTransaction: begin,
+      startTransaction: async (isolationLevel?: unknown) => releaseWhenEnded(await begin(isolationLevel)),
     }) as DriverConnection;
   }
 

@@ -14,6 +14,11 @@ Prisma 7 first.
   `search_path` set to the tenant schema, so raw SQL uses it. The clients of
   `DatabasePrismaAdapter` do the same when the URL has a `schema` parameter. A
   statement outside a transaction takes four round trips.
+- The option `extraSearchPath` of both adapters names schemas to search after
+  that schema, for example `["public"]` for a `@db.Citext` column. By default
+  the path holds the tenant schema only.
+- A connection of a Prisma transaction goes back to its pool only after a
+  `COMMIT` or `ROLLBACK` that succeeds, and a transaction has one end.
 - A client without `$extends`, such as a Prisma 8 client, gets an error that
   names Prisma 7, before any query.
 - `stratum init` and `stratum scaffold prisma` write a Prisma 7 client, and name
