@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { meetsServerVersion } from "@stratum-hq/lib";
 import {
   connectDb,
   connectAdminDb,
@@ -54,7 +55,7 @@ export async function health(flags: Record<string, string | boolean>): Promise<v
     const versionResult = await pool.query("SHOW server_version;");
     const version = versionResult.rows[0].server_version;
     const major = parseInt(version.split(".")[0], 10);
-    if (major >= 16) {
+    if (meetsServerVersion(major * 10000)) {
       log.success(`PostgreSQL ${version}`);
     } else {
       fail(`PostgreSQL ${version} (16+ required)`);

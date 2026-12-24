@@ -5,6 +5,7 @@ import path from "node:path";
 import { bootstrapRolesSql, integrityChecksPlpgsql, APP_READ_TABLES, STRATUM_FUNCTION_BODY_MD5 } from "../role-model.js";
 import { setApplyControlRole, STRATUM_CONTROL_ROLE } from "../migration-sql.js";
 import * as lib from "../index.js";
+import { meetsServerVersion } from "../server-version.js";
 
 describe("bootstrapRolesSql", () => {
   it("creates the default control role and grants it the schema when called without options", () => {
@@ -45,6 +46,14 @@ describe("bootstrapRolesSql", () => {
     const firstStatement = sql.split("\n").find((l) => l.trim() !== "" && !l.startsWith("--"));
     expect(firstStatement).toBe("SET search_path = pg_catalog, pg_temp;");
     expect(sql.trimEnd().endsWith("RESET search_path;")).toBe(true);
+  });
+
+  it("refuses an older server before it reads or changes an object", () => {
+    const sql = bootstrapRolesSql({ adminRole: "acme_admin", appRole: "acme_app" });
+    const guard = sql.indexOf("Stratum needs PostgreSQL 16 or later");
+    expect(guard).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(sql.indexOf("DECLARE"));
+    expect(guard).toBeLessThan(sql.indexOf("GRANT "));
   });
 
   it("revokes CREATE on the schema from PUBLIC and from the app role", () => {
@@ -155,5 +164,15 @@ describe("warnLegacyKeyHashRefused", () => {
     expect(warn.mock.calls[0]).toHaveLength(1);
     expect(String(warn.mock.calls[0][0])).toContain("allowLegacyKeyHashes: true");
     expect(String(warn.mock.calls[0][0])).toContain("STRATUM_ALLOW_LEGACY_KEY_HASHES=true");
+  });
+});
+
+describe("meetsServerVersion", () => {
+  it.each([
+    [150019, false],
+    [160000, true],
+    [190000, true],
+  ])("answers for server_version_num %i", (versionNum, supported) => {
+    expect(meetsServerVersion(versionNum)).toBe(supported);
   });
 });

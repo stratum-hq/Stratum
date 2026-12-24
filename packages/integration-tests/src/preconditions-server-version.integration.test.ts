@@ -1,12 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { spawnSync } from "node:child_process";
 import pg from "pg";
-import { migrate } from "@stratum-hq/lib";
+import { bootstrapRolesSql, migrate } from "@stratum-hq/lib";
 import { publishedCli1x, publishedLib1x } from "./helpers/published-1x.js";
 import { readSchema } from "./helpers/schema-catalog.js";
 
 /**
- * migrate() refuses PostgreSQL 15. PG15_DATABASE_URL names a superuser of a
+ * migrate() and bootstrapRolesSql() refuse PostgreSQL 15. PG15_DATABASE_URL names a superuser of a
  * server of that version, which one CI job starts for this test.
  */
 
@@ -73,4 +73,19 @@ describe.skipIf(!URL_15)("migrate() on PostgreSQL 15", () => {
       await pool.end();
     }
   }, 300_000);
+
+  it("runs no statement of bootstrapRolesSql() and states the server it needs", async () => {
+    const pool = new pg.Pool({ connectionString: URL_15, max: 1 });
+    const sql = bootstrapRolesSql({ controlRole: "pre_15_control", adminRole: "pre_15_admin" });
+    try {
+      await expect(pool.query(sql)).rejects.toThrow(
+        /^Stratum needs PostgreSQL 16 or later\. The server is PostgreSQL 15\.\d+/,
+      );
+
+      const roles = await pool.query("SELECT rolname FROM pg_roles WHERE rolname = 'pre_15_control'");
+      expect(roles.rows).toEqual([]);
+    } finally {
+      await pool.end();
+    }
+  });
 });

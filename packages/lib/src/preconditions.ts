@@ -6,6 +6,7 @@ import type pg from "pg";
 import { MIGRATIONS_1X, RENAMED_MIGRATION_NAMES } from "./migration-names.js";
 import { ROLE_NAME, STRATUM_CONTROL_ROLE } from "./migration-sql.js";
 import { PINNED_SEARCH_PATH, quoteIdentifier } from "./pinned-query.js";
+import { meetsServerVersion } from "./server-version.js";
 import {
   ancestryLtreeDependents,
   controlRoleBlockers,
@@ -79,7 +80,7 @@ function refusalList(what: string, failures: readonly Failure[]): Error {
 }
 
 /**
- * Refuse a server below PostgreSQL 16, for a new database too.
+ * Refuse a server that does not meet the server precondition, for a new database too.
  *
  * @throws When the server is older.
  */
@@ -88,7 +89,7 @@ export async function assertServerVersion(client: pg.ClientBase): Promise<void> 
     "SELECT pg_catalog.current_setting('server_version_num')::pg_catalog.int4 AS num",
   );
   const { num } = rows[0];
-  if (num >= 160000) return;
+  if (meetsServerVersion(num)) return;
   throw refusal(
     `the server is PostgreSQL ${Math.floor(num / 10000)}.${num % 10000}. ` +
       "Upgrade the server to PostgreSQL 16 or later.",

@@ -85,7 +85,7 @@ Then set up the database in three steps.
 
 </Steps>
 
-The SQL is the output of `bootstrapRolesSql()` from `@stratum-hq/lib`, so you can also run it with `psql` or a migration tool. It is idempotent. It:
+The SQL is the output of `bootstrapRolesSql()` from `@stratum-hq/lib`, so you can also run it with `psql -v ON_ERROR_STOP=1` or a migration tool. It is idempotent. It:
 
 - checks that the Stratum tables carry only what the Stratum migrations created, and stops otherwise (see below);
 - creates `stratum_control` (NOLOGIN) when it does not exist, and makes the admin login a member;
