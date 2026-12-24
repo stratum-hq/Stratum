@@ -80,6 +80,17 @@ async function useTenants(getClient, tenantOf) {
   return seen;
 }
 
+/** Returns the login of each tenant client, and whether row-level security can bind it. */
+async function logins(getClient) {
+  const seen = [];
+  for (const slug of [a, b]) {
+    const [role] = await getClient(slug).$queryRaw\`SELECT current_user::text AS name, rolsuper, rolbypassrls
+      FROM pg_roles WHERE rolname = current_user\`;
+    seen.push(role.name, String(role.rolsuper), String(role.rolbypassrls));
+  }
+  return seen;
+}
+
 async function main() {
   const options = { driverAdapter: PrismaPg };
   let seen;
@@ -103,10 +114,12 @@ async function main() {
   } else if (mode === "schema") {
     const adapter = new SchemaPrismaAdapter(PrismaClient, url, options);
     seen = await useTenants((s) => adapter.getClient(s), (s) => s);
+    seen.logins = await logins((s) => adapter.getClient(s));
     await adapter.disconnectAll();
   } else if (mode === "database") {
     const adapter = new DatabasePrismaAdapter({}, PrismaClient, url, options);
     seen = await useTenants((s) => adapter.getClient(s), (s) => s);
+    seen.logins = await logins((s) => adapter.getClient(s));
     await adapter.disconnectAll();
   } else if (mode === "transactions") {
     // a is the tenant, and b is the tenant that owns the seed row.
@@ -183,6 +196,10 @@ for (const { id, version, packages } of VERSIONS) {
     const dbSlugs = [`${PREFIX}${id}_da`, `${PREFIX}${id}_db`];
     const rlsSchema = `${PREFIX}${id}_rls`;
     const appRole = `${PREFIX}${id}_app`;
+    // The login of the schema and database adapters.
+    const tenantRole = `${PREFIX}${id}_tenant`;
+    const tenantUrl = urlFor({ user: tenantRole, password: "tenant_pw" });
+    const tenantLogins = [tenantRole, "false", "false", tenantRole, "false", "false"];
 
     function check(mode: string, url: string, a: string, b: string): Record<string, string[]> {
       const out = run("node", ["check.cjs", mode, url, a, b], dir, {
@@ -204,6 +221,7 @@ for (const { id, version, packages } of VERSIONS) {
       }
       await admin.query(`DROP SCHEMA IF EXISTS "${rlsSchema}" CASCADE`);
       await dropTestRole(admin, appRole);
+      await dropTestRole(admin, tenantRole);
     }
 
     beforeAll(async () => {
@@ -219,10 +237,15 @@ for (const { id, version, packages } of VERSIONS) {
       fs.writeFileSync(path.join(dir, "check.cjs"), CHECK);
 
       await dropFixtures();
+      // A superuser bypasses grants and row-level security, so the tenant
+      // clients connect as a login without those attributes.
+      await admin.query(`CREATE ROLE "${tenantRole}" LOGIN PASSWORD 'tenant_pw' NOSUPERUSER NOBYPASSRLS`);
       for (const slug of schemaSlugs) {
         const schema = tenantSchemaName(slug);
         await admin.query(`CREATE SCHEMA "${schema}"`);
         await admin.query(ORDERS_TABLE.replace("orders", `"${schema}".orders`));
+        await admin.query(`GRANT USAGE ON SCHEMA "${schema}" TO "${tenantRole}"`);
+        await admin.query(`GRANT SELECT, INSERT ON "${schema}".orders TO "${tenantRole}"`);
       }
       for (const slug of dbSlugs) {
         const db = getDatabaseName(slug);
@@ -230,6 +253,7 @@ for (const { id, version, packages } of VERSIONS) {
         const tenantDb = new pg.Client({ connectionString: urlFor({ database: db }) });
         await tenantDb.connect();
         await tenantDb.query(ORDERS_TABLE);
+        await tenantDb.query(`GRANT SELECT, INSERT ON orders TO "${tenantRole}"`);
         await tenantDb.end();
       }
     }, 300_000);
@@ -240,8 +264,8 @@ for (const { id, version, packages } of VERSIONS) {
 
     it("routes two tenants to two schemas with SchemaPrismaAdapter", async () => {
       const [a, b] = schemaSlugs;
-      const seen = check("schema", BASE_URL, a, b);
-      expect(seen).toEqual({ [a]: [a], [b]: [b] });
+      const seen = check("schema", tenantUrl, a, b);
+      expect(seen).toEqual({ [a]: [a], [b]: [b], logins: tenantLogins });
       for (const slug of schemaSlugs) {
         const r = await admin.query(`SELECT tenant_id FROM "${tenantSchemaName(slug)}".orders`);
         expect(r.rows.map((row) => row.tenant_id)).toEqual([slug]);
@@ -250,8 +274,8 @@ for (const { id, version, packages } of VERSIONS) {
 
     it("routes two tenants to two databases with DatabasePrismaAdapter", async () => {
       const [a, b] = dbSlugs;
-      const seen = check("database", BASE_URL, a, b);
-      expect(seen).toEqual({ [a]: [a], [b]: [b] });
+      const seen = check("database", tenantUrl, a, b);
+      expect(seen).toEqual({ [a]: [a], [b]: [b], logins: tenantLogins });
       for (const slug of dbSlugs) {
         const tenantDb = new pg.Client({ connectionString: urlFor({ database: getDatabaseName(slug) }) });
         await tenantDb.connect();

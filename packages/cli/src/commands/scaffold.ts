@@ -332,7 +332,7 @@ export const tenantPrisma = prismaWithTenant(
 export { prisma, pool };
 `, force);
 
-  log.info("Install: npm install @stratum-hq/db-adapters @prisma/client@7 @prisma/adapter-pg@7 pg");
+  log.info("Install: npm install @stratum-hq/db-adapters @stratum-hq/sdk @prisma/client@7 @prisma/adapter-pg@7 pg");
   log.info("Install: npm install -D prisma@7");
   log.info("Use tenantPrisma instead of prisma for tenant-scoped queries.");
 }

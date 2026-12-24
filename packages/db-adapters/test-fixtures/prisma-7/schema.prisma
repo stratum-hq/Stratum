@@ -1,8 +1,8 @@
 // Fixture for the Prisma type test in src/__tests__/types/prisma-client.ts.
 // Only the generated declaration and source files are in git. See ../README.md.
 // Prisma 7 has two generators. `prisma-client` is the default in Prisma 7 and
-// writes TypeScript source. `prisma-client-js` writes declaration files, as in
-// Prisma 5 and 6. The fixture holds the output of both.
+// writes TypeScript source. `prisma-client-js` writes declaration files. The
+// fixture holds the output of both.
 generator client {
   provider = "prisma-client-js"
   output   = "./client"

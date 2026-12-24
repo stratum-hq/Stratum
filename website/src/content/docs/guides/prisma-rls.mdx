@@ -277,6 +277,16 @@ function verifiedTenantId(authorization: string | undefined, secret: string): st
   }
 }
 
+// The tenant middleware sets these two properties on each request.
+declare global {
+  namespace Express {
+    interface Request {
+      tenantPrisma: typeof prisma;
+      tenantId: string;
+    }
+  }
+}
+
 // Tenant middleware: resolve the tenant from a verified JWT
 app.use((req, res, next) => {
   const tenantId = verifiedTenantId(req.headers.authorization, jwtSecret);

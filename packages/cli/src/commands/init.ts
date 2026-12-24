@@ -45,6 +45,16 @@ function detectOrm(cwd: string): string | null {
   return null;
 }
 
+/** The packages that the package.json of the project names. */
+function projectPackages(cwd: string): string[] {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf8"));
+    return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
+  } catch {
+    return [];
+  }
+}
+
 function detectReact(cwd: string): boolean {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf8"));
@@ -171,12 +181,15 @@ export async function init(flags: Record<string, string | boolean>): Promise<voi
   const packages: string[] = ["@stratum-hq/core"];
   if (info.integrationPath === "lib") {
     packages.push("@stratum-hq/lib");
-    if (info.orm !== "prisma") packages.push("pg");
   } else {
     packages.push("@stratum-hq/sdk");
   }
+  // The generated modules of the library path and of the database helpers import pg.
+  if (info.integrationPath === "lib" || info.orm === "prisma" || info.orm === "pg") {
+    packages.push("pg");
+  }
   if (info.orm === "prisma") {
-    packages.push("@stratum-hq/db-adapters", "@prisma/client@7", "@prisma/adapter-pg@7", "pg");
+    packages.push("@stratum-hq/db-adapters", "@prisma/client@7", "@prisma/adapter-pg@7");
   } else if (info.orm === "pg") {
     packages.push("@stratum-hq/db-adapters");
   }
@@ -191,6 +204,15 @@ export async function init(flags: Record<string, string | boolean>): Promise<voi
     // The generated Next.js proxy or middleware verifies the tenant JWT with jose.
     packages.push("jose");
   }
+  // The generated files import the framework, and the React proxy of a project
+  // without Next.js imports express. A package that the project has is not
+  // listed, because `npm install` can move it to a new major version.
+  const imported = new Set<string>();
+  if (info.framework === "express" || info.framework === "fastify") imported.add(info.framework);
+  if (info.framework === "nextjs") imported.add("next");
+  if (info.hasReact && info.framework !== "nextjs") imported.add("express");
+  const present = projectPackages(cwd);
+  packages.push(...[...imported].filter((name) => !present.includes(name)));
 
   log.info(`1. Install packages:`);
   log.dim(`   npm install ${packages.join(" ")}`);

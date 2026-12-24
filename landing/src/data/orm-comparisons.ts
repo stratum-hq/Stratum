@@ -22,8 +22,8 @@ export const prisma: ORMComparison = {
   features: [
     { capability: "Schema management", orm: "Prisma Migrate (declarative)", stratum: "Stratum manages tenant tables only", verdict: "good" },
     { capability: "RLS isolation", orm: "Manual: raw SQL in migrations", stratum: "Automatic policy generation per tenant", verdict: "good" },
-    { capability: "Schema-per-tenant", orm: "Multiple PrismaClient instances", stratum: "Single connection, search_path switching", verdict: "good" },
-    { capability: "Tenant context in queries", orm: "Manual where: { tenantId } on every query", stratum: "Automatic via RLS or search_path", verdict: "good" },
+    { capability: "Schema-per-tenant", orm: "Multiple PrismaClient instances", stratum: "SchemaPrismaAdapter: one cached client for each tenant schema", verdict: "good" },
+    { capability: "Tenant context in queries", orm: "Manual where: { tenantId } on every query", stratum: "Automatic via RLS or a client for the tenant schema", verdict: "good" },
     { capability: "Config inheritance", orm: "Not available", stratum: "Built-in, root-to-leaf resolution", verdict: "good" },
     { capability: "Audit logging", orm: "Prisma middleware (manual)", stratum: "Every mutation, actor-attributed", verdict: "good" },
     { capability: "GDPR export/purge", orm: "Build it yourself", stratum: "Built-in per-tenant operations", verdict: "good" },

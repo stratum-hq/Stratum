@@ -56,8 +56,8 @@ describe("DatabasePrismaAdapter", () => {
   });
 
   it("passes the schema parameter of the base URL to the driver adapter", () => {
-    // Prisma 5 and 6 read `schema` from the URL. A driver adapter ignores it,
-    // so the tables would silently resolve in `public`.
+    // A driver adapter ignores a `schema` URL parameter, so without the option
+    // the tables would silently resolve in `public`.
     const client = make7(`${BASE}&schema=app`).getClient("acme");
     expect(client.options.adapter.options.schema).toBe("app");
   });

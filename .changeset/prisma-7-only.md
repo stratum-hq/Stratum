@@ -14,3 +14,5 @@ Prisma 7 first.
   names Prisma 7, before any query.
 - `stratum init` and `stratum scaffold prisma` write a Prisma 7 client, and name
   major version 7 in the install commands.
+- The install commands of `stratum init` and `stratum scaffold prisma` name each
+  package that the written files import.
