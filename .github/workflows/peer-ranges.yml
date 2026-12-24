@@ -52,16 +52,18 @@ jobs:
         if: matrix.database == 'postgres'
         run: |
           # The registry can refuse one pull, so try a few times.
-          for attempt in 1 2 3; do docker pull postgres:16-alpine && break; sleep 15; done
-          docker run -d --name postgres -p 5433:5432 -e POSTGRES_USER=stratum_test -e POSTGRES_PASSWORD=stratum_test -e POSTGRES_DB=stratum_test postgres:16-alpine
+          image=postgres:16-alpine
+          for attempt in 1 2 3; do docker pull "$image" && break; sleep 15; done
+          docker run -d --name postgres -p 5433:5432 -e POSTGRES_USER=stratum_test -e POSTGRES_PASSWORD=stratum_test -e POSTGRES_DB=stratum_test "$image"
           timeout 60 sh -c 'until docker exec postgres pg_isready -q -h 127.0.0.1 -U stratum_test; do sleep 1; done'
           echo "DATABASE_URL=postgresql://stratum_test:stratum_test@localhost:5433/stratum_test" >> "$GITHUB_ENV"
       - name: Start MySQL 8.4
         if: matrix.database == 'mysql'
         run: |
           # The registry can refuse one pull, so try a few times.
-          for attempt in 1 2 3; do docker pull mysql:8.4 && break; sleep 15; done
-          docker run -d --name mysql -p 3306:3306 -e MYSQL_ALLOW_EMPTY_PASSWORD=yes mysql:8.4
+          image=mysql:8.4
+          for attempt in 1 2 3; do docker pull "$image" && break; sleep 15; done
+          docker run -d --name mysql -p 3306:3306 -e MYSQL_ALLOW_EMPTY_PASSWORD=yes "$image"
           timeout 120 sh -c 'until docker exec mysql mysqladmin ping -h 127.0.0.1 --silent; do sleep 2; done'
           echo "MYSQL_URL=mysql://root@localhost:3306" >> "$GITHUB_ENV"
       - name: Start MongoDB 8
@@ -71,8 +73,9 @@ jobs:
         # the tests append a database name to it.
         run: |
           # The registry can refuse one pull, so try a few times.
-          for attempt in 1 2 3; do docker pull mongo:8 && break; sleep 15; done
-          docker run -d --name mongo -p 27017:27017 mongo:8 --replSet rs0 --bind_ip_all
+          image=mongo:8
+          for attempt in 1 2 3; do docker pull "$image" && break; sleep 15; done
+          docker run -d --name mongo -p 27017:27017 "$image" --replSet rs0 --bind_ip_all
           timeout 60 sh -c 'until docker exec mongo mongosh --quiet --eval "db.hello()" >/dev/null 2>&1; do sleep 1; done'
           docker exec mongo mongosh --quiet --eval 'rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "localhost:27017" }] })'
           timeout 60 sh -c 'until docker exec mongo mongosh --quiet --eval "db.hello().isWritablePrimary" | grep -q true; do sleep 1; done'
