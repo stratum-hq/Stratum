@@ -1,23 +1,25 @@
 /**
- * The conditions that a database meets before the 2.0 migration, as queries
- * that only read. `stratum doctor` uses them.
+ * The queries of the preconditions of the 2.0 migration. They only read, and
+ * they compare a schema with the 1.11 lists of schema-1x.ts.
  *
  * Call each function that takes a client inside a transaction whose
  * search_path is PINNED_SEARCH_PATH, for the reason in pinned-query.ts.
  * `schema` is a schema name without quotes.
  */
-import fs from "node:fs";
-import path from "node:path";
 import type pg from "pg";
-import { integrityChecksPlpgsql, STRATUM_FUNCTION_BODY_MD5, STRATUM_FUNCTIONS } from "./role-model.js";
+import { integrityChecksPlpgsql } from "./role-model.js";
 import { quoteIdentifier } from "./pinned-query.js";
-import { STRATUM_RLS_TABLES, stratumPolicies, type PolicyDifference } from "./stratum-policies.js";
-import { STRATUM_TABLES } from "./stratum-tables.js";
+import {
+  CONTROL_ROLE_FUNCTIONS_1X,
+  FUNCTION_BODY_MD5_1X,
+  FUNCTIONS_1X,
+  policies1x,
+  RLS_TABLES_1X,
+  SUPERSEDED_FUNCTION_BODY_MD5_1X,
+  TABLES_1X,
+} from "./schema-1x.js";
 
-/** Migration names that an earlier 1.x release recorded and no file has now. */
-export const RENAMED_MIGRATION_NAMES: readonly string[] = Object.freeze(["002_sort_order.sql"]);
-
-/** The triggers of the Stratum migrations on tenants that can use ancestry_ltree. */
+/** The triggers of the 1.x migrations on tenants that can use ancestry_ltree. */
 const TENANT_LTREE_TRIGGERS = [
   "maintain_tenant_ancestry_ltree",
   "propagate_tenant_ancestry_ltree",
@@ -26,18 +28,6 @@ const TENANT_LTREE_TRIGGERS = [
 
 /** Text that reads the legacy setting or calls the function that does. */
 const LEGACY_BYPASS_PATTERN = "app\\.bypass_rls|stratum_legacy_bypass";
-
-/** Return the names of the migrations that this release of lib runs. */
-export function migrationNames(): string[] {
-  return fs
-    .readdirSync(path.resolve(__dirname, "migrations"))
-    .filter((f) => f.endsWith(".sql"))
-    .sort();
-}
-
-function migrationText(name: string): string {
-  return fs.readFileSync(path.resolve(__dirname, "migrations", name), "utf8");
-}
 
 /**
  * Return the schemas that have Stratum tables, in name order.
@@ -85,7 +75,12 @@ DECLARE
   v_problems text[];
   r record;
 BEGIN
-${integrityChecksPlpgsql()}
+${integrityChecksPlpgsql({
+  tables: TABLES_1X,
+  functions: FUNCTIONS_1X,
+  bodyMd5: FUNCTION_BODY_MD5_1X,
+  supersededBodyMd5: SUPERSEDED_FUNCTION_BODY_MD5_1X,
+})}
   PERFORM set_config('stratum.integrity_findings', array_to_json(v_problems)::text, true);
 END $integrity$`);
   const res = await db.query<{ findings: string }>("SELECT current_setting('stratum.integrity_findings') AS findings");
@@ -112,15 +107,9 @@ export async function ownerStatements(db: pg.ClientBase, schema: string): Promis
         AND n.nspname = $1::text AND p.proname = ANY ($3::text[])
         AND NOT pg_has_role(current_user, p.proowner, 'USAGE')
       ORDER BY 1`,
-    [schema, [...STRATUM_TABLES], Object.keys(STRATUM_FUNCTION_BODY_MD5)],
+    [schema, TABLES_1X, Object.keys(FUNCTION_BODY_MD5_1X)],
   );
   return res.rows.map((r) => r.statement);
-}
-
-/** Return the text of the newest migration that defines stratum_apply_control_role(). */
-function controlRoleMigration(): string {
-  const texts = migrationNames().map(migrationText);
-  return texts.filter((t) => t.includes("FUNCTION stratum_apply_control_role(")).pop() as string;
 }
 
 /**
@@ -134,13 +123,8 @@ export async function controlRoleProblems(
   schema: string,
   controlRole: string,
 ): Promise<string[]> {
-  const templates = [
-    ...controlRoleMigration().matchAll(
-      /CREATE OR REPLACE FUNCTION %1\$I\.(\w+)\(\)([\s\S]*?)AS \$body\$([\s\S]*?)\$body\$/g,
-    ),
-  ];
   const problems: string[] = [];
-  for (const [, name, header, body] of templates) {
+  for (const { name, securityDefiner, stable, body } of CONTROL_ROLE_FUNCTIONS_1X) {
     const res = await db.query<{ same: boolean }>(
       `SELECT p.prosrc = format($3::text, $1::text, $4::text)
               AND p.prosecdef = $5::boolean AND p.provolatile = $6::"char"
@@ -148,7 +132,7 @@ export async function controlRoleProblems(
               AND pg_get_userbyid(p.proowner) = $4::text AS same
          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname = $1::text AND p.proname = $2::text AND p.pronargs = 0`,
-      [schema, name, body, controlRole, header.includes("SECURITY DEFINER"), header.includes("STABLE") ? "s" : "v"],
+      [schema, name, body, controlRole, securityDefiner, stable ? "s" : "v"],
     );
     if (res.rows.length === 0) problems.push(`function ${name} is missing`);
     else if (!res.rows[0].same) problems.push(`function ${name} is not as Stratum creates it for the control role`);
@@ -164,7 +148,7 @@ export async function controlRoleProblems(
        FROM pg_roles r, pg_namespace n, unnest(ARRAY['USAGE', 'CREATE']) AS x(priv)
       WHERE r.rolname = $2::text AND n.nspname = $1::text AND NOT has_schema_privilege(r.oid, n.oid, x.priv)
      ORDER BY 1`,
-    [schema, controlRole, [...STRATUM_RLS_TABLES]],
+    [schema, controlRole, RLS_TABLES_1X],
   );
   return [...problems, ...rights.rows.map((r) => r.what)];
 }
@@ -191,61 +175,21 @@ export async function controlRoleBlockers(db: pg.ClientBase, controlRole: string
 }
 
 /**
- * Return the statements that end the membership of the login `member` in
- * `role`, direct or through another role. Empty when it is not a member, or
- * when it is a superuser.
- */
-export async function membershipRevokes(db: pg.ClientBase, member: string, role: string): Promise<string[]> {
-  // Since PostgreSQL 16, a REVOKE without the grantor does not find the grant of another role.
-  const res = await db.query<{ statement: string }>(
-    `SELECT format('REVOKE %I FROM %I%s;', g.rolname, m.rolname,
-              CASE WHEN current_setting('server_version_num')::int >= 160000
-                   THEN format(' GRANTED BY %I', pg_get_userbyid(a.grantor)) ELSE '' END) AS statement
-       FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member, pg_roles t
-      WHERE m.rolname = $1::text AND NOT m.rolsuper AND t.rolname = $2::text
-        AND (g.oid = t.oid OR pg_has_role(g.oid, t.oid, 'MEMBER'))
-      ORDER BY 1`,
-    [member, role],
-  );
-  return res.rows.map((r) => r.statement);
-}
-
-/**
  * Return the Stratum tables of `schema` that do not exist, and the Stratum
- * functions that `db roles` does not create and that do not exist. An object
- * of a migration in `unapplied` is not in the list, because that migration
- * creates it.
+ * functions that `db roles` does not create and that do not exist.
  */
-export async function missingObjects(
-  db: pg.ClientBase,
-  schema: string,
-  unapplied: readonly string[],
-): Promise<string[]> {
-  const res = await db.query<{ tables: string[]; functions: string[] }>(
-    `SELECT ARRAY(SELECT t FROM unnest($2::text[]) t WHERE NOT EXISTS (
-              SELECT 1 FROM pg_class c WHERE c.relnamespace = n.oid AND c.relname = t AND c.relkind IN ('r', 'p'))) AS tables,
-            ARRAY(SELECT f FROM unnest($3::text[]) f WHERE NOT EXISTS (
-              SELECT 1 FROM pg_proc p WHERE p.pronamespace = n.oid AND p.proname = f)) AS functions
-       FROM pg_namespace n WHERE n.nspname = $1::text`,
-    [schema, [...STRATUM_TABLES], Object.keys(STRATUM_FUNCTION_BODY_MD5)],
+export async function missingObjects(db: pg.ClientBase, schema: string): Promise<string[]> {
+  const res = await db.query<{ what: string }>(
+    `SELECT 'table ' || t.name AS what FROM unnest($2::text[]) t(name), pg_namespace n
+      WHERE n.nspname = $1::text AND NOT EXISTS (
+        SELECT 1 FROM pg_class c WHERE c.relnamespace = n.oid AND c.relname = t.name AND c.relkind IN ('r', 'p'))
+     UNION ALL
+     SELECT 'function ' || f.name FROM unnest($3::text[]) f(name), pg_namespace n
+      WHERE n.nspname = $1::text AND NOT EXISTS (
+        SELECT 1 FROM pg_proc p WHERE p.pronamespace = n.oid AND p.proname = f.name)`,
+    [schema, TABLES_1X, Object.keys(FUNCTION_BODY_MD5_1X)],
   );
-  const pending = unapplied.map(migrationText).join("\n");
-  const created = (kind: string, name: string): boolean =>
-    new RegExp(`CREATE (OR REPLACE )?${kind} (IF NOT EXISTS )?${name}\\b`, "i").test(pending);
-  const { tables, functions } = res.rows[0];
-  return [
-    ...tables.filter((t) => !created("TABLE", t)).map((t) => `table ${t}`),
-    ...functions.filter((f) => !created("FUNCTION", f)).map((f) => `function ${f}`),
-  ];
-}
-
-/** Return the changed Stratum policies in `differences` that use the legacy path. */
-export function changedLegacyPolicies(schema: string, differences: readonly PolicyDifference[]): string[] {
-  const shown = /^[a-z_][a-z0-9_]*$/.test(schema) ? schema : quoteIdentifier(schema);
-  const pattern = new RegExp(LEGACY_BYPASS_PATTERN, "i");
-  return differences
-    .filter((d) => d.kind === "policy changed" && pattern.test(d.expressions ?? ""))
-    .map((d) => `policy ${d.policy} on ${shown}.${d.table}`);
+  return res.rows.map((r) => r.what);
 }
 
 /**
@@ -300,16 +244,22 @@ export async function legacyBypassReferences(db: pg.ClientBase, schemas: readonl
       ORDER BY 4`,
     [LEGACY_BYPASS_PATTERN],
   );
-  // A function with a SQL-standard body has an empty prosrc.
+  // A function with a SQL-standard body has an empty prosrc. A function can
+  // also call the legacy function in the default of a parameter, which only
+  // pg_depend shows.
   const functions = await db.query<{ schema: string; name: string; args: string; what: string }>(
     `SELECT n.nspname::text AS schema, p.proname::text AS name, oidvectortypes(p.proargtypes) AS args,
             'function ' || p.oid::regprocedure::text AS what
        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_temp\\_%'
         AND p.prokind IN ('f', 'p')
-        AND concat_ws(' ', COALESCE(pg_get_function_sqlbody(p.oid), p.prosrc), array_to_string(p.proconfig, ' ')) ~* $1
+        AND (concat_ws(' ', COALESCE(pg_get_function_sqlbody(p.oid), p.prosrc), array_to_string(p.proconfig, ' ')) ~* $1
+             OR EXISTS (SELECT 1 FROM pg_depend d JOIN pg_proc l ON l.oid = d.refobjid
+                          JOIN pg_namespace ln ON ln.oid = l.pronamespace
+                         WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.refclassid = 'pg_proc'::regclass
+                           AND ln.nspname = ANY ($2::text[]) AND l.proname = 'stratum_legacy_bypass' AND l.pronargs = 0))
       ORDER BY 3`,
-    [LEGACY_BYPASS_PATTERN],
+    [LEGACY_BYPASS_PATTERN, [...schemas]],
   );
   const dependents = await db.query<{ what: string }>(
     `SELECT DISTINCT CASE
@@ -329,10 +279,10 @@ export async function legacyBypassReferences(db: pg.ClientBase, schemas: readonl
   // An overload of a Stratum function is not from Stratum.
   const signature = (name: string): string => (name === "stratum_apply_control_role" ? "text, text" : "");
   const stratum = new Set(schemas);
-  const canonical = new Set(stratumPolicies().map((p) => `${p.table}.${p.name}`));
+  const canonical = new Set(policies1x().map((p) => `${p.table}.${p.name}`));
   return [
     ...policies.rows.filter((r) => !(stratum.has(r.schema) && canonical.has(`${r.table}.${r.name}`))),
-    ...functions.rows.filter((r) => !(stratum.has(r.schema) && STRATUM_FUNCTIONS.includes(r.name) && r.args === signature(r.name))),
+    ...functions.rows.filter((r) => !(stratum.has(r.schema) && FUNCTIONS_1X.includes(r.name) && r.args === signature(r.name))),
     ...dependents.rows,
   ].map((r) => r.what);
 }
@@ -367,4 +317,80 @@ export async function ancestryLtreeDependents(db: pg.ClientBase, schema: string)
     [schema, TENANT_LTREE_TRIGGERS],
   );
   return res.rows.map((r) => r.what);
+}
+
+/**
+ * Return the objects that depend on what the 2.0 migration drops in `schema`
+ * and that no other check names: the table stratum_security with its row type,
+ * and the two ancestry_ltree functions. The migration drops nothing with
+ * CASCADE, so each of them makes it fail.
+ */
+export async function droppedObjectDependents(db: pg.ClientBase, schema: string): Promise<string[]> {
+  const res = await db.query<{ what: string }>(
+    `WITH r AS (
+       SELECT c.oid, c.relname, c.reltype FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = $1::text AND c.relname IN ('stratum_security', 'tenants') AND c.relkind IN ('r', 'p')
+     ), s AS (
+       SELECT oid, reltype FROM r WHERE relname = 'stratum_security'
+     ), dropped (classid, objid) AS (
+       SELECT 'pg_class'::regclass, s.oid FROM s
+       UNION ALL
+       SELECT 'pg_type'::regclass, t.oid FROM s JOIN pg_type t ON t.oid = s.reltype OR t.typelem = s.reltype
+       UNION ALL
+       SELECT 'pg_proc'::regclass, p.oid FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = $1::text AND p.proname IN ('maintain_ancestry_ltree', 'propagate_ancestry_ltree')
+          AND p.pronargs = 0
+     )
+     SELECT DISTINCT CASE
+              WHEN w.rulename = '_RETURN' THEN
+                CASE v.relkind WHEN 'm' THEN 'materialized view ' ELSE 'view ' END || w.ev_class::regclass::text
+              ELSE pg_describe_object(d.classid, d.objid, d.objsubid)
+            END AS what
+       FROM dropped x
+       JOIN pg_depend d ON d.refclassid = x.classid AND d.refobjid = x.objid AND d.deptype = 'n'
+       LEFT JOIN pg_rewrite w ON d.classid = 'pg_rewrite'::regclass AND w.oid = d.objid
+       LEFT JOIN pg_class v ON v.oid = w.ev_class
+       LEFT JOIN pg_trigger g ON d.classid = 'pg_trigger'::regclass AND g.oid = d.objid
+      -- The constraints and the other parts of stratum_security go with it.
+      WHERE NOT EXISTS (SELECT 1 FROM pg_depend own JOIN s ON own.refobjid = s.oid
+                         WHERE own.classid = d.classid AND own.objid = d.objid
+                           AND own.refclassid = 'pg_class'::regclass AND own.deptype IN ('a', 'i'))
+        -- The migration drops its own triggers before their functions.
+        AND NOT COALESCE(g.tgname = ANY ($2::text[]) AND g.tgrelid = (SELECT oid FROM r WHERE relname = 'tenants'), false)
+      ORDER BY 1`,
+    [schema, TENANT_LTREE_TRIGGERS],
+  );
+  return res.rows.map((r) => r.what);
+}
+
+/**
+ * Return one ALTER statement that gives the current login each function of
+ * `schema` that stratum_apply_control_role() does not re-create. Applying the
+ * control role moves such a function from a login that is not a member.
+ */
+export async function functionOwnerStatements(db: pg.ClientBase, schema: string): Promise<string[]> {
+  const res = await db.query<{ statement: string }>(
+    `SELECT format('ALTER FUNCTION %I.%I(%s) OWNER TO %I;', n.nspname, p.proname, oidvectortypes(p.proargtypes), current_user)
+         AS statement
+       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = $1::text AND p.proname = ANY ($2::text[])
+      ORDER BY 1`,
+    [schema, Object.keys(FUNCTION_BODY_MD5_1X)],
+  );
+  return res.rows.map((r) => r.statement);
+}
+
+/**
+ * Return one DROP statement for each policy on stratum_security of `schema`
+ * that is not from Stratum. Such a policy can hide the legacy switch.
+ */
+export async function dropSwitchPolicyStatements(db: pg.ClientBase, schema: string): Promise<string[]> {
+  const res = await db.query<{ statement: string }>(
+    `SELECT format('DROP POLICY %I ON %I.%I;', p.polname, n.nspname, c.relname) AS statement
+       FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = $1::text AND c.relname = 'stratum_security' AND p.polname <> 'stratum_control_plane'
+      ORDER BY 1`,
+    [schema],
+  );
+  return res.rows.map((r) => r.statement);
 }

@@ -5,7 +5,7 @@ description: Model, navigate, and manipulate tree-structured tenant hierarchies.
 
 import { Aside } from "@astrojs/starlight/components";
 
-Stratum models tenants as a tree using PostgreSQL's `ltree` extension, enabling efficient subtree queries, ancestor lookups, and hierarchy-safe mutations.
+Stratum models tenants as a tree with `parent_id` and an ID path in PostgreSQL, enabling efficient subtree queries, ancestor lookups, and hierarchy-safe mutations.
 
 ## Creating a hierarchy
 
@@ -36,9 +36,9 @@ const client = await stratum.createTenant({
 This produces the following structure:
 
 ```
-AcmeSec                          depth: 0, ancestry_ltree: "acmesec"
-└── NorthStar MSP                depth: 1, ancestry_ltree: "acmesec.northstar_msp"
-    └── Client Alpha             depth: 2, ancestry_ltree: "acmesec.northstar_msp.client_alpha"
+AcmeSec                          depth: 0, ancestry_path: "/"
+└── NorthStar MSP                depth: 1, ancestry_path: "/<AcmeSec id>"
+    └── Client Alpha             depth: 2, ancestry_path: "/<AcmeSec id>/<NorthStar id>"
 ```
 
 ## Ancestry paths
@@ -48,11 +48,10 @@ Each tenant has two path fields:
 | Field | Format | Purpose |
 |-------|--------|---------|
 | `ancestry_path` | `/uuid1/uuid2/uuid3` | UUID chain for programmatic ancestor resolution |
-| `ancestry_ltree` | `slug1.slug2.slug3` | Slug-based path for PostgreSQL `ltree` queries |
 
 The `ancestry_path` encodes the full chain of parent UUIDs. Stratum uses this to walk up the tree when resolving config and permissions.
 
-The `ancestry_ltree` is used internally for subtree operations using PostgreSQL's `@>` (ancestor-of) and `<@` (descendant-of) operators, which are indexed and efficient even at millions of rows.
+Subtree operations use a prefix match on `ancestry_path`, which has an index.
 
 ## Navigating the tree
 
@@ -74,7 +73,7 @@ curl http://localhost:3001/api/v1/tenants/CLIENT_UUID/ancestors \
 
 ### Get descendants
 
-Returns the entire subtree below a tenant (uses `ltree` for efficiency):
+Returns the entire subtree below a tenant:
 
 ```typescript
 const descendants = await stratum.getDescendants(root.id);
@@ -113,7 +112,7 @@ The move operation performs several validations:
 
 - **Cycle detection**: prevents moving a tenant under one of its own descendants
 - **Advisory locks**: acquires locks on both the old and new parent UUIDs to prevent concurrent modifications
-- **Path recalculation**: updates `ancestry_path` and `ancestry_ltree` for the moved tenant and all its descendants
+- **Path recalculation**: updates `ancestry_path` for the moved tenant and all its descendants
 
 <Aside type="caution">
   Moving a tenant changes its ancestry path, which affects config inheritance
@@ -170,11 +169,11 @@ Tenant slugs must match the pattern `^[a-z][a-z0-9_]{0,62}$`:
 - Contain only lowercase letters, digits, and underscores
 - Maximum 63 characters
 
-Slugs must be unique across the entire system. They form part of the `ancestry_ltree` path and are used in PostgreSQL subtree queries.
+Slugs must be unique across the entire system.
 
 ## Tree depth
 
-Stratum does not enforce a maximum tree depth; tenants can nest as deeply as your data requires. Ancestry and subtree queries walk the full `ancestry_ltree` path, so very deep hierarchies cost more per query; keep nesting reasonable for your workload.
+Stratum does not enforce a maximum tree depth; tenants can nest as deeply as your data requires. Ancestry and subtree queries compare the full `ancestry_path`, so very deep hierarchies cost more per query; keep nesting reasonable for your workload.
 
 ## Concurrency safety
 

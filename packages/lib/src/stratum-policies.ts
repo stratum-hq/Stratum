@@ -3,12 +3,11 @@ import { STRATUM_CONTROL_ROLE } from "./migration-sql.js";
 import { PINNED_SEARCH_PATH, quoteIdentifier, schemaOfTable } from "./pinned-query.js";
 
 /**
- * The canonical row-level security of the Stratum tables: the tables that
- * have it and every policy on them, as migrations 019, 020, 031, 032 and 035
- * leave them. stratum_apply_control_role(), as the newest migration that
- * defines it leaves it, drops every policy on these tables and re-creates
- * exactly this set (a unit test checks that the function's SQL is the one
- * policiesPlpgsql() renders), and
+ * The canonical row-level security of the Stratum tables of 2.0: the tables
+ * that have it and every policy on them. stratum_apply_control_role(), which
+ * baseline.sql and the 2.0 migration define, drops every policy on these
+ * tables and re-creates exactly this set (a unit test checks that the
+ * function's SQL is the one policiesPlpgsql() renders), and
  * stratumPolicyDrift() compares a database with it.
  */
 
@@ -29,7 +28,6 @@ export const STRATUM_RLS_TABLES: readonly string[] = Object.freeze([
   "principal_roles",
   "usage_events",
   "regions",
-  "stratum_security",
 ]);
 
 export interface StratumPolicy {
@@ -42,7 +40,6 @@ export interface StratumPolicy {
   check: string | null;
 }
 
-const LEGACY = "(SELECT %1$I.stratum_legacy_bypass())";
 const CURRENT_TENANT = "NULLIF(current_setting('app.current_tenant_id', true), '')::uuid";
 const SUBTREE = "((SELECT %1$I.stratum_subtree_tenant_ids())::uuid[])";
 const SCOPE = "current_setting('app.tenant_scope', true) = 'subtree'";
@@ -76,8 +73,7 @@ const VIA_PARENT: Record<string, string> = {
 export function stratumPolicies(): StratumPolicy[] {
   const policies: StratumPolicy[] = [];
   const isolation = (table: string, scope: string): void => {
-    const expr = `${LEGACY} OR ${scope}`;
-    policies.push({ table, name: "tenant_isolation", cmd: "ALL", to: "public", using: expr, check: expr });
+    policies.push({ table, name: "tenant_isolation", cmd: "ALL", to: "public", using: scope, check: scope });
   };
   const subtree = (table: string, scope: string): void => {
     policies.push({ table, name: "tenant_subtree_read", cmd: "SELECT", to: "public", using: `${SCOPE} AND ${scope}`, check: null });
@@ -93,7 +89,6 @@ export function stratumPolicies(): StratumPolicy[] {
   subtree("tenants", `id = ANY ${SUBTREE}`);
   for (const [table, join] of Object.entries(VIA_PARENT)) subtree(table, `EXISTS (${join} = ANY ${SUBTREE})`);
 
-  policies.push({ table: "regions", name: "stratum_legacy_bypass", cmd: "ALL", to: "public", using: LEGACY, check: LEGACY });
   for (const table of STRATUM_RLS_TABLES) {
     policies.push({ table, name: "stratum_control_plane", cmd: "ALL", to: "control", using: "true", check: "true" });
   }
@@ -157,8 +152,7 @@ export interface PolicyDriftOptions {
  * set: tables without RLS enabled and forced, and policies that are missing,
  * extra, or differ in command, roles or expressions. Empty when they match.
  * Before the control role is applied (no stratum_control_plane policy
- * anywhere), the control policies, and FORCE on stratum_security, are not
- * expected.
+ * anywhere), the control policies are not expected.
  *
  * The canonical expressions are deparsed by the same server: the check
  * creates temporary tables with the same names and columns, puts the
@@ -170,7 +164,7 @@ export interface PolicyDriftOptions {
 export async function stratumPolicyDrift(pool: pg.Pool, options: PolicyDriftOptions = {}): Promise<string[]> {
   const nsp = await schemaOfTable(pool);
   if (!nsp) return ["the tenants table was not found; run the Stratum migrations"];
-  return (await comparePolicies(pool, nsp, options, false)).map((d) => d.message);
+  return (await compareInTransaction(pool, nsp, options, false)).map((d) => d.message);
 }
 
 /** One difference between the row-level security of a Stratum table and the canonical set. */
@@ -198,7 +192,7 @@ export async function policyDifferences(
   schema: string,
   controlRole: string,
 ): Promise<PolicyDifference[]> {
-  return comparePolicies(pool, schema, { controlRole }, true);
+  return compareInTransaction(pool, schema, { controlRole }, true);
 }
 
 /**
@@ -206,7 +200,7 @@ export async function policyDifferences(
  * the control role, tables and functions that they name exist.
  */
 async function creatablePolicies(
-  client: pg.PoolClient,
+  client: pg.ClientBase,
   schema: string,
   control: string,
   expected: readonly StratumPolicy[],
@@ -223,7 +217,7 @@ async function creatablePolicies(
   return new Set(expected.filter((p) => (p.to !== "control" || role) && named(p).every((n) => names.includes(n))));
 }
 
-async function comparePolicies(
+async function compareInTransaction(
   pool: pg.Pool,
   nsp: string,
   options: PolicyDriftOptions,
@@ -239,113 +233,128 @@ async function comparePolicies(
     const applied = strict || ns.rows[0].control !== null;
     const control = options.controlRole ?? ns.rows[0].control ?? STRATUM_CONTROL_ROLE;
     const expected = stratumPolicies().filter((p) => applied || p.to !== "control");
-
-    const policyQuery = (namespace: string) =>
-      client.query<{ tbl: string; name: string; permissive: boolean; cmd: string; roles: string[]; qual: string | null; chk: string | null }>(
-        `SELECT c.relname AS tbl, p.polname AS name, p.polpermissive AS permissive, p.polcmd::text AS cmd,
-                ARRAY(SELECT CASE WHEN r = 0 THEN 'public' ELSE pg_get_userbyid(r)::text END FROM unnest(p.polroles) r ORDER BY 1) AS roles,
-                pg_get_expr(p.polqual, p.polrelid) AS qual, pg_get_expr(p.polwithcheck, p.polrelid) AS chk
-           FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
-          WHERE c.relnamespace = (SELECT n.oid FROM pg_namespace n WHERE n.nspname = $1::text) AND c.relname = ANY ($2::text[])`,
-        [namespace, STRATUM_RLS_TABLES],
-      );
-
-    const found: PolicyDifference[] = [];
-    const flags = await client.query<{ relname: string; on: boolean; forced: boolean }>(
-      `SELECT c.relname, c.relrowsecurity AS on, c.relforcerowsecurity AS forced FROM pg_class c
-        WHERE c.relnamespace = (SELECT n.oid FROM pg_namespace n WHERE n.nspname = $1::text) AND c.relname = ANY ($2::text[])`,
-      [nsp, STRATUM_RLS_TABLES],
-    );
-    for (const f of flags.rows) {
-      // Until the control role is applied, migration 032 leaves stratum_security
-      // without FORCE, so that its owner's definer function can read it.
-      const forceExpected = applied || f.relname !== "stratum_security";
-      if (!f.on || (forceExpected && !f.forced)) {
-        found.push({
-          table: f.relname,
-          kind: "rls",
-          message: `${f.relname}: row-level security is not enabled${forceExpected ? " and forced" : ""}`,
-        });
-      }
-    }
-    const live = (await policyQuery(nsp)).rows;
-
-    // The canonical policies, on temporary tables of the same names and columns.
-    const columns = await client.query<{ relname: string; cols: string }>(
-      `SELECT c.relname, string_agg(format('%I %s', a.attname, format_type(a.atttypid, a.atttypmod)), ', ' ORDER BY a.attnum) AS cols
-         FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-        WHERE c.relnamespace = (SELECT n.oid FROM pg_namespace n WHERE n.nspname = $1::text) AND c.relname = ANY ($2::text[])
-        GROUP BY c.relname`,
-      [nsp, STRATUM_RLS_TABLES],
-    );
-    const present = new Set(columns.rows.map((t) => t.relname));
-    if (strict) {
-      for (const table of STRATUM_RLS_TABLES.filter((t) => !present.has(t))) {
-        found.push({ table, kind: "table missing", message: `${table}: the table is missing` });
-      }
-    }
-    const creatable = strict ? await creatablePolicies(client, nsp, control, expected) : new Set(expected);
-    for (const t of columns.rows) {
-      await client.query(`CREATE TEMP TABLE pg_temp."${t.relname}" (${t.cols}) ON COMMIT DROP`);
-    }
-    for (const p of expected) {
-      if (!present.has(p.table) || !creatable.has(p)) continue;
-      const to = p.to === "control" ? ` AS PERMISSIVE FOR ALL TO ${quoteIdentifier(control)}` : ` FOR ${p.cmd}`;
-      const check = p.check === null ? "" : ` WITH CHECK (${inSchema(p.check, nsp)})`;
-      await client.query(`CREATE POLICY ${p.name} ON pg_temp."${p.table}"${to} USING (${inSchema(p.using, nsp)})${check}`);
-    }
-    const temp = await client.query<{ nsp: string }>("SELECT pg_my_temp_schema()::regnamespace::text AS nsp");
-    const canonical = (await policyQuery(temp.rows[0].nsp)).rows;
-
-    const key = (r: { tbl: string; name: string }) => `${r.tbl}.${r.name}`;
-    const liveByKey = new Map(live.map((r) => [key(r), r]));
-    const missing = (table: string, policy: string) =>
-      found.push({ table, policy, kind: "policy missing", message: `${table}: policy ${policy} is missing` });
-    const changed = (l: { tbl: string; name: string; qual: string | null; chk: string | null }, sameText: boolean) =>
-      found.push({
-        table: l.tbl,
-        policy: l.name,
-        kind: "policy changed",
-        expressions: sameText ? undefined : `${l.qual ?? ""} ${l.chk ?? ""}`,
-        message: `${l.tbl}: policy ${l.name} differs from the Stratum policy`,
-      });
-    for (const c of canonical) {
-      const l = liveByKey.get(key(c));
-      if (!l) {
-        missing(c.tbl, c.name);
-        continue;
-      }
-      liveByKey.delete(key(c));
-      const differs =
-        l.permissive !== c.permissive ||
-        l.cmd !== c.cmd ||
-        l.roles.join(",") !== c.roles.join(",") ||
-        l.qual !== c.qual ||
-        l.chk !== c.chk;
-      if (differs) changed(l, l.qual === c.qual && l.chk === c.chk);
-    }
-    // Nothing can show that a policy without its canonical form is correct.
-    for (const p of expected) {
-      if (!present.has(p.table) || creatable.has(p)) continue;
-      const l = liveByKey.get(`${p.table}.${p.name}`);
-      if (l) {
-        liveByKey.delete(key(l));
-        changed(l, false);
-      } else {
-        missing(p.table, p.name);
-      }
-    }
-    for (const l of liveByKey.values()) {
-      found.push({
-        table: l.tbl,
-        policy: l.name,
-        kind: "unknown policy",
-        message: `${l.tbl}: policy ${l.name} is not a Stratum policy`,
-      });
-    }
-    return found;
+    return await comparePolicies(client, nsp, control, { tables: STRATUM_RLS_TABLES, policies: expected }, strict);
   } finally {
     await client.query("ROLLBACK").catch(() => undefined);
     client.release();
   }
+}
+
+/** The row-level security that a schema is compared with. */
+export interface PolicySet {
+  tables: readonly string[];
+  policies: readonly StratumPolicy[];
+}
+
+/**
+ * Compare the row-level security of `tables` in the schema `nsp` with
+ * `policies`. `strict` adds the differences of policyDifferences().
+ *
+ * It creates temporary tables. Call it in a transaction, or after a savepoint,
+ * that the caller rolls back, with the search_path PINNED_SEARCH_PATH.
+ */
+export async function comparePolicies(
+  client: pg.ClientBase,
+  nsp: string,
+  control: string,
+  { tables, policies: expected }: PolicySet,
+  strict: boolean,
+): Promise<PolicyDifference[]> {
+  const policyQuery = (namespace: string) =>
+    client.query<{ tbl: string; name: string; permissive: boolean; cmd: string; roles: string[]; qual: string | null; chk: string | null }>(
+      `SELECT c.relname AS tbl, p.polname AS name, p.polpermissive AS permissive, p.polcmd::text AS cmd,
+              ARRAY(SELECT CASE WHEN r = 0 THEN 'public' ELSE pg_get_userbyid(r)::text END FROM unnest(p.polroles) r ORDER BY 1) AS roles,
+              pg_get_expr(p.polqual, p.polrelid) AS qual, pg_get_expr(p.polwithcheck, p.polrelid) AS chk
+         FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
+        WHERE c.relnamespace = (SELECT n.oid FROM pg_namespace n WHERE n.nspname = $1::text) AND c.relname = ANY ($2::text[])`,
+      [namespace, tables],
+    );
+
+  const found: PolicyDifference[] = [];
+  const flags = await client.query<{ relname: string; on: boolean; forced: boolean }>(
+    `SELECT c.relname, c.relrowsecurity AS on, c.relforcerowsecurity AS forced FROM pg_class c
+      WHERE c.relnamespace = (SELECT n.oid FROM pg_namespace n WHERE n.nspname = $1::text) AND c.relname = ANY ($2::text[])`,
+    [nsp, tables],
+  );
+  for (const f of flags.rows) {
+    if (!f.on || !f.forced) {
+      found.push({ table: f.relname, kind: "rls", message: `${f.relname}: row-level security is not enabled and forced` });
+    }
+  }
+  const live = (await policyQuery(nsp)).rows;
+
+  // The canonical policies, on temporary tables of the same names and columns.
+  const columns = await client.query<{ relname: string; cols: string }>(
+    `SELECT c.relname, string_agg(format('%I %s', a.attname, format_type(a.atttypid, a.atttypmod)), ', ' ORDER BY a.attnum) AS cols
+       FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+      WHERE c.relnamespace = (SELECT n.oid FROM pg_namespace n WHERE n.nspname = $1::text) AND c.relname = ANY ($2::text[])
+      GROUP BY c.relname`,
+    [nsp, tables],
+  );
+  const present = new Set(columns.rows.map((t) => t.relname));
+  if (strict) {
+    for (const table of tables.filter((t) => !present.has(t))) {
+      found.push({ table, kind: "table missing", message: `${table}: the table is missing` });
+    }
+  }
+  const creatable = strict ? await creatablePolicies(client, nsp, control, expected) : new Set(expected);
+  for (const t of columns.rows) {
+    await client.query(`CREATE TEMP TABLE pg_temp."${t.relname}" (${t.cols}) ON COMMIT DROP`);
+  }
+  for (const p of expected) {
+    if (!present.has(p.table) || !creatable.has(p)) continue;
+    const to = p.to === "control" ? ` AS PERMISSIVE FOR ALL TO ${quoteIdentifier(control)}` : ` FOR ${p.cmd}`;
+    const check = p.check === null ? "" : ` WITH CHECK (${inSchema(p.check, nsp)})`;
+    await client.query(`CREATE POLICY ${p.name} ON pg_temp."${p.table}"${to} USING (${inSchema(p.using, nsp)})${check}`);
+  }
+  const temp = await client.query<{ nsp: string }>("SELECT pg_my_temp_schema()::regnamespace::text AS nsp");
+  const canonical = (await policyQuery(temp.rows[0].nsp)).rows;
+
+  const key = (r: { tbl: string; name: string }) => `${r.tbl}.${r.name}`;
+  const liveByKey = new Map(live.map((r) => [key(r), r]));
+  const missing = (table: string, policy: string) =>
+    found.push({ table, policy, kind: "policy missing", message: `${table}: policy ${policy} is missing` });
+  const changed = (l: { tbl: string; name: string; qual: string | null; chk: string | null }, sameText: boolean) =>
+    found.push({
+      table: l.tbl,
+      policy: l.name,
+      kind: "policy changed",
+      expressions: sameText ? undefined : `${l.qual ?? ""} ${l.chk ?? ""}`,
+      message: `${l.tbl}: policy ${l.name} differs from the Stratum policy`,
+    });
+  for (const c of canonical) {
+    const l = liveByKey.get(key(c));
+    if (!l) {
+      missing(c.tbl, c.name);
+      continue;
+    }
+    liveByKey.delete(key(c));
+    const differs =
+      l.permissive !== c.permissive ||
+      l.cmd !== c.cmd ||
+      l.roles.join(",") !== c.roles.join(",") ||
+      l.qual !== c.qual ||
+      l.chk !== c.chk;
+    if (differs) changed(l, l.qual === c.qual && l.chk === c.chk);
+  }
+  // Nothing can show that a policy without its canonical form is correct.
+  for (const p of expected) {
+    if (!present.has(p.table) || creatable.has(p)) continue;
+    const l = liveByKey.get(`${p.table}.${p.name}`);
+    if (l) {
+      liveByKey.delete(key(l));
+      changed(l, false);
+    } else {
+      missing(p.table, p.name);
+    }
+  }
+  for (const l of liveByKey.values()) {
+    found.push({
+      table: l.tbl,
+      policy: l.name,
+      kind: "unknown policy",
+      message: `${l.tbl}: policy ${l.name} is not a Stratum policy`,
+    });
+  }
+  return found;
 }

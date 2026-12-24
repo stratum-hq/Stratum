@@ -13,7 +13,6 @@
     "rls",
     "postgresql",
     "tenant-hierarchy",
-    "ltree",
     "abac",
     "audit-log",
     "encryption",
@@ -41,7 +40,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc && node ../../scripts/copy-dir.mjs src/migrations dist/migrations",
+    "build": "tsc && node ../../scripts/copy-dir.mjs src/migrations dist/migrations && node -e \"require('node:fs').copyFileSync('src/baseline.sql', 'dist/baseline.sql')\"",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.types.json",
     "lint": "eslint .",

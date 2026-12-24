@@ -6,8 +6,8 @@ import { BASE_URL, scratchDatabase, urlFor } from "./helpers/role-model.js";
 
 /**
  * A backup of a migrated database restores completely. pg_restore runs with an
- * empty search_path, so an object that names an operator of the ltree
- * extension without its schema cannot be created again.
+ * empty search_path, so an object that names another object without its
+ * schema cannot be created again.
  *
  * pg_dump and pg_restore run inside the container of the test server, so their
  * version always matches it. Without such a container the test is skipped,
@@ -90,12 +90,14 @@ describe.skipIf(!container && !process.env.CI)("pg_dump and pg_restore of a migr
     expect(restore.status).toBe(0);
 
     const objects = await schemaObjects(source);
-    expect(objects.filter((o) => o.includes("propagate_tenant_ancestry_ltree"))).toHaveLength(2);
+    expect(objects.filter((o) => o.includes("guard_tenant_tree_columns"))).toHaveLength(2);
     expect(await schemaObjects(restored)).toEqual(objects);
 
-    // The restored trigger still carries a rename down the subtree.
-    await new Stratum({ pool: restored }).updateTenant(root.id, { slug: "renamed" });
-    const { rows } = await restored.query("SELECT ancestry_ltree::text AS path FROM tenants WHERE id = $1", [leaf.id]);
-    expect(rows[0].path).toBe("renamed.child.leaf");
+    // The restored database keeps the tree, and its trigger still refuses a cycle.
+    const { rows } = await restored.query("SELECT ancestry_path AS path FROM tenants WHERE id = $1", [leaf.id]);
+    expect(rows[0].path).toBe(`/${root.id}/${child.id}`);
+    await expect(restored.query("UPDATE tenants SET parent_id = $1 WHERE id = $2", [leaf.id, root.id])).rejects.toThrow(
+      /cannot be its own ancestor/,
+    );
   });
 });

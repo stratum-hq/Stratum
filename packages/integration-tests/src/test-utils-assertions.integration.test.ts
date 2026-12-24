@@ -46,7 +46,7 @@ beforeAll(async () => {
   await pool.query(`
     DROP TABLE IF EXISTS tu_orders;
     CREATE TABLE tu_orders (
-      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       tenant_id UUID NOT NULL,
       note TEXT
     );

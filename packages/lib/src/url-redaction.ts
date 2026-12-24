@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 
-// scheme://[userinfo@]host[:port]path, the same expression migration 030 uses,
-// applied to the raw string so the write path and the migration agree exactly.
+// scheme://[userinfo@]host[:port]path, applied to the
+// raw string. Migration 030 of 1.x used the same expression, so stored rows have this form too.
 const SCHEME_AUTHORITY_PATH = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(?:[^/?#]*@)?([^/?#]*)([^?#]*)/;
 // A value already in redacted form is kept, so redaction is idempotent.
 const ALREADY_REDACTED = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#@]+\/#fp=[0-9a-f]{12}$/;

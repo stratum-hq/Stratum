@@ -1,4 +1,4 @@
-import type pg from "pg";
+import pg from "pg";
 
 /**
  * Reads the schema of one database from the PostgreSQL catalogs, so that two
@@ -77,6 +77,11 @@ const QUERIES: Record<string, string> = {
       (SELECT array_agg(enumlabel ORDER BY enumsortorder) FROM pg_enum WHERE enumtypid = t.oid)::text AS labels
     FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
     WHERE ${userSchema("n")} AND t.typtype IN ('e', 'd', 'r') AND ${notFromExtension("pg_type", "t.oid")}`,
+  // An object of the server has an OID below 16384.
+  comment: `SELECT pg_describe_object(d.classoid, d.objoid, d.objsubid) AS object, d.description
+    FROM pg_description d
+    WHERE d.objoid >= 16384 AND d.classoid <> 'pg_extension'::regclass
+      AND NOT EXISTS (SELECT 1 FROM pg_depend x WHERE x.classid = d.classoid AND x.objid = d.objoid AND x.deptype = 'e')`,
   defaultGrant: `SELECT pg_get_userbyid(d.defaclrole) AS role, n.nspname AS schema, d.defaclobjtype AS objects,
       ${grants("d.defaclacl")} AS grants
     FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace`,
@@ -90,4 +95,27 @@ export async function readSchema(client: pg.Client): Promise<string[]> {
     lines.push(...rows.map((row) => `${kind} ${JSON.stringify(row)}`));
   }
   return lines.sort();
+}
+
+/**
+ * Return the schema of a database and the rows of each of its tables. Two calls
+ * give equal lines when nothing changed between them.
+ */
+export async function snapshot(connectionString: string): Promise<string[]> {
+  const client = new pg.Client({ connectionString });
+  await client.connect();
+  try {
+    const { rows: tables } = await client.query<{ name: string }>(
+      `SELECT format('%I.%I', schemaname, tablename) AS name FROM pg_tables
+        WHERE schemaname NOT LIKE 'pg\\_%' AND schemaname <> 'information_schema' ORDER BY 1`,
+    );
+    const lines = await readSchema(client);
+    for (const { name } of tables) {
+      const { rows } = await client.query<{ row: string }>(`SELECT to_jsonb(t)::text AS row FROM ${name} t ORDER BY 1`);
+      lines.push(...rows.map((r) => `${name} ${r.row}`));
+    }
+    return lines;
+  } finally {
+    await client.end();
+  }
 }

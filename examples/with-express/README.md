@@ -10,7 +10,7 @@ ancestor inheritance) is available at `/api/config`.
 ## Prerequisites
 
 - Node.js 20+
-- PostgreSQL 15+
+- PostgreSQL 16+
 
 ## Setup
 

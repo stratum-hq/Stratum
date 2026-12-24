@@ -8,6 +8,9 @@ vi.mock("../../utils/db.js", () => ({
   connectDb: vi.fn(),
   connectAdminDb: vi.fn(() => Promise.resolve(undefined)),
   controlRoleFlag: vi.fn(() => undefined),
+  has1xSchema: vi.fn(async (pool: { query: (sql: string) => Promise<{ rows: { found: boolean }[] }> }) =>
+    (await pool.query("ancestry_ltree")).rows[0].found,
+  ),
   crossTenantRunner: vi.fn((pool: unknown) =>
     Promise.resolve((fn: (client: unknown, schema: string) => unknown) => fn(pool, '"public"')),
   ),
@@ -34,9 +37,12 @@ const STRATUM_TABLES = [
  * which Stratum tables the schema check finds, and `maxDepth` is the deepest
  * active tenant. Everything else reports a clean, healthy database.
  */
-function makeFakePool(schemaTables: string[], maxDepth = 3, versionNum = 170012) {
+function makeFakePool(schemaTables: string[], maxDepth = 3, versionNum = 170012, schema1x = false) {
   const pool = {
     query: vi.fn((sql: string) => {
+      if (sql.includes("ancestry_ltree")) {
+        return Promise.resolve({ rows: [{ found: schema1x }] });
+      }
       if (sql.includes("SHOW server_version_num")) {
         return Promise.resolve({ rows: [{ server_version_num: String(versionNum) }] });
       }
@@ -107,6 +113,33 @@ describe("doctor", () => {
     expect(out).toMatch(/\d+ passed/);
     expect(exitSpy).not.toHaveBeenCalled();
     expect(pool.end).toHaveBeenCalledTimes(1);
+  });
+
+  describe("the upgrade to 2.0", () => {
+    const COMMAND = "npx @stratum-hq/cli@0.12 doctor --target 2.0";
+
+    it("exits 1 for --target 2.0 and names the command of the 0.12 CLI", async () => {
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      await expect(doctor({ target: "2.0" })).rejects.toMatchObject({ code: 1 });
+
+      expect(errorSpy.mock.calls.flat().join("\n")).toContain(COMMAND);
+      expect(connectDb).not.toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+
+    it("exits 1 on a 1.x schema, names the command of the 0.12 CLI and runs no check", async () => {
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const pool = makeFakePool(STRATUM_TABLES, 3, 170012, true);
+      (connectDb as Mock).mockResolvedValue(pool);
+
+      await expect(doctor({})).rejects.toMatchObject({ code: 1 });
+
+      expect(errorSpy.mock.calls.flat().join("\n")).toContain(COMMAND);
+      expect(logSpy.mock.calls.flat().join("\n")).not.toContain("Schema tables");
+      expect(pool.end).toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
   });
 
   it("fails and exits 1 when the Stratum schema is missing", async () => {

@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { spawnSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { inspectRoleModel, migrate, migrateAllSchemas, noopLogger, Stratum, stratumPolicyDrift } from "@stratum-hq/lib";
 import { createPolicy, isRLSEnabled, listTenantSchemas } from "@stratum-hq/db-adapters";
+import { lockLegacySwitch, publishedLib1x } from "./helpers/published-1x.js";
 import { BASE_URL, ROLE_PREFIX, controlRoleName, dropTestRole, scratchDatabase, urlFor } from "./helpers/role-model.js";
 
 /**
@@ -22,9 +22,6 @@ import { BASE_URL, ROLE_PREFIX, controlRoleName, dropTestRole, scratchDatabase, 
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.resolve(__dirname, "../../cli/dist/index.js");
-const MIGRATION_032 = path.resolve(__dirname, "../../lib/src/migrations/032_control_role.sql");
-const MIGRATION_035 = path.resolve(__dirname, "../../lib/src/migrations/035_tenant_domains.sql");
-
 const DB = scratchDatabase("search_path");
 const PLANTER = `${ROLE_PREFIX}sp_planter`;
 const APP = `${ROLE_PREFIX}sp_app`;
@@ -172,7 +169,6 @@ beforeAll(async () => {
   await su.query(`CREATE DATABASE "${DB}"`);
   suPool = new pg.Pool({ connectionString: suUrl, max: 3 });
   control = await controlRoleName(suPool);
-  await suPool.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS ltree`);
   await migrate({ pool: suPool, controlRole: control });
   await su.query(`GRANT "${control}" TO "${ADMIN}"`);
 
@@ -284,20 +280,36 @@ const PRIVILEGED_PATHS: [string, () => Promise<void>][] = [
     },
   ],
   [
-    "migration 032 run again as a superuser over the subtree helper of a non-superuser install",
+    "stratum_apply_control_role() as a superuser over the subtree helper of a non-superuser install",
     async () => {
-      // As a migrating login that is not a superuser leaves it (see 032).
+      // As a migrating login that is not a superuser leaves it.
       await suPool.query("ALTER FUNCTION public.stratum_subtree_tenant_ids() SECURITY INVOKER RESET ALL");
-      await suPool.query(fs.readFileSync(MIGRATION_032, "utf8"));
-      // 032 replaced the newest stratum_apply_control_role().
-      await suPool.query(fs.readFileSync(MIGRATION_035, "utf8"));
+      await suPool.query("SELECT public.stratum_apply_control_role($1, 'public')", [control]);
+    },
+  ],
+  [
+    "migrate() as a superuser from 1.x to 2.0",
+    async () => {
+      await suPool.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS ltree`);
+      await suPool.query("CREATE SCHEMA IF NOT EXISTS sp_old");
+      const pool = new pg.Pool({ connectionString: suUrl, max: 2, options: "-c search_path=sp_old,public" });
+      try {
+        await (await publishedLib1x()).migrate({ pool, controlRole: control });
+        await lockLegacySwitch(pool, "sp_old");
+        // The planted functions count for the 2.0 migration only.
+        await suPool.query("TRUNCATE public.sp_hits");
+        baseline = await callCounts();
+        await migrate({ pool, controlRole: control });
+      } finally {
+        await pool.end();
+      }
     },
   ],
   [
     "stratum db roles --apply",
     cli(["db", "roles", "--apply", "--admin-role", ADMIN, "--app-role", APP], 1, /did not create/),
   ],
-  ["stratum db lock", cli(["db", "lock", "--app-role", APP], 0, /Legacy switch off/)],
+  ["stratum db lock", cli(["db", "lock", "--app-role", APP], 1, /no legacy switch/)],
   ["stratum doctor", cli(["doctor"], null, /Tenant parent cycles\s+None found/)],
   ["stratum health", cli(["health"], null, /RLS/)],
   ["stratum scan", cli(["scan"], 0, /sp_notes/)],

@@ -10,7 +10,7 @@ import { BASE_URL, ROLE_PREFIX, controlRoleName, dropTestRole, errorCode, scratc
  * With it, the migrations and the library run on the admin login, a member of
  * the control role that is neither superuser nor BYPASSRLS, and the
  * application login of DATABASE_URL has only the recommended read grants.
- * The legacy app.bypass_rls switch is off, so every request proves that the
+ * The 2.0 schema has no legacy path, so every request proves that the
  * control plane no longer depends on it.
  *
  * Without it, the control plane migrates and serves on DATABASE_URL as in
@@ -89,8 +89,6 @@ describe("control plane with DATABASE_ADMIN_URL", () => {
     suPool = new pg.Pool({ connectionString: suUrl, max: 2 });
     const control = await controlRoleName(suPool);
     // What a DBA does once, before the first deployment (docker/init-db.sql does the same).
-    await suPool.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
-    await suPool.query(`CREATE EXTENSION IF NOT EXISTS ltree`);
     await suPool.query(`GRANT CREATE ON DATABASE "${DB_ADMIN_MODE}" TO "${ADMIN}"`);
     await suPool.query(`GRANT USAGE, CREATE ON SCHEMA public TO "${ADMIN}"`);
     await suPool.query(bootstrapRolesSql({ adminRole: ADMIN, controlRole: control }));
@@ -100,9 +98,8 @@ describe("control plane with DATABASE_ADMIN_URL", () => {
     await cpDb.closePool();
     await cpMigrate.migrate();
 
-    // After the migrations: the application login gets the read grants, and the legacy path closes.
+    // After the migrations: the application login gets the read grants.
     await suPool.query(bootstrapRolesSql({ adminRole: ADMIN, appRole: APP, controlRole: control }));
-    await suPool.query("UPDATE stratum_security SET legacy_guc_bypass = false");
 
     const adminPool = cpDb.getAdminPool();
     expect(adminPool).toBeDefined();
@@ -134,7 +131,7 @@ describe("control plane with DATABASE_ADMIN_URL", () => {
     expect(res.json()).toMatchObject({ db: "connected", admin_db: "connected" });
   });
 
-  it("authenticates a key and creates and reads tenants with the legacy switch off", async () => {
+  it("authenticates a key and creates and reads tenants through the control role", async () => {
     const created = await app.inject({
       method: "POST",
       url: "/api/v1/tenants",

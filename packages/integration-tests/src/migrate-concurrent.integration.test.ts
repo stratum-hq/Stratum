@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { migrate, Stratum } from "@stratum-hq/lib";
+import { MIGRATIONS_1X, migrate, Stratum } from "@stratum-hq/lib";
 import { BASE_URL, scratchDatabase, urlFor } from "./helpers/role-model.js";
 
 /** Several replicas with autoMigrate can start against the same empty database. */
@@ -41,7 +41,7 @@ describe("migrations on an empty database", () => {
 
       const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort();
       const { rows } = await pools[0].query<{ name: string }>("SELECT name FROM _migrations ORDER BY name");
-      expect(rows.map((r) => r.name)).toEqual(files);
+      expect(rows.map((r) => r.name)).toEqual([...MIGRATIONS_1X, ...files]);
     } finally {
       await Promise.all(pools.map((pool) => pool.end()));
     }

@@ -15,12 +15,9 @@ import { uniqueSlug } from "./helpers/fixtures.js";
 
 /**
  * moveTenant against real Postgres. A mocked pool cannot prove any of this:
- * the dual materialized path (ancestry_path of IDs maintained in app code, and
- * ancestry_ltree of slugs maintained by the migration 001 trigger) must both be
- * rewritten for the moved node AND its whole subtree, depth must be recomputed,
- * and getDescendants (which queries the ltree with `<@`) must reflect the new
- * location. The descendant rewrite fires the ltree trigger only because
- * moveTenant sets `slug = slug`; this test is what proves that actually works.
+ * the materialized path (ancestry_path of ids, maintained in app code) must be
+ * rewritten for the moved node AND its whole subtree, depth must be
+ * recomputed, and getDescendants must reflect the new location.
  */
 describe("moveTenant subtree rewrite (integration)", () => {
   let stratum: Stratum;
@@ -41,23 +38,21 @@ describe("moveTenant subtree rewrite (integration)", () => {
   async function paths(id: string): Promise<{
     ancestry_path: string;
     depth: number;
-    ltree: string;
     parent_id: string | null;
   }> {
     const res = await getPool().query<{
       ancestry_path: string;
       depth: number;
-      ltree: string;
       parent_id: string | null;
     }>(
-      `SELECT ancestry_path, depth, ancestry_ltree::text AS ltree, parent_id
+      `SELECT ancestry_path, depth, parent_id
        FROM tenants WHERE id = $1`,
       [id],
     );
     return res.rows[0];
   }
 
-  it("rewrites ancestry_path, depth, and ancestry_ltree for the moved node and every descendant", async () => {
+  it("rewrites ancestry_path and depth for the moved node and every descendant", async () => {
     const aSlug = uniqueSlug("mva");
     const cSlug = uniqueSlug("mvc");
     const gSlug = uniqueSlug("mvg");
@@ -76,9 +71,8 @@ describe("moveTenant subtree rewrite (integration)", () => {
     });
     const b = await stratum.createTenant({ name: "B", slug: bSlug });
 
-    // Before: a -> c -> g. ltree is slug-based, path is id-based.
-    expect((await paths(c.id)).ltree).toBe(`${aSlug}.${cSlug}`);
-    expect((await paths(g.id)).ltree).toBe(`${aSlug}.${cSlug}.${gSlug}`);
+    // Before: a -> c -> g.
+    expect((await paths(g.id)).ancestry_path).toBe(`/${a.id}/${c.id}`);
 
     // Move c (and its subtree) under b.
     await stratum.moveTenant(c.id, b.id);
@@ -87,17 +81,14 @@ describe("moveTenant subtree rewrite (integration)", () => {
     expect(cAfter.parent_id).toBe(b.id);
     expect(cAfter.depth).toBe(1);
     expect(cAfter.ancestry_path).toBe(`/${b.id}`);
-    expect(cAfter.ltree).toBe(`${bSlug}.${cSlug}`);
 
-    // The grandchild moved with it: the trigger recomputed its slug-ltree and
-    // the app rewrote its id-path and depth.
+    // The grandchild moved with it: the app rewrote its path and depth.
     const gAfter = await paths(g.id);
     expect(gAfter.depth).toBe(2);
     expect(gAfter.ancestry_path).toBe(`/${b.id}/${c.id}`);
-    expect(gAfter.ltree).toBe(`${bSlug}.${cSlug}.${gSlug}`);
   });
 
-  it("getDescendants (ltree query) follows the moved subtree to its new parent and leaves the old parent empty", async () => {
+  it("getDescendants follows the moved subtree to its new parent and leaves the old parent empty", async () => {
     const a = await stratum.createTenant({ name: "A", slug: uniqueSlug("da") });
     const c = await stratum.createTenant({
       name: "C",

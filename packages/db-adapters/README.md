@@ -89,7 +89,7 @@ Also available: `disableRLS`, `dropPolicy`, `isRLSEnabled`, `addTenantColumn`, `
 
 `SchemaRawAdapter`, `createSchemaTenantPool` and `setSchemaSearchPath` set `search_path` to the tenant schema (`tenant_<slug>`) **alone**, inside a transaction. `public` is not on the path, so an unqualified table missing from the tenant schema is an error instead of silently reading or writing a table every tenant shares. (`setSchemaSearchPath` throws if it is called outside a transaction.)
 
-If your queries call extension functions or types that live in another schema (for example `uuid_generate_v4()`, `ltree` operators, `citext` or `pgcrypto` installed in `public`), either schema-qualify them or opt that schema in explicitly:
+If your queries call extension functions or types that live in another schema (for example `citext` or `pgcrypto` installed in `public`), either schema-qualify them or opt that schema in explicitly:
 
 ```typescript
 import { SchemaRawAdapter, createSchemaTenantPool, setSchemaSearchPath } from "@stratum-hq/db-adapters";
@@ -99,7 +99,7 @@ const tenantPool = createSchemaTenantPool(pool, getTenantSlug, { extraSearchPath
 await setSchemaSearchPath(client, "acme", ["extensions"]); // inside BEGIN ... COMMIT
 ```
 
-Extra schemas come **after** the tenant schema, and each entry must be a plain identifier (`/^[a-zA-Z_][a-zA-Z0-9_]*$/`, validated like tenant schema names). The trade-off: an unqualified table name missing from the tenant schema resolves in the extra schemas too, so list only schemas that hold no tenant data. Prefer a dedicated extensions schema over `public`. Column defaults such as `DEFAULT uuid_generate_v4()` are bound when the table is created and work without any extra schema.
+Extra schemas come **after** the tenant schema, and each entry must be a plain identifier (`/^[a-zA-Z_][a-zA-Z0-9_]*$/`, validated like tenant schema names). The trade-off: an unqualified table name missing from the tenant schema resolves in the extra schemas too, so list only schemas that hold no tenant data. Prefer a dedicated extensions schema over `public`. Column defaults that call an extension function, such as `DEFAULT gen_random_bytes(16)`, are bound when the table is created and work without any extra schema.
 
 Prisma qualifies every table with its datasource schema, so `search_path` does not route it. For Prisma, use `new SchemaPrismaAdapter(PrismaClient, datasourceUrl).getClient(tenantSlug)`, which gives each tenant a client bound to its own schema. With Prisma 7, add `{ driverAdapter: PrismaPg }` as the third argument, because Prisma 7 ignores the `schema` URL parameter.
 
@@ -143,10 +143,8 @@ const appPool = await createRestrictedPool(adminPool);
 const stratum = new Stratum({ adminPool, pool: appPool, autoMigrate: true });
 await stratum.initialize();
 
-// Limit the application role to reading the Stratum tables, as in production,
-// and close the legacy app.bypass_rls path (migration 032).
+// Limit the application role to reading the Stratum tables, as in production.
 await adminPool.query(bootstrapRolesSql({ appRole: "stratum_app" }));
-await adminPool.query("UPDATE stratum_security SET legacy_guc_bypass = false");
 
 const acme = await stratum.createTenant({ name: "Acme", slug: "acme" });
 await withTenantContext(appPool, acme.id, (client) => client.query("SELECT * FROM config_entries"));
@@ -154,8 +152,9 @@ await withTenantContext(appPool, acme.id, (client) => client.query("SELECT * FRO
 
 `createPglitePool(source?)` returns a `pg.Pool`-compatible object:
 
-- `source` is a PGlite instance or PGlite options. When you pass options, the pool creates the instance and loads the `ltree` and `uuid_ossp` extensions. `pool.end()` then closes the instance.
-- When you pass your own instance, load `ltree` and `uuid_ossp` yourself. `pool.end()` does not close your instance.
+- `source` is a PGlite instance or PGlite options. When you pass options, the pool creates the instance. `pool.end()` then closes the instance.
+- The pool loads no extension. Pass `extensions` for the ones your own SQL needs. A data directory that 1.x made needs two: see [Migrate to 2.0](https://docs.stratum-hq.org/guides/v2-migration/#pglite).
+- `pool.end()` does not close an instance that you pass.
 - `pool.pglite` is the PGlite instance.
 
 `createRestrictedPool(pool, { role? })` creates the role `stratum_app` (or the name you give) with `NOSUPERUSER NOBYPASSRLS`. It grants the role read and write access to every table and sequence in the `public` schema. Default privileges extend the grants to tables that the superuser creates later. The returned pool runs every query as that role. `bootstrapRolesSql({ appRole })` from `@stratum-hq/lib` narrows those grants on the Stratum tables to the recommended read-only set; `Stratum.initialize()` warns about the wider grants until you run it.

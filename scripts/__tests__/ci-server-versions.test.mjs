@@ -25,7 +25,8 @@ function images(text, repository) {
 it("runs the PostgreSQL integration job on PostgreSQL 16, 18 and 19, each in its own job", () => {
   expect(integration).toMatch(/^ {8}postgres: \["16", "18", "19"\]$/m);
   expect(integration).toMatch(/^ {6}fail-fast: false$/m);
-  expect(images(integration, "postgres")).toEqual(["${{ matrix.postgres }}-alpine"]);
+  // PostgreSQL 15 is for the one test that migrate() refuses it.
+  expect(images(integration, "postgres")).toEqual(["${{ matrix.postgres }}-alpine", "15-alpine"]);
 });
 
 it("runs the MySQL integration job on MySQL 8.4", () => {

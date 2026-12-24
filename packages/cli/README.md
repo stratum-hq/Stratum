@@ -1,6 +1,6 @@
 # @stratum-hq/cli
 
-Command-line tool for integrating [Stratum](https://github.com/stratum-hq/Stratum) into existing projects. It detects your framework, generates boilerplate, checks database readiness, and migrates tables to tenant isolation.
+Command-line tool for integrating [Stratum](https://github.com/stratum-hq/Stratum) into existing projects. It detects your framework, generates boilerplate, checks the database, and migrates tables to tenant isolation.
 
 Read the documentation at [docs.stratum-hq.org/packages/cli](https://docs.stratum-hq.org/packages/cli/).
 
@@ -27,13 +27,13 @@ Validate that your database is ready for Stratum:
 stratum health --database-url postgres://user:pass@host:5432/mydb
 ```
 
-Checks connectivity, PostgreSQL version, the `uuid-ossp` and `ltree` extensions, `BYPASSRLS` privilege, the Stratum schema, the role model of migration 032 (pass `--admin-database-url` to include the admin login), and RLS status on your tables. Exits with code 1 when a check fails, as `doctor` does; warnings keep exit code 0.
+Checks connectivity, PostgreSQL version, `BYPASSRLS` privilege, the Stratum schema, the role model of migration 032 (pass `--admin-database-url` to include the admin login), and RLS status on your tables. Exits with code 1 when a check fails, as `doctor` does; warnings keep exit code 0.
 
 ### `stratum doctor`
 
 Deep diagnostic of a database that runs Stratum: RLS and policies, the role model of migration 032 (control role applied, application login limited, admin login, legacy switch), indexes, orphaned tenants, parent cycles, stale and expired keys, encryption key, tree depth. Pass the admin login with `--admin-database-url` (or `DATABASE_ADMIN_URL`) so the data checks read Stratum's tables as the control role. `--depth-warning <n>` sets the tree depth above which it warns (default: `STRATUM_DOCTOR_DEPTH_WARNING`, else 20). Exits with code 1 when a check fails; warnings keep exit code 0. `doctor` warns when the PostgreSQL server is older than 16.16, 17.12, 18.7 or 19.0 (for its major version), because it then misses a fix for row-level security. The warning does not change the exit code.
 
-`doctor` also reports 12 readiness checks for 2.0. With `--target 2.0`, a failed readiness check fails the command, and its output names the action. Without `--target`, it is a warning. See the [CLI reference](https://docs.stratum-hq.org/packages/cli/#readiness-for-20).
+This release does not check a 1.x database. Before you upgrade to 2.0, run `npx @stratum-hq/cli@0.12 doctor --target 2.0`. See the [CLI reference](https://docs.stratum-hq.org/packages/cli/#the-upgrade-from-1x-to-20).
 
 ### `stratum scan`
 
@@ -82,7 +82,7 @@ Set up the role model of `@stratum-hq/lib` migration 032 (opt-in in 1.x):
 stratum db roles --admin-role stratum_admin --app-role stratum_app            # print the SQL
 stratum db roles --apply --admin-role stratum_admin --app-role stratum_app \
   --database-url <superuser url>                                              # apply it
-stratum db lock --admin-database-url <admin url>                              # close the legacy app.bypass_rls path
+stratum db lock --admin-database-url <admin url>                              # 1.x schema only: close the legacy app.bypass_rls path
 stratum db unlock --admin-database-url <admin url>                            # reopen it
 ```
 
@@ -121,7 +121,7 @@ For Next.js, `init` and `scaffold nextjs` read the Next.js version from `node_mo
 | Flag | Description |
 |------|-------------|
 | `--database-url`, `-d` | PostgreSQL connection string |
-| `--admin-database-url` | Admin login, a member of the control role (default: `DATABASE_ADMIN_URL`); used by `doctor`, `generate api-key`, `migrate --tenant` and `db lock`. Without it they fall back to the legacy `app.bypass_rls` path with a warning |
+| `--admin-database-url` | Admin login, a member of the control role (default: `DATABASE_ADMIN_URL`); used by `doctor`, `generate api-key`, `migrate --tenant` and `db lock`. On a 2.0 schema, the login must be a superuser or a member of the control role |
 | `--control-role` | Control role of migration 032 (default: the `stratum.control_role` setting, else `stratum_control`) |
 | `--admin-role`, `--app-role`, `--schema`, `--apply` | Options of `db roles` |
 | `--grant-references` | `db roles`: also grant the application login `REFERENCES (id)` on `tenants`, for foreign keys from its tables (opt-in) |

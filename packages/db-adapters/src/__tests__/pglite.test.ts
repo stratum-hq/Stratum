@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
+import { ltree } from "@electric-sql/pglite/contrib/ltree";
 import {
   createPglitePool,
   createRestrictedPool,
@@ -40,12 +41,21 @@ describe("createPglitePool", () => {
     await pool?.end();
   });
 
-  it("loads the ltree and uuid-ossp extensions", async () => {
-    await pool.query('CREATE EXTENSION IF NOT EXISTS ltree; CREATE EXTENSION IF NOT EXISTS "uuid-ossp"');
-    const { rows } = await pool.query("SELECT 'a.b.c'::ltree <@ 'a'::ltree AS inside, uuid_generate_v4() AS id");
-    expect(rows[0].inside).toBe(true);
-    expect(rows[0].id).toMatch(/^[0-9a-f-]{36}$/);
+  it("loads no extension by default", async () => {
+    await expect(pool.query("CREATE EXTENSION ltree")).rejects.toThrow();
+    await expect(pool.query('CREATE EXTENSION "uuid-ossp"')).rejects.toThrow();
   });
+
+  it("loads the extensions that the caller passes", async () => {
+    const own = await createPglitePool({ extensions: { ltree } });
+    try {
+      await own.query("CREATE EXTENSION ltree");
+      const { rows } = await own.query("SELECT 'a.b.c'::ltree <@ 'a'::ltree AS inside");
+      expect(rows[0].inside).toBe(true);
+    } finally {
+      await own.end();
+    }
+  }, 120_000);
 
   it("runs a query without parameters that holds several statements", async () => {
     const res = await pool.query("SELECT 1 AS one; SELECT 2 AS two");

@@ -11,7 +11,7 @@ Stratum is built around a few core ideas: tenant trees, config inheritance, perm
 
 ## Tenant trees
 
-Tenants are organized as a tree structure using PostgreSQL's `ltree` extension. Every tenant has a parent (except root tenants), forming hierarchies like:
+Tenants are organized as a tree structure by `parent_id` and an ID path in PostgreSQL. Every tenant has a parent (except root tenants), forming hierarchies like:
 
 ```
 AcmeSec (root MSSP)             depth: 0
@@ -22,10 +22,9 @@ AcmeSec (root MSSP)             depth: 0
     └── Client Gamma             depth: 2
 ```
 
-Each tenant stores two paths:
+Each tenant stores its materialized path:
 
-- **`ancestry_path`**: UUID chain (`/uuid1/uuid2/uuid3`) used for ancestor lookups
-- **`ancestry_ltree`**: slug-based path (`acmesec.northstar_msp.client_alpha`) used by PostgreSQL for efficient subtree queries via the `@>` operator
+- **`ancestry_path`**: UUID chain (`/uuid1/uuid2/uuid3`) of the ancestors, used for ancestor lookups and subtree queries. It is a text column with a prefix index.
 
 Advisory locks on parent UUIDs prevent race conditions during concurrent modifications.
 
@@ -34,7 +33,7 @@ Advisory locks on parent UUIDs prevent race conditions during concurrent modific
 | Operation | Description |
 |-----------|-------------|
 | `getAncestors(id)` <span class="badge-verified">verified</span> | Returns every tenant from the root down to and including the direct parent |
-| `getDescendants(id)` <span class="badge-verified">verified</span> | Returns the **active-scoped** subtree: active descendants only (uses `ltree` for efficiency) |
+| `getDescendants(id)` <span class="badge-verified">verified</span> | Returns the **active-scoped** subtree: active descendants only |
 | `getChildren(id)` | Returns direct children only |
 | `moveTenant(id, newParentId)` | Relocates a tenant and all its descendants, with cycle detection |
 
@@ -192,7 +191,7 @@ Stratum has two integration paths over one library. `@stratum-hq/lib` runs in yo
 @stratum-hq/lib (in process)  <──  @stratum-hq/control-plane (HTTP, built on lib)
    │                                  │
    ├── PostgreSQL 16+                 ├── @stratum-hq/sdk (client, LRU cache, middleware)
-   │   (ltree, RLS, AES-256-GCM)      │     ├── @stratum-hq/nestjs (guard, decorator, DI)
+   │   (tree, RLS, AES-256-GCM)       │     ├── @stratum-hq/nestjs (guard, decorator, DI)
    │                                  │     └── @stratum-hq/hono (middleware, ALS context)
    └── @stratum-hq/db-adapters        │
        (pg, Prisma, Sequelize,        └── @stratum-hq/react (admin components)

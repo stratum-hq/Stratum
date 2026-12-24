@@ -1,0 +1,159 @@
+---
+title: "Migrate to 2.0"
+description: Move a 1.x Stratum database to the 2.0 schema, and check your own SQL for the column that 2.0 removes.
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+<Aside type="caution" title="2.0 is not released yet">
+This page describes the coming 2.0 release. Do not use it on a production database until 2.0 is on npm. The page can change before the release.
+</Aside>
+
+2.0 changes the Stratum tables one time. `migrate()` makes all the changes of one schema in one transaction. Before the first write, it checks that the schema is ready. If a check or the migration fails, the schema does not change, and the error names what to correct. Do the actions of the error in the printed order, then run `migrate()` again.
+
+## Before you start
+
+<Steps>
+
+1. Upgrade to the last 1.11 release of `@stratum-hq/lib` and run its `migrate()`. 2.0 migrates only a database that has each 1.11 migration.
+
+2. If Stratum and your application use one login, separate them now. Follow the [upgrade order](/guides/hardening-roles/#upgrade-order) of the hardening guide. In that order, running processes continue to work. Give every 1.11 process the option `adminPool`: such a process also continues to work during and after the 2.0 migration. A process without it, on a login that row-level security limits, cannot read or create tenants on the 2.0 schema.
+
+3. Run the readiness check of the 1.11 CLI with Node.js 22.12 or later, and correct what it reports:
+
+   ```bash
+   npx @stratum-hq/cli@0.12 doctor --target 2.0 \
+     --database-url "$DATABASE_URL" --admin-database-url "$DATABASE_ADMIN_URL"
+   ```
+
+4. Make a backup of the database. 2.0 has no down migration.
+
+</Steps>
+
+PGlite has no database URL for the CLI. If you use PGlite, follow [PGlite](#pglite).
+
+## Run the migration
+
+Upgrade the Stratum packages to 2.0, and run `migrate()` on the admin login. With `autoMigrate` and `adminPool`, `initialize()` does it. For tenant schemas, also run `migrateAllSchemas()` on the admin login.
+
+The migration rewrites no table, but it locks each Stratum table until it ends. While it waits for an open transaction, new queries on the locked tables also wait. Run it when no long transaction is open, and set a limit for the wait:
+
+```typescript
+const pool = new Pool({ connectionString: process.env.DATABASE_ADMIN_URL, options: "-c lock_timeout=5s" });
+await migrate({ pool });
+```
+
+If it stops because of the limit or a deadlock, it changed nothing. Run it again.
+
+## What the migration changes
+
+| Object | 1.x | 2.0 |
+|---|---|---|
+| Legacy path | A session with `app.bypass_rls = 'on'` can read across tenants. `stratum_security` and `stratum_legacy_bypass()` control it. | Removed. The setting has no effect. Only members of the control role read across tenants. |
+| `tenants.ancestry_ltree` | A second path of each tenant, made from slugs. | Removed. The rows that the library and the HTTP API return no longer contain `ancestry_ltree`. |
+| Extensions | Stratum needs `ltree` and `uuid-ossp`. | Stratum needs no extension. New IDs come from `gen_random_uuid()`. Existing IDs do not change. |
+| Webhook event `tenant.purged` | Deprecated: accepted, but Stratum never emits it. | Removed from each stored webhook. A webhook with no other event becomes inactive. |
+
+Tree queries use `ancestry_path`, a text column with a prefix index. It does not change.
+
+## Search your own SQL for `ancestry_ltree`
+
+If a view of yours, an index of yours, or a policy on another table uses the column, the migration fails and changes nothing. The migration names each object that it finds. PostgreSQL does not record that the body of a function, or a query of your application, uses a column. Search for both before you migrate.
+
+Search the functions of the database:
+
+```sql
+SELECT n.nspname AS schema, p.proname AS function
+  FROM pg_catalog.pg_proc p
+  JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+ WHERE p.prosrc ILIKE '%ancestry_ltree%';
+```
+
+The list includes functions of Stratum. The migration removes or replaces them, so check only your own.
+
+Search the source of your application, for example:
+
+```bash
+grep -rn ancestry_ltree src/
+```
+
+Replace a subtree query on the old column with a prefix match on `ancestry_path`.
+
+## The extensions after the migration
+
+Stratum does not drop `ltree` or `uuid-ossp`, because your own objects can use them. If no other object uses them, you can drop them. Run this as a superuser or as the owner of the extensions:
+
+```sql
+DROP EXTENSION "ltree";
+DROP EXTENSION "uuid-ossp";
+```
+
+Do not add `CASCADE`. Without it, PostgreSQL refuses to drop an extension that another object uses, and names the object.
+
+## PGlite
+
+A PGlite data directory of 1.x contains the two extensions. Pass `ltree` and `uuid_ossp` to each PGlite instance that opens it, restores it or migrates it.
+
+The steps below write a dump of the 1.x directory and restore it into a new directory. Your 1.x directory stays as a backup. Stop your application first.
+
+<Steps>
+
+1. With the 1.11 packages still installed, add the `pg_dump` build of PGlite. Its peer dependency names one PGlite version, so install the release for your version. For PGlite 0.4.6:
+
+   ```bash
+   npm install @electric-sql/pglite-tools@0.3.6
+   ```
+
+2. Run this script. It runs the 1.11 migrations, applies the control role, turns off the legacy switch and writes the dump. PGlite has no database URL for `stratum db roles` and `stratum db lock`, so the script runs their SQL.
+
+   ```js title="dump-1x.mjs"
+   import { writeFile } from "node:fs/promises";
+   import { PGlite } from "@electric-sql/pglite";
+   import { ltree } from "@electric-sql/pglite/contrib/ltree";
+   import { uuid_ossp } from "@electric-sql/pglite/contrib/uuid_ossp";
+   import { pgDump } from "@electric-sql/pglite-tools/pg_dump";
+   import { createPglitePool } from "@stratum-hq/db-adapters/pglite";
+   import { bootstrapRolesSql, migrate } from "@stratum-hq/lib";
+
+   const db = await PGlite.create({ dataDir: "./data", extensions: { ltree, uuid_ossp } });
+   await migrate({ pool: await createPglitePool(db) });
+   await db.exec(bootstrapRolesSql());
+   await db.exec("UPDATE stratum_security SET legacy_guc_bypass = false");
+   const dump = await pgDump({ pg: db });
+   await writeFile("stratum-1x.sql", await dump.text());
+   await db.close();
+   ```
+
+3. Upgrade `@stratum-hq/lib` and `@stratum-hq/db-adapters` to 2.0.
+
+4. Run this script. A dump has no roles, so the script creates them before the restore. `stratum_app` is the default role of `createRestrictedPool`. If your database has other roles with grants, create them too.
+
+   ```js title="migrate-2.0.mjs"
+   import { readFile } from "node:fs/promises";
+   import { PGlite } from "@electric-sql/pglite";
+   import { ltree } from "@electric-sql/pglite/contrib/ltree";
+   import { uuid_ossp } from "@electric-sql/pglite/contrib/uuid_ossp";
+   import { createPglitePool } from "@stratum-hq/db-adapters/pglite";
+   import { migrate } from "@stratum-hq/lib";
+
+   const db = await PGlite.create({ dataDir: "./data-2.0", extensions: { ltree, uuid_ossp } });
+   await db.exec("CREATE ROLE stratum_control NOLOGIN NOSUPERUSER NOBYPASSRLS");
+   await db.exec("CREATE ROLE stratum_app NOLOGIN NOSUPERUSER NOBYPASSRLS");
+   await db.exec(await readFile("stratum-1x.sql", "utf8"));
+   // The dump empties the search path of the session.
+   await db.exec("RESET search_path");
+   await migrate({ pool: await createPglitePool(db) });
+   await db.close();
+   ```
+
+5. Point your application at `./data-2.0`.
+
+</Steps>
+
+`createPglitePool` loads no extension in 2.0. The restored database still has the two, so keep passing them:
+
+```ts
+const pool = await createPglitePool({ dataDir: "./data-2.0", extensions: { ltree, uuid_ossp } });
+```
+
+To stop passing them, first [drop the extensions](#the-extensions-after-the-migration) while they are loaded.

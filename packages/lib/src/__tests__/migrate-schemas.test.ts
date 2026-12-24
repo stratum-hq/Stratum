@@ -5,9 +5,9 @@ import { migrateAllSchemas } from "../migrate-schemas.js";
 vi.mock("node:fs", () => ({
   default: {
     existsSync: vi.fn().mockReturnValue(true),
-    readdirSync: vi.fn().mockReturnValue(["001_init.sql", "002_schema.sql"]),
+    readdirSync: vi.fn().mockReturnValue(["100_schema_20.sql", "101_next.sql"]),
     readFileSync: vi.fn().mockImplementation((_path: string) => {
-      if (_path.includes("001_init")) return "CREATE TABLE test1 (id INT);";
+      if (_path.includes("100_schema")) return "CREATE TABLE test1 (id INT);";
       return "CREATE TABLE test2 (id INT);";
     }),
   },
@@ -20,6 +20,9 @@ function createMockClient(schemas: string[] = []) {
       // Tenant schema discovery (runs through withClient)
       if (typeof sql === "string" && sql.includes("SELECT slug FROM tenants")) {
         return Promise.resolve({ rows: schemas.map((s) => ({ slug: s })) });
+      }
+      if (typeof sql === "string" && sql.includes("server_version_num")) {
+        return Promise.resolve({ rows: [{ num: 160000 }] });
       }
       // Track SET search_path calls
       if (typeof sql === "string" && sql.includes("search_path")) {
@@ -203,15 +206,13 @@ describe("migrateAllSchemas", () => {
     const pool = createMockPool(["acme"]);
     pool.connect = vi.fn().mockImplementation(() => {
       const client = createMockClient(["acme"]);
-      // Override: all migrations already applied
+      // Override: the schema is on 2.0 and has every migration
       const origQuery = client.query;
       client.query = vi.fn().mockImplementation((sql: string, params?: unknown[]) => {
-        if (
-          typeof sql === "string" &&
-          sql.includes("_migrations WHERE name = $1") &&
-          params
-        ) {
-          return Promise.resolve({ rows: [{ "?column?": 1 }] });
+        if (sql.includes("to_regclass($1) IS NOT NULL")) return Promise.resolve({ rows: [{ found: true }] });
+        if (sql.includes("ancestry_ltree")) return Promise.resolve({ rows: [{ removed: true }] });
+        if (sql.startsWith("SELECT name FROM")) {
+          return Promise.resolve({ rows: [{ name: "100_schema_20.sql" }, { name: "101_next.sql" }] });
         }
         return origQuery(sql, params);
       });
@@ -241,7 +242,7 @@ describe("migrateAllSchemas", () => {
     expect(result.failed).toEqual([]);
   });
 
-  it("respects concurrency limit", async () => {
+  it("migrates one schema at a time", async () => {
     const schemas = Array.from({ length: 10 }, (_, i) => `tenant${i}`);
     const pool = createMockPool(schemas);
     let maxConcurrent = 0;
@@ -269,9 +270,6 @@ describe("migrateAllSchemas", () => {
 
     await migrateAllSchemas({ pool, concurrency: 3 });
 
-    // maxConcurrent should not exceed concurrency * migrations_per_schema
-    // but the schema-level concurrency should be limited
-    // Due to the semaphore, we expect at most 3 schemas in flight
-    expect(maxConcurrent).toBeLessThanOrEqual(3 * 2); // 3 concurrent * 2 migration files
+    expect(maxConcurrent).toBe(1);
   });
 });

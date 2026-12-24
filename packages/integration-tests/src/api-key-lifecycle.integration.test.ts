@@ -9,6 +9,7 @@ import {
   getAdminPool,
 } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
+import { createControlLogin } from "./helpers/role-model.js";
 
 // API key lifecycle against a REAL Postgres: what rotation carries over, which
 // tenant states a key authenticates under, that the key updates made during
@@ -16,6 +17,7 @@ import { uniqueSlug } from "./helpers/fixtures.js";
 // completes on a single pooled connection.
 
 const HMAC_ENV_NAME = "STRATUM_API_KEY_HMAC_SECRET";
+const ADMIN_ROLE = "stratum_it_key_admin";
 const APP_ROLE = "stratum_it_keys_app";
 
 const TEST_DATABASE_URL =
@@ -149,6 +151,7 @@ describe("API key lifecycle (integration)", () => {
 
   describe("under a role subject to row-level security", () => {
     let appPool: pg.Pool;
+    let adminPool: pg.Pool;
     let appStratum: Stratum;
 
     beforeAll(async () => {
@@ -162,7 +165,10 @@ describe("API key lifecycle (integration)", () => {
       await getPool().query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE}`);
       // Every connection of this pool runs as the RLS-subject role.
       appPool = new pg.Pool({ connectionString: TEST_DATABASE_URL, max: 5, options: `-c role=${APP_ROLE}` });
-      appStratum = new Stratum({ pool: appPool });
+      // The admin role: not a superuser, and a member of the control role.
+      await createControlLogin(getPool(), ADMIN_ROLE);
+      adminPool = new pg.Pool({ connectionString: TEST_DATABASE_URL, max: 5, options: `-c role=${ADMIN_ROLE}` });
+      appStratum = new Stratum({ pool: appPool, adminPool });
       const who = await appPool.query<{ rolbypassrls: boolean }>(
         `SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user`,
       );
@@ -171,6 +177,7 @@ describe("API key lifecycle (integration)", () => {
 
     afterAll(async () => {
       await appPool.end();
+      await adminPool.end();
     });
 
     it("stamps last_used_at before validateApiKey resolves", async () => {
