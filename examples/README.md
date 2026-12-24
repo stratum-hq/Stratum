@@ -18,7 +18,7 @@ Each example is self-contained. Install dependencies and run from inside its dir
 ## Prerequisites
 
 - Node.js 20+
-- PostgreSQL 15+
+- PostgreSQL 16+
 - `DATABASE_URL` environment variable pointing to your database
 
 ## Quick start

@@ -242,7 +242,7 @@ describe("migrateAllSchemas", () => {
     expect(result.failed).toEqual([]);
   });
 
-  it("respects concurrency limit", async () => {
+  it("migrates one schema at a time", async () => {
     const schemas = Array.from({ length: 10 }, (_, i) => `tenant${i}`);
     const pool = createMockPool(schemas);
     let maxConcurrent = 0;
@@ -270,9 +270,6 @@ describe("migrateAllSchemas", () => {
 
     await migrateAllSchemas({ pool, concurrency: 3 });
 
-    // maxConcurrent should not exceed concurrency * migrations_per_schema
-    // but the schema-level concurrency should be limited
-    // Due to the semaphore, we expect at most 3 schemas in flight
-    expect(maxConcurrent).toBeLessThanOrEqual(3 * 2); // 3 concurrent * 2 migration files
+    expect(maxConcurrent).toBe(1);
   });
 });

@@ -42,7 +42,10 @@ const nextConfig = {
   output: "standalone",
   serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"],
   outputFileTracingIncludes: {
-    "/*": ["./node_modules/@stratum-hq/lib/dist/migrations/*.sql"],
+    "/*": [
+      "./node_modules/@stratum-hq/lib/dist/baseline.sql",
+      "./node_modules/@stratum-hq/lib/dist/migrations/*.sql",
+    ],
   },
 };
 ```
@@ -105,12 +108,12 @@ stratum.initialize(): Promise<void>
 
 Call `initialize()` once before using any other method. When `autoMigrate` is enabled it runs migrations (with an advisory lock so concurrent calls are safe); with `autoMigrate: false` it is a cheap no-op that still marks the instance ready. It is safe to call concurrently; every caller awaits the same promise. Set `enforceRls: true` in every deployment other than development and test so `initialize()` and migrations refuse to run under a `BYPASSRLS` role. The role is checked on every `initialize()`, with or without `autoMigrate`, and on every `migrate()` call, not only when a migration is applied. `initialize()` logs a warning when `autoMigrate` is on and `enforceRls` is off there.
 
-`migrate()` and `migrateAllSchemas()` make no change to a schema that is on 2.0. Such a schema has both of these:
+`migrate()` and `migrateAllSchemas()` create the 2.0 schema in a new database, and bring a 1.11 schema to 2.0. On a schema that is on 2.0, they apply only the later 2.x migrations that it does not have. A schema is on 2.0 when it has both of these:
 
 - a name in `_migrations` that starts with three digits from 100 to 999 and an underscore, such as `100_`
-- a table `tenants` without the legacy path column, which the 2.0 migration removes
+- a table `tenants` without the path column of 1.x, which the 2.0 migration removes
 
-A name alone is not sufficient, so your own names in `_migrations` do not stop the migrations. For each schema that is on 2.0, the two functions give no error and log one line that names the schema and the migration, so an application on 1.11 or a later 1.x release does not change a 2.0 schema. `migrateAllSchemas()` lists such a schema in `succeeded`. `is20Schema(db, schema)` reports whether a schema is on 2.0.
+`is20Schema(db, schema)` reports whether a schema is on 2.0. `migrateAllSchemas()` migrates one schema at a time. See [Migrate to 2.0](/guides/v2-migration/).
 
 ## API reference
 

@@ -52,10 +52,8 @@ export async function health(flags: Record<string, string | boolean>): Promise<v
     const major = parseInt(version.split(".")[0], 10);
     if (major >= 16) {
       log.success(`PostgreSQL ${version}`);
-    } else if (major >= 14) {
-      log.warn(`PostgreSQL ${version} (16+ recommended)`);
     } else {
-      fail(`PostgreSQL ${version} (14+ required)`);
+      fail(`PostgreSQL ${version} (16+ required)`);
     }
 
     // 3. BYPASSRLS check

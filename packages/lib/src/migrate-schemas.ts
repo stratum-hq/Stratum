@@ -7,6 +7,7 @@ import { readsEveryRow } from "./readiness.js";
 
 export interface MigrateSchemasOptions {
   pool: pg.Pool;
+  /** @deprecated It has no effect. The schemas are migrated one at a time. */
   concurrency?: number;
   onProgress?: (schema: string, index: number, total: number) => void;
   enforceRls?: boolean;
@@ -23,14 +24,15 @@ export interface MigrateSchemasResult {
 
 /**
  * Discover all tenant schemas (tenants with SCHEMA_PER_TENANT isolation)
- * and migrate each one as migrate() does, each in its own transaction.
+ * and migrate each one as migrate() does, one after the other, each in its own
+ * transaction.
  *
  * Continues on error: schemas that fail are collected in result.failed[].
  */
 export async function migrateAllSchemas(
   options: MigrateSchemasOptions,
 ): Promise<MigrateSchemasResult> {
-  const { pool, concurrency = 5, onProgress, enforceRls, controlRole, applyControlRole } = options;
+  const { pool, onProgress, enforceRls, controlRole, applyControlRole } = options;
   if (controlRole !== undefined) assertRoleName(controlRole, "control role");
 
   if (enforceRls) {
@@ -53,29 +55,15 @@ export async function migrateAllSchemas(
     return result;
   }
 
-  // Process schemas in chunks of `concurrency` size
-  let completed = 0;
-  for (let i = 0; i < schemas.length; i += concurrency) {
-    const chunk = schemas.slice(i, i + concurrency);
-    const results = await Promise.allSettled(
-      chunk.map((schema) => migrateTenantSchema(pool, schema, { controlRole, applyControlRole })),
-    );
-
-    for (let j = 0; j < results.length; j++) {
-      const schema = chunk[j];
-      const outcome = results[j];
-      if (outcome.status === "fulfilled") {
-        result.succeeded.push(schema);
-      } else {
-        const err = outcome.reason;
-        result.failed.push({
-          schema,
-          error: err instanceof Error ? err : new Error(String(err)),
-        });
-      }
-      completed++;
-      onProgress?.(schema, completed, schemas.length);
+  // Each transaction holds the migrate() lock, so parallel ones would only wait.
+  for (const [i, schema] of schemas.entries()) {
+    try {
+      await migrateTenantSchema(pool, schema, { controlRole, applyControlRole });
+      result.succeeded.push(schema);
+    } catch (err) {
+      result.failed.push({ schema, error: err instanceof Error ? err : new Error(String(err)) });
     }
+    onProgress?.(schema, i + 1, schemas.length);
   }
 
   return result;

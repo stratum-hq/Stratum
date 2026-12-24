@@ -52,7 +52,7 @@ stratum health --database-url postgres://user:pass@host:5432/mydb
 Checks:
 
 - Database connectivity
-- PostgreSQL version (16+ recommended, 14+ required)
+- PostgreSQL version (16+ required)
 - BYPASSRLS privilege (must be disabled for the application role)
 - Stratum schema tables (tenants, config_entries, etc.)
 - The role model of migration 032: whether the control role is applied, and whether the login of `--database-url` is limited to the application's share (see [Hardening: separate admin and app roles](/guides/hardening-roles/)). With `--admin-database-url` (or `DATABASE_ADMIN_URL`), it also checks the admin login and, on a 1.x schema, the legacy switch.

@@ -144,6 +144,15 @@ export function logExtensionsUnused(schema: string): void {
   );
 }
 
+/** Return the names of the 2.x migration files, or throw when the build did not copy them. */
+function migrationFiles(): string[] {
+  const directory = path.resolve(__dirname, "migrations");
+  if (!fs.existsSync(directory)) {
+    throw new Error(`Migration files not found at ${directory}. Ensure the package was built with 'npm run build'.`);
+  }
+  return fs.readdirSync(directory).filter((f) => f.endsWith(".sql")).sort();
+}
+
 /** Return the SQL of a file of this package, or throw when the build did not copy it. */
 function packageSql(...file: string[]): string {
   const location = path.resolve(__dirname, ...file);
@@ -176,7 +185,7 @@ export async function migrateSchema(
   await client.query(`SET LOCAL search_path = ${quoted}, pg_temp`);
   await assertServerVersion(client);
 
-  const files = fs.readdirSync(path.resolve(__dirname, "migrations")).filter((f) => f.endsWith(".sql")).sort();
+  const files = migrationFiles();
   const record = async (name: string): Promise<void> => {
     // A table _migrations of the application can lack a unique name, so no ON CONFLICT.
     await client.query(

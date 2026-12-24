@@ -143,10 +143,8 @@ const appPool = await createRestrictedPool(adminPool);
 const stratum = new Stratum({ adminPool, pool: appPool, autoMigrate: true });
 await stratum.initialize();
 
-// Limit the application role to reading the Stratum tables, as in production,
-// and close the legacy app.bypass_rls path (migration 032).
+// Limit the application role to reading the Stratum tables, as in production.
 await adminPool.query(bootstrapRolesSql({ appRole: "stratum_app" }));
-await adminPool.query("UPDATE stratum_security SET legacy_guc_bypass = false");
 
 const acme = await stratum.createTenant({ name: "Acme", slug: "acme" });
 await withTenantContext(appPool, acme.id, (client) => client.query("SELECT * FROM config_entries"));
