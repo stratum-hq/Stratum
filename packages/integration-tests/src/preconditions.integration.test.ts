@@ -1,12 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { spawnSync } from "node:child_process";
-import os from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { migrate, migrateAllSchemas } from "@stratum-hq/lib";
-import { publishedCli1x, publishedLib1x } from "./helpers/published-1x.js";
-import { readSchema } from "./helpers/schema-catalog.js";
+import { is20Schema, migrate, migrateAllSchemas } from "@stratum-hq/lib";
+import { publishedCli1x, publishedLib1x, runCli1x } from "./helpers/published-1x.js";
+import { snapshot as snapshotOf } from "./helpers/schema-catalog.js";
 import { BASE_URL, ROLE_PREFIX, controlRoleName, dropTestRole, scratchDatabase, urlFor } from "./helpers/role-model.js";
 
 /**
@@ -14,8 +10,6 @@ import { BASE_URL, ROLE_PREFIX, controlRoleName, dropTestRole, scratchDatabase, 
  * library migrated. Each refusal is compared with `stratum doctor --target 2.0`
  * of the published 0.12 CLI, and the printed actions run with that CLI.
  */
-
-const PRELOAD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "helpers/node-version.cjs");
 
 const ADMIN = `${ROLE_PREFIX}pre_admin`;
 const APP = `${ROLE_PREFIX}pre_app`;
@@ -72,25 +66,7 @@ const migrate20As = (database: string, user: string, controlRole?: string) =>
 
 const migrate20 = (database: string, controlRole?: string) => migrate20As(database, ADMIN, controlRole);
 
-/** The schema and the rows of each table of a database. */
-async function snapshot(database: string): Promise<string[]> {
-  const client = new pg.Client({ connectionString: urlFor({ database }) });
-  await client.connect();
-  try {
-    const { rows: tables } = await client.query<{ name: string }>(
-      `SELECT format('%I.%I', schemaname, tablename) AS name FROM pg_tables
-        WHERE schemaname NOT LIKE 'pg\\_%' AND schemaname <> 'information_schema' ORDER BY 1`,
-    );
-    const lines = await readSchema(client);
-    for (const { name } of tables) {
-      const { rows } = await client.query<{ row: string }>(`SELECT to_jsonb(t)::text AS row FROM ${name} t ORDER BY 1`);
-      lines.push(...rows.map((r) => `${name} ${r.row}`));
-    }
-    return lines;
-  } finally {
-    await client.end();
-  }
-}
+const snapshot = (database: string) => snapshotOf(urlFor({ database }));
 
 /** Run `refused`, expect that the database does not change, and return the message of the error. */
 async function refusal(database: string, refused: () => Promise<unknown> = () => migrate20(database)): Promise<string> {
@@ -107,15 +83,7 @@ async function refusal(database: string, refused: () => Promise<unknown> = () =>
 /** The names of the failed preconditions in a message that lists them. */
 const listed = (message: string): string[] => [...new Set([...message.matchAll(/^- ([^:]+):/gm)].map((m) => m[1]))];
 
-function cli(args: string[], env: Record<string, string>): { code: number | null; out: string } {
-  const res = spawnSync(process.execPath, ["--require", PRELOAD, cli1x, ...args], {
-    encoding: "utf8",
-    cwd: os.tmpdir(),
-    env: { ...process.env, NO_COLOR: "1", DATABASE_URL: "", DATABASE_ADMIN_URL: "", ...env },
-    timeout: 60000,
-  });
-  return { code: res.status, out: `${res.stdout}${res.stderr}` };
-}
+const cli = (args: string[], env: Record<string, string>) => runCli1x(cli1x, args, env);
 
 /** Run the published 1.11 doctor, and return its exit code and the checks that fail. */
 function doctor(database: string): { code: number | null; failed: string[]; out: string } {
@@ -777,7 +745,7 @@ describe("other objects and states that need their own action", () => {
 });
 
 describe("tenant schemas that are still on 1.x", () => {
-  const schemas = ["tenant_one", "tenant_two", "tenant_three", "tenant_four"];
+  const schemas = ["tenant_one", "tenant_two", "tenant_three"];
 
   it("do not count as foreign objects, and a failed schema fails alone", async () => {
     const database = await copy();
@@ -799,13 +767,28 @@ describe("tenant schemas that are still on 1.x", () => {
 
     // The Stratum objects of the 1.x tenant schemas use the legacy path.
     await migrate20(database);
-    const result = await withPool(login(database, ADMIN), (pool) => migrateAllSchemas({ pool }));
+    const failedSchema = async () => (await snapshot(database)).filter((line) => line.includes("tenant_one"));
+    const migrateAll = () => withPool(login(database, ADMIN), (pool) => migrateAllSchemas({ pool }));
+    const on20 = () => withPool(login(database, ADMIN), (pool) => Promise.all(schemas.map((s) => is20Schema(pool, s))));
+    const before = await failedSchema();
+
+    const result = await migrateAll();
 
     expect(result.succeeded.sort()).toEqual(schemas.slice(1).sort());
     expect(result.failed.map((f) => f.schema)).toEqual(["tenant_one"]);
     expect(result.failed[0].error.message).toContain("db lock --schema tenant_one");
+    expect(before.length).toBeGreaterThan(0);
+    expect(await failedSchema()).toEqual(before);
+    expect(await on20()).toEqual([false, true, true]);
+
     await lock(database, "tenant_one");
-    const again = await withPool(login(database, ADMIN), (pool) => migrateAllSchemas({ pool }));
-    expect(again.failed).toEqual([]);
+    expect(await migrateAll()).toMatchObject({ failed: [] });
+    expect(await on20()).toEqual([true, true, true]);
+
+    const all20 = await snapshot(database);
+    const third = await migrateAll();
+    expect(third.failed).toEqual([]);
+    expect(third.succeeded.sort()).toEqual([...schemas].sort());
+    expect(await snapshot(database)).toEqual(all20);
   }, 120_000);
 });

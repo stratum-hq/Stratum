@@ -83,6 +83,9 @@ INSERT INTO consent_records (id, tenant_id, subject_id, purpose, granted_at, cre
 const USAGE_ROW = `INSERT INTO usage_events (id, tenant_id, metric, quantity, occurred_at, recorded_at)
   VALUES ('${id(8)}', '${LEAF}', 'example.requests', 5, '${TIME}', '${TIME}')`;
 
+const DOMAIN_ROW = `INSERT INTO tenant_domains (id, tenant_id, domain, verified_at, created_at)
+  VALUES ('${id(9)}', '${LEAF}', 'example.com', '${TIME}', '${TIME}')`;
+
 const docker = (...args) => execFileSync("docker", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
 async function startServer() {
@@ -147,6 +150,7 @@ async function seed(release, pool, point) {
   await pool.query(ROWS);
   const has = async (table) => (await pool.query("SELECT to_regclass($1) AS t", [table])).rows[0].t !== null;
   if (await has("usage_events")) await pool.query(USAGE_ROW);
+  if (await has("tenant_domains")) await pool.query(DOMAIN_ROW);
   if (await has("stratum_security")) await pool.query("UPDATE stratum_security SET updated_at = $1", [TIME]);
 
   // The release must read the tree that the SQL above wrote.

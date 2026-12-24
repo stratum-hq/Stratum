@@ -1,8 +1,9 @@
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type pg from "pg";
 
@@ -74,4 +75,49 @@ export async function publishedCli1x(): Promise<string> {
     bin: string | Record<string, string>;
   };
   return path.join(root, typeof bin === "string" ? bin : Object.values(bin)[0]);
+}
+
+// The published CLI warns about a Node.js release that 2.0 does not support.
+const PRELOAD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "node-version.cjs");
+
+/**
+ * Run the published 0.12 CLI at `script`, which publishedCli1x() returns. The
+ * database URLs come from `env` or `args` only, never from the environment of
+ * the test run.
+ *
+ * @returns The exit code, and stdout followed by stderr.
+ */
+export function runCli1x(script: string, args: string[], env: Record<string, string>): { code: number | null; out: string } {
+  const res = spawnSync(process.execPath, ["--require", PRELOAD, script, ...args], {
+    encoding: "utf8",
+    cwd: os.tmpdir(),
+    env: { ...process.env, NO_COLOR: "1", DATABASE_URL: "", DATABASE_ADMIN_URL: "", ...env },
+    timeout: 60000,
+  });
+  return { code: res.status, out: `${res.stdout}${res.stderr}` };
+}
+
+/**
+ * Do the operator steps of 1.11 that come after its migrate(): `db roles
+ * --apply` as a superuser, then `db lock` on the admin login.
+ *
+ * @param script - The path that publishedCli1x() returns.
+ * @throws When a command exits with another code than 0.
+ */
+export function rolesAndLock1x(
+  script: string,
+  options: { superuserUrl: string; adminUrl: string; control: string; adminRole: string; appRole: string; schema?: string },
+): void {
+  const { superuserUrl, adminUrl, control, adminRole, appRole, schema = "public" } = options;
+  const steps: [string[], Record<string, string>][] = [
+    [
+      ["db", "roles", "--apply", "--schema", schema, "--control-role", control, "--admin-role", adminRole, "--app-role", appRole],
+      { DATABASE_URL: superuserUrl },
+    ],
+    [["db", "lock", "--schema", schema], { DATABASE_ADMIN_URL: adminUrl }],
+  ];
+  for (const [args, env] of steps) {
+    const run = runCli1x(script, args, env);
+    if (run.code !== 0) throw new Error(`stratum ${args.join(" ")} exited with ${run.code}:\n${run.out}`);
+  }
 }
