@@ -20,9 +20,6 @@ export { MysqlDatabaseAdapter } from "./adapters/database.js";
 // Pool manager
 export { MysqlPoolManager } from "./pool-manager.js";
 
-// Views
-export { createTenantView, dropTenantView, setTenantSession } from "./views/manager.js";
-
 // Integrations
 export {
   StratumTypeOrmSubscriber,

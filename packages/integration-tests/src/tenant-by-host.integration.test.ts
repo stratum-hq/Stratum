@@ -85,7 +85,7 @@ describe("tenant by host (integration)", () => {
     const archived = await createTenant();
     await stratum.addTenantDomain(archived.id, "archived.com");
     await stratum.verifyTenantDomain(archived.id, "archived.com");
-    await stratum.deleteTenant(archived.id);
+    await stratum.archiveTenant(archived.id);
     // The library refuses a domain for a pending tenant, so write the row directly.
     await getPool().query(
       `INSERT INTO tenant_domains (tenant_id, domain, verified_at) VALUES ($1, 'pending.com', now())`,

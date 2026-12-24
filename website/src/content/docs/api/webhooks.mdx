@@ -64,7 +64,7 @@ POST /api/v1/webhooks
 
 **Supported events:** `tenant.created`, `tenant.updated`, `tenant.deleted`, `tenant.moved`, `tenant.activated`, `tenant.suspended`, `tenant.resumed`, `tenant.archived`, `config.updated`, `config.deleted`, `permission.created`, `permission.updated`, `permission.deleted`
 
-`tenant.purged` is deprecated. The API accepts a subscription to it, but a tenant purge never emits it. The next major version removes it.
+2.0 removed the event `tenant.purged`, which never fired. The API answers 400 to a create or change request that names it. The audit action `tenant.purged` stays.
 
 **Response:** `201 Created`. Returns the webhook object.
 

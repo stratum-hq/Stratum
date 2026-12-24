@@ -88,8 +88,6 @@ Set `jwtAudience` and/or `jwtIssuer` to bind tokens to your application: a verif
 - `archiveTenant(id)` is a soft delete. The tenant row and its data stay in the database, and the archive is reversible.
 - `purgeTenant(id)` permanently deletes the tenant and its data (GDPR Article 17). You cannot undo a purge. The API key must have the `admin` scope, and the tenant must have no children. For a tenant with its own schema or database, the control plane also drops that schema or database. Rows in your own tables that share a database with other tenants stay: delete them yourself.
 
-`deleteTenant(id)` is deprecated. It sends the same request as `archiveTenant`, so it does not remove data.
-
 ## Error Handling
 
 The SDK throws typed errors from `@stratum-hq/core`:

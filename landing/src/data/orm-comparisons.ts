@@ -285,7 +285,6 @@ export const mysql: ORMComparison = {
   features: [
     { capability: "Isolation strategies", orm: "Manual WHERE tenant_id on every query", stratum: "3 strategies: shared table, table-per-tenant, database-per-tenant", verdict: "good" },
     { capability: "Tenant scoping", orm: "Application-level only", stratum: "Structured methods auto-inject tenant_id into all queries", verdict: "good" },
-    { capability: "View-based isolation", orm: "Manual CREATE VIEW with session variables", stratum: "Built-in createTenantView() with session variable management", verdict: "good" },
     { capability: "Config inheritance", orm: "Not available", stratum: "Built-in via PostgreSQL control plane", verdict: "good" },
     { capability: "GDPR purge", orm: "Build it yourself", stratum: "purgeTenantData() for all 3 strategies", verdict: "good" },
     { capability: "ORM support", orm: "TypeORM, Knex, Sequelize (manual tenant logic)", stratum: "TypeORM subscriber, Knex helper, Sequelize adapter included", verdict: "good" },
@@ -328,7 +327,6 @@ export const mysql: ORMComparison = {
   },
   gotchas: [
     "MySQL has no Row-Level Security. Isolation is enforced at the application layer via structured query methods. Use database-per-tenant for sensitive data requiring physical separation.",
-    "MySQL Views referencing session variables (@stratum_tenant_id) may not use indexes efficiently. Benchmark with large tables. The shared-table adapter's structured methods are the high-performance path.",
     "The control plane (tenant hierarchy, config, audit log) always requires PostgreSQL via @stratum-hq/lib. MySQL carries application data only.",
     "Database-per-tenant requires a connection pool per tenant. Configure maxPools to avoid exhausting MySQL connections. Idle pools are automatically closed after 60 seconds.",
     "The TypeORM subscriber handles writes only (auto-injects tenant_id on insert). Use the shared-table adapter for tenant-scoped reads.",

@@ -8,7 +8,7 @@ vi.mock("../../pool-helpers.js", () => ({
 
 import * as poolHelpers from "../../pool-helpers.js";
 import * as webhookService from "../webhook-service.js";
-import { WebhookNotFoundError } from "@stratum-hq/core";
+import { ValidationError, WebhookNotFoundError } from "@stratum-hq/core";
 import type { Webhook } from "@stratum-hq/core";
 
 function makeMockPool() {
@@ -177,5 +177,28 @@ describe("deleteWebhook", () => {
     await expect(webhookService.deleteWebhook(pool, "nonexistent-id")).rejects.toThrow(
       WebhookNotFoundError,
     );
+  });
+});
+
+describe("the removed event tenant.purged", () => {
+  // A JavaScript caller can pass a name that the types do not allow.
+  const events = ["tenant.created", "tenant.purged"] as unknown as import("@stratum-hq/core").TenantEvent[];
+
+  it("is a validation error for a new webhook, before any query", async () => {
+    await expect(
+      webhookService.createWebhook(makeMockPool(), {
+        url: "https://example.com/webhook",
+        secret: "mysecretatleast16chars",
+        events,
+      }),
+    ).rejects.toThrow(ValidationError);
+    expect(poolHelpers.withClient).not.toHaveBeenCalled();
+  });
+
+  it("is a validation error for a webhook change, before any query", async () => {
+    await expect(webhookService.updateWebhook(makeMockPool(), mockWebhook.id, { events })).rejects.toThrow(
+      ValidationError,
+    );
+    expect(poolHelpers.withTransaction).not.toHaveBeenCalled();
   });
 });

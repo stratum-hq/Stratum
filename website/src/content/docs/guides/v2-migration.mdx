@@ -54,9 +54,26 @@ If it stops because of the limit or a deadlock, it changed nothing. Run it again
 | Legacy path | A session with `app.bypass_rls = 'on'` can read across tenants. `stratum_security` and `stratum_legacy_bypass()` control it. | Removed. The setting has no effect. Only members of the control role read across tenants. |
 | `tenants.ancestry_ltree` | A second path of each tenant, made from slugs. | Removed. The rows that the library and the HTTP API return no longer contain `ancestry_ltree`. |
 | Extensions | Stratum needs `ltree` and `uuid-ossp`. | Stratum needs no extension. New IDs come from `gen_random_uuid()`. Existing IDs do not change. |
-| Webhook event `tenant.purged` | Deprecated: accepted, but Stratum never emits it. | Removed from each stored webhook. A webhook with no other event becomes inactive. |
+| Webhook event `tenant.purged` | Deprecated: accepted, but Stratum never emits it. | Removed. The migration takes it out of each stored webhook. A webhook with no other event becomes inactive. |
 
 Tree queries use `ancestry_path`, a text column with a prefix index. It does not change.
+
+## Removed names
+
+2.0 removes these names. The type check reports each one that your code still uses.
+
+| Name | Package | Replacement |
+|---|---|---|
+| `deleteTenant` | `@stratum-hq/lib`, `@stratum-hq/sdk` | `archiveTenant` for a soft delete, or `purgeTenant` for a permanent removal. |
+| `TenantEvent.TENANT_PURGED` (`tenant.purged`) | `@stratum-hq/core` | None. The removed event never fired. |
+| `SUPPORTED_ISOLATION_STRATEGIES_V1` | `@stratum-hq/core` | `SUPPORTED_ISOLATION_STRATEGIES` |
+| `createTenantView` | `@stratum-hq/mysql` | The scoped methods of `MysqlSharedAdapter`. |
+| `dropTenantView` | `@stratum-hq/mysql` | A `DROP VIEW` statement for an old view. |
+| `setTenantSession` | `@stratum-hq/mysql` | The scoped methods of `MysqlSharedAdapter`. |
+
+`DELETE /api/v1/tenants/:id` does not change. It archives the tenant, returns 204, and records `tenant.deleted`, so a 1.11 SDK that calls `deleteTenant` continues to work. `archiveTenant` of the library emits `tenant.archived` and records that action. If a webhook or an audit query of yours reads `tenant.deleted`, change it when you replace `deleteTenant`.
+
+The API answers 400 to a webhook that names `tenant.purged`. The audit action `tenant.purged`, which `purgeTenant` writes, stays.
 
 ## Search your own SQL for `ancestry_ltree`
 
