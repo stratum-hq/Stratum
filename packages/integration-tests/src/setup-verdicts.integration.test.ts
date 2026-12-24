@@ -319,6 +319,22 @@ describe("a fault of the database is a failure of doctor and health", () => {
   });
 });
 
+describe("health without the admin login", () => {
+  it("accepts the healthy database with the rights of the application login only", async () => {
+    await setUp("");
+
+    const res = spawnSync(process.execPath, [CLI, "health", "--database-url", appUrl], {
+      encoding: "utf8",
+      env: { ...process.env, ...env, DATABASE_ADMIN_URL: "" },
+      timeout: 30_000,
+    });
+
+    expect(res.status, res.stdout).toBe(0);
+    expect(res.stdout).toContain("No admin login");
+    expect(res.stdout).not.toContain("Could not");
+  });
+});
+
 describe("API keys with a legacy hash", () => {
   it("are counted by doctor as a warning, without an ID or a name", async () => {
     await setUp("");
