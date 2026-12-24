@@ -170,7 +170,7 @@ export const config = {
 
 ## Stratum client library
 
-Create a shared module that initializes Stratum and provides tenant-scoped database access.
+Create a shared module that initializes Stratum and provides tenant-scoped database access. Stratum needs two logins: `DATABASE_URL` for your application and `DATABASE_ADMIN_URL` for Stratum, a member of the control role. See [Set up the roles](/guides/hardening-roles/#set-up-the-roles).
 
 ```typescript
 // src/lib/stratum.ts
@@ -180,13 +180,19 @@ import { Stratum } from "@stratum-hq/lib";
 import { prismaWithTenant } from "@stratum-hq/db-adapters";
 import { TENANT_ID_HEADER } from "./tenant-headers";
 
+// The application login: row-level security applies to it.
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
 });
 
+// The admin login: only Stratum uses it.
+const adminPool = new Pool({
+  connectionString: process.env.DATABASE_ADMIN_URL,
+});
+
 const prisma = new PrismaClient();
 
-export const stratum = new Stratum({ pool });
+export const stratum = new Stratum({ adminPool, pool });
 
 export function getTenantPrisma(tenantId: string) {
   return prismaWithTenant(prisma, () => tenantId, pool);

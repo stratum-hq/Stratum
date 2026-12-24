@@ -23,6 +23,16 @@ vi.mock("fastify", async (importOriginal) => {
   return { ...mod, default: factory };
 });
 
+// The app registers its routes without a database.
+vi.mock("../db/connection.js", () => ({ getPool: () => ({}), getAdminPool: () => ({}) }));
+vi.mock("@stratum-hq/lib", async (importOriginal) => {
+  const lib = await importOriginal<typeof import("@stratum-hq/lib")>();
+  class Stratum extends lib.Stratum {
+    override async initialize(): Promise<void> {}
+  }
+  return { ...lib, Stratum };
+});
+
 // Routes that carry no authentication: the health check, the OpenAPI docs, and
 // the CORS preflight catch-all registered by @fastify/cors (preflight is
 // answered before routing; anything else reaching it is refused by default).

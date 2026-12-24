@@ -1,6 +1,14 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { Stratum } from "@stratum-hq/lib";
-import { getPool, closePool, runMigrations, cleanTestData } from "./helpers/db.js";
+import {
+  getPool,
+  closePool,
+  runMigrations,
+  cleanTestData,
+  getAppPool,
+  getAdminPool,
+  useControlPlaneLogins,
+} from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 // A sensitive config value set on a parent is inherited by its descendants for
@@ -42,12 +50,15 @@ async function getJson<T = ConfigBody>(url: string, key: string): Promise<{ stat
   return { status: res.statusCode, body: res.json<T>() };
 }
 
+let restoreLogins: () => void;
+
 describe("sensitive config inheritance is masked (integration)", () => {
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
     const cpApp: ControlPlaneApp = await import("../../control-plane/dist/app.js");
     cpDb = await import("../../control-plane/dist/db/connection.js");
+    restoreLogins = useControlPlaneLogins();
     app = await cpApp.buildApp();
     app.log.level = "silent";
     await app.ready();
@@ -58,6 +69,7 @@ describe("sensitive config inheritance is masked (integration)", () => {
     await cpDb.closePool();
     await cleanTestData();
     await closePool();
+    restoreLogins();
   });
 
   beforeEach(async () => {

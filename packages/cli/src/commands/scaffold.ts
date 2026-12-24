@@ -402,7 +402,7 @@ volumes:
 
   writeFile(path.join(outDir, "stratum-init-db.sql"), `-- Runs once, as the bootstrap superuser (POSTGRES_USER, stratum), when the
 -- database volume is created. See the "Hardening: separate admin and app
--- roles" guide for the role model of @stratum-hq/lib migration 032.
+-- roles" guide for the role model of @stratum-hq/lib.
 -- Replace the stratum_dev passwords outside development.
 
 -- stratum_control: the NOLOGIN control role. Every Stratum table gets a

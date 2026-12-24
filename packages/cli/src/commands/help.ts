@@ -11,7 +11,10 @@ export function printHelp(): void {
     health                        Check database connection and RLS setup
                                   (exits 1 when a check fails)
     doctor                        Deep diagnostic: RLS, indexes, stale keys, tree depth
-                                  (exits 1 when a check fails)
+                                  (needs the admin login; exits 1 when a check fails,
+                                  also when row-level security does not restrict the
+                                  application login, or a policy that is not from Stratum
+                                  opens a Stratum table)
     doctor --target 2.0           Name the CLI that checks a 1.x database (exits 1)
     scan                          Scan database for tables needing tenant isolation
     scan --generate               Write migration SQL for unmigrated tables to stdout
@@ -19,8 +22,6 @@ export function printHelp(): void {
     generate api-key              Generate a new API key
     db roles                      Print the SQL that sets up the admin, app and control roles
     db roles --apply              Run that SQL (as a superuser, via --database-url)
-    db lock                       1.x schema: turn the legacy app.bypass_rls path off
-    db unlock                     1.x schema: turn the legacy path back on
     scaffold <template>           Generate framework integration boilerplate
     playground                    Start control plane + demo app locally
                                   (from a clone of the Stratum repository)
@@ -40,14 +41,16 @@ export function printHelp(): void {
     --database-url, -d <url>      PostgreSQL connection string
                                   (default: DATABASE_URL env or localhost)
     --admin-database-url <url>    Connection of the admin login, a member of the control
-                                  role (default: DATABASE_ADMIN_URL env). doctor, generate,
-                                  migrate --tenant and db lock use it for Stratum's tables
-    --control-role <role>         Control role of migration 032 (default: the
-                                  stratum.control_role setting, else stratum_control)
+                                  role (default: DATABASE_ADMIN_URL env). Required by
+                                  doctor, generate api-key and migrate --tenant, which
+                                  read Stratum's tables across tenants
+    --control-role <role>         Control role (default: the stratum.control_role
+                                  setting, else stratum_control)
     --admin-role <role>           Admin login for db roles
-    --app-role <role>             Application login for db roles, and for db lock, which
-                                  refuses while it is a member of the control role
-    --schema <schema>             Schema of the Stratum tables for db commands (default: public)
+    --app-role <role>             Application login for db roles
+    --schema <schema>             Schema of the Stratum tables. db roles: default public.
+                                  doctor, health, generate api-key, migrate and scan find
+                                  it; pass it when more than one schema has the tables
     --apply                       Run the db roles SQL instead of printing it
     --grant-references            db roles: also grant the app login REFERENCES on tenants(id),
                                   for foreign keys from its tables (opt-in)
@@ -85,7 +88,6 @@ export function printHelp(): void {
     $ stratum generate api-key --name "my-service"
     $ stratum db roles --admin-role stratum_admin --app-role stratum_app
     $ stratum db roles --apply --admin-role stratum_admin --app-role stratum_app -d <superuser url>
-    $ stratum db lock --admin-database-url postgres://stratum_admin:...@host/db
     $ stratum doctor --admin-database-url postgres://stratum_admin:...@host/db
     $ stratum scaffold express --out src/middleware
     $ stratum scaffold nextjs

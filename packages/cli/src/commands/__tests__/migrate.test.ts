@@ -1,13 +1,17 @@
 import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from "vitest";
 import { migrate } from "../migrate.js";
-import { connectDb, scanTables, type TableInfo } from "../../utils/db.js";
+import { connectDb, findStratumSchema, scanTables, type TableInfo } from "../../utils/db.js";
 import { confirm } from "../../utils/prompt.js";
 
 vi.mock("../../utils/db.js", () => ({
   connectDb: vi.fn(),
   connectAdminDb: vi.fn(() => Promise.resolve(undefined)),
+  requireAdminConnectionString: vi.fn(() => {
+    throw new Error("Set DATABASE_ADMIN_URL");
+  }),
   controlRoleFlag: vi.fn(() => undefined),
   crossTenantRunner: vi.fn(),
+  findStratumSchema: vi.fn(() => Promise.resolve(null)),
   quoteIdent: (name: string) => `"${name}"`,
   scanTables: vi.fn(),
 }));
@@ -63,9 +67,10 @@ function makeFakePool(
 
   const pool = {
     connect: vi.fn(() => Promise.resolve(client)),
-    query: vi.fn((sql: string) =>
-      Promise.resolve({ rows: sql.includes("to_regclass") && tableExists ? [{ nsp: "public" }] : [] }),
-    ),
+    query: vi.fn((sql: string) => {
+      if (sql.includes("pg_tables")) return Promise.resolve({ rows: tenantsExists ? [{ n: 1 }] : [] });
+      return Promise.resolve({ rows: sql.includes("to_regclass") && tableExists ? [{ nsp: "public" }] : [] });
+    }),
     end: vi.fn(() => Promise.resolve()),
   };
 
@@ -147,7 +152,7 @@ describe("migrate", () => {
     const joined = queries.join("\n");
     expect(joined).not.toContain("00000000-0000-0000-0000-000000000000");
     expect(queries).toContain('ALTER TABLE "public".orders ADD COLUMN tenant_id UUID');
-    expect(joined).toMatch(/REFERENCES public.tenants\(id\) ON DELETE CASCADE NOT VALID/);
+    expect(joined).toMatch(/REFERENCES "public".tenants\(id\) ON DELETE CASCADE NOT VALID/);
     const addColumn = queries.indexOf('ALTER TABLE "public".orders ADD COLUMN tenant_id UUID');
     const addConstraint = queries.findIndex((q) =>
       q.startsWith('ALTER TABLE "public".orders ADD CONSTRAINT fk_orders_tenant_id'),
@@ -196,6 +201,29 @@ describe("migrate", () => {
   ])("rejects --tenant with %s before it connects", async (_label, tenant, message) => {
     await expect(migrate(["orders"], { tenant })).rejects.toThrow(message);
     expect(connectDb).not.toHaveBeenCalled();
+  });
+
+  it("refuses --tenant without an admin login when the database has Stratum's tenants table", async () => {
+    const { pool, queries } = makeFakePool({ tenantsExists: true, rowCount: 2 });
+    (connectDb as Mock).mockResolvedValue(pool);
+
+    await expect(migrate(["orders"], { tenant: "7c9e6679-7425-40de-944b-e07fc1f90ae7" })).rejects.toThrow(
+      "DATABASE_ADMIN_URL",
+    );
+    expect(queries).toEqual([]);
+    expect(pool.end).toHaveBeenCalled();
+  });
+
+  it("adds the foreign key to tenants in the Stratum schema", async () => {
+    const { pool, queries } = makeFakePool({ tenantsExists: true });
+    (connectDb as Mock).mockResolvedValue(pool);
+    (findStratumSchema as Mock).mockResolvedValueOnce("tenancy");
+    (scanTables as Mock).mockResolvedValue([UNMIGRATED]);
+    (confirm as Mock).mockResolvedValue(true);
+
+    await migrate(["orders"], {});
+
+    expect(queries.join("\n")).toContain('REFERENCES "tenancy".tenants(id)');
   });
 
   it("changes nothing when the target table does not exist", async () => {

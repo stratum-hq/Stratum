@@ -1,5 +1,7 @@
 # ADR 0001: Postgres Row-Level Security as tenant-isolation defense in depth
 
+> Since 2.0, the setting `app.bypass_rls` and `withRlsBypass` do not exist. Do not follow the bypass parts of this record. The [hardening guide](../../website/src/content/docs/guides/hardening-roles.mdx) describes the present role model.
+
 Status: Accepted
 Date: 2026-07-24
 Issue: stratum-hq/Stratum#119

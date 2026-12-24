@@ -34,7 +34,7 @@ What it does:
 4. If React is detected, generates provider, tenant guard components, and custom hooks
 5. Prints the next steps, with the packages to install. For Next.js with the direct library, one step gives the [`serverExternalPackages` setting](/packages/lib/#nextjs) to add to your `next.config` file. `init` does not change that file.
 
-With the direct library, the generated code makes `Stratum` with an `adminPool` from `DATABASE_ADMIN_URL` and with `allowLegacyKeyHashes: false`. It stops at start when `DATABASE_ADMIN_URL` is not set. The login in that variable must be a member of the control role (see [Hardening: separate admin and app roles](/guides/hardening-roles/)).
+With the direct library, the generated code makes `Stratum` with an `adminPool` from `DATABASE_ADMIN_URL`. It stops at start when `DATABASE_ADMIN_URL` is not set. The login in that variable must be a member of the control role (see [Hardening: separate admin and app roles](/guides/hardening-roles/)).
 
 Every question has a default, shown in brackets: press Enter to accept it. When nothing is detected, the defaults are "Other / None" for the framework, the direct library, and `pg`. You can also pipe the answers in, one per line. If stdin closes before every question is answered, the command exits with code 1 and writes nothing.
 
@@ -55,18 +55,25 @@ Checks:
 - PostgreSQL version (16+ required)
 - BYPASSRLS privilege (must be disabled for the application role)
 - Stratum schema tables (tenants, config_entries, etc.)
-- The role model of migration 032: whether the control role is applied, and whether the login of `--database-url` is limited to the application's share (see [Hardening: separate admin and app roles](/guides/hardening-roles/)). With `--admin-database-url` (or `DATABASE_ADMIN_URL`), it also checks the admin login and, on a 1.x schema, the legacy switch.
-- RLS status on all user tables
+- The isolation and role checks of [`doctor`](#stratum-doctor): RLS and policies of the tenant tables, the Stratum policies, the integrity check of the Stratum schema, and the role model (see [Hardening: separate admin and app roles](/guides/hardening-roles/)). With `--admin-database-url` (or `DATABASE_ADMIN_URL`), it also checks the admin login
+- RLS status of the tables in the [checked schemas](#the-checked-schemas), without the Stratum tables
 
-If a check fails, `health` exits with code 1, as `doctor` does: for example a login with `BYPASSRLS`, or PostgreSQL older than 14. A warning, such as a missing Stratum schema or a table that needs migration, does not change the exit code. See [Exit codes](#exit-codes).
+If a check fails, `health` exits with code 1, as `doctor` does: for example an unsafe application login, a changed Stratum policy, or PostgreSQL older than 16. A warning, such as a missing Stratum schema or a table that needs migration, does not change the exit code. `health` needs no admin login, because it reads no Stratum table across tenants. Without one, it does not check the admin login, and a comparison that the application login cannot run is a warning. `health` does not run the data checks of `doctor` (orphaned tenants, parent cycles, API keys, tree depth) or the encryption key check. See [Exit codes](#exit-codes).
+
+On a 1.x database, `health` and `scan` exit with code 1 and name the [upgrade guide](/guides/v2-migration/).
+
+### The checked schemas
+
+`doctor`, `health` and `scan` check the tables in each schema on the search path of the `--database-url` login, in `public` and in the [Stratum schema](#the-stratum-schema), and print the names of the schemas. A table outside `public` has its schema in its name. The commands do not check other schemas, such as the tenant schemas of schema-per-tenant isolation.
 
 ### stratum doctor
 
 Check a database that already runs Stratum for configuration problems and damaged data:
 
 ```bash
-stratum doctor
-stratum doctor --database-url postgres://user:pass@host:5432/mydb
+stratum doctor                  # DATABASE_URL and DATABASE_ADMIN_URL
+stratum doctor --database-url postgres://stratum_app:pass@host:5432/mydb \
+  --admin-database-url postgres://stratum_admin:pass@host:5432/mydb
 stratum doctor --depth-warning 30
 stratum doctor --admin-database-url postgres://stratum_admin:pass@host:5432/mydb
 ```
@@ -75,16 +82,23 @@ Checks:
 
 - Database connectivity
 - PostgreSQL patch level: the server has the known row-level security fixes of its major version (see [Patched PostgreSQL versions](#patched-postgresql-versions))
-- Stratum schema tables
-- RLS enabled and forced on every table with a `tenant_id` column
-- RLS policies that filter by tenant
-- Bypass policies: policies that admit `app.bypass_rls` directly
-- Control role: whether migration 032 applied the control role
-- App role: the login of `--database-url` is not a member of the control role, owns no Stratum object or the schema, writes no Stratum table, and reads no credential table
+- Stratum schema tables, in the [Stratum schema](#the-stratum-schema)
+- RLS enabled and forced on every table with a `tenant_id` column, in the [checked schemas](#the-checked-schemas)
+- RLS policies that filter by tenant, on the same tables
+- Legacy setting policies: no policy on a table of any schema reads `app.bypass_rls` or calls `stratum_legacy_bypass()`. `doctor` does not change such a policy
+- Control role: whether the control role is applied
+- App role: the login of `--database-url` is safe as the application login. It is the same definition that `initialize()` applies with `enforceRls: true`:
+  - it is not a superuser, has no `BYPASSRLS` and no `REPLICATION`, and cannot use a role that has one of them;
+  - it does not have the rights of `pg_read_server_files`, `pg_write_server_files` or `pg_execute_server_program`;
+  - it is not a member of the control role, and is not the admin login;
+  - it owns no Stratum object and not the Stratum schema, and cannot create objects in that schema;
+  - it writes no Stratum table or column, reads no credential table or column, and has no `TRIGGER` privilege on a Stratum table
+- Owner rights: views and functions that run with the rights of their owner (a warning, see [Owner rights](#owner-rights))
 - Admin role: the login of `--admin-database-url` can act as the control plane
-- Legacy switch: whether `app.bypass_rls` still passes the tenant policies (needs `--admin-database-url`)
 - Stratum policies: how RLS and the policies of the Stratum tables differ from the canonical set of `@stratum-hq/lib` (`stratum db roles --apply` restores it)
-- Indexes on `tenant_id`
+- Stratum schema integrity: the [integrity check](/guides/hardening-roles/#the-integrity-check) of `db roles`, which changes nothing
+- Indexes on `tenant_id`, on the tables with that column in the checked schemas
+- Legacy API key hashes: the number of active keys with a legacy hash (a warning, see [API key hashes](/guides/hardening-roles/#api-key-hashes))
 - Orphaned tenants: a parent that is missing or archived
 - Tenant parent cycles: tenants whose parent chain comes back to the same tenant
 - Stale API keys: not used for 90 days or more
@@ -92,11 +106,43 @@ Checks:
 - The `STRATUM_ENCRYPTION_KEY` setting
 - Tree depth: the maximum depth of an active tenant (advisory)
 
-The data checks read the Stratum tables across tenants. With `--admin-database-url` (or `DATABASE_ADMIN_URL`), a member of the control role, they run on that login and set nothing. Without it, a login that is not a superuser and not a member of the control role cannot read across tenants, so each data check reports that it could not run instead of a pass. The role-model checks are warnings in 1.x. If a check fails, the command exits with code 1. A warning does not change the exit code.
+`doctor` reads the Stratum tables across tenants, so it needs the admin login: pass `--admin-database-url` or set `DATABASE_ADMIN_URL`. An empty value counts as absent. Without the admin login, the command exits with code 1. The data checks run on that login and set nothing.
+
+`doctor` exits with code 1 when the setup does not work or does not isolate tenants:
+
+- the admin login is not a member of the control role, or `doctor` cannot check the role model;
+- the application login is not safe, as the "App role" check defines it;
+- an object on a Stratum table is not from the Stratum migrations;
+- a policy on a Stratum table that is not from Stratum is permissive, applies to a role other than the control role, and does not filter by tenant;
+- a Stratum table has no forced row-level security, or a Stratum policy is missing or changed, or `doctor` cannot compare the policies;
+- a table with a `tenant_id` column has no forced row-level security, or no policy that filters by tenant;
+- a policy reads `app.bypass_rls` or calls `stratum_legacy_bypass()`;
+- another check fails, for example a tenant parent cycle or an encryption key that the library refuses.
+
+Any other policy on a Stratum table that is not from Stratum, such as a restrictive one, is a warning. So are a control role that is a superuser or has `BYPASSRLS`, and other members of the control role. A warning does not change the exit code.
+
+The lists of tables come from `pg_catalog`, so they also hold a table that the login has no right on.
+
+#### Owner rights
+
+`doctor` and `health` print a warning for each object that the application login can use and that runs with the rights of a superuser, a role with `BYPASSRLS` or a member of the control role:
+
+- a view without `security_invoker = true`, or a materialized view, that depends on a Stratum table, directly or through another view;
+- a `SECURITY DEFINER` function in the [checked schemas](#the-checked-schemas) that is not from Stratum or an extension. PostgreSQL does not record what a function reads, so review each one.
+
+The warning does not change the exit code.
+
+#### The Stratum schema
+
+`doctor`, `health`, `generate api-key`, `migrate` and `scan` take as the Stratum schema the schema that has the `tenants`, `config_entries`, `permission_policies` and `api_keys` tables. If more than one schema has them and the command has the admin login, it takes the one that the search path of the admin login finds, because the library runs on that login. Without the admin login, the search path of `--database-url` decides. When the two search paths find different schemas, `doctor` and `health` warn and name both. If the deciding search path finds none of them, the command exits with code 1 and names the schemas; pass `--schema <schema>`. If no schema has them, the command looks in `public`.
+
+For these commands, `--schema` takes the name of each schema that has the tables, also a name with capital letters, spaces or dashes, such as `--schema "my strat"`. `db roles` is different: its `--schema` takes only lowercase letters, digits and underscores, and the first character is not a digit.
+
+Without `--control-role`, the control role is the `stratum.control_role` setting of the connection, else the role of the `stratum_control_plane` policy on `tenants`, else `stratum_control`.
 
 #### The upgrade from 1.x to 2.0
 
-This release does not check a 1.x database. On a 1.x schema, `doctor` exits with code 1 and names the command of the 0.12 CLI that does. `doctor --target 2.0` does the same without a connection:
+This release does not check a 1.x database. On a 1.x schema, `doctor` exits with code 1 and names the command of the 0.12 CLI that does, also without an admin login. `doctor --target 2.0` does the same without a connection:
 
 ```bash
 npx @stratum-hq/cli@0.12 doctor --target 2.0 --admin-database-url postgres://stratum_admin:pass@host:5432/mydb
@@ -120,7 +166,7 @@ The warning does not change the exit code. `doctor` prints no line for a patched
 
 The tree depth check is advisory. Stratum accepts a tenant tree of any depth. Config resolution reads every ancestor of a tenant, so a deep tree makes it slower. If the maximum depth is more than the warning threshold, `doctor` warns and lists the deepest tenants. The check never fails `doctor`. The default threshold is 20. To change it, use the `--depth-warning <n>` option or the `STRATUM_DOCTOR_DEPTH_WARNING` environment variable. The option has priority over the variable. If the value is not a positive integer, `doctor` warns and uses 20.
 
-Stratum refuses every write that makes a parent cycle (migration 029), but it does not repair a cycle that is already in the data. While a cycle is in the data, a write that changes the `slug` of a tenant in the cycle fails. For each cycle, `doctor` lists its tenants from child to parent.
+Stratum refuses every write that makes a parent cycle, but it does not repair a cycle that is already in the data. While a cycle is in the data, a write that changes the `slug` of a tenant in the cycle fails. For each cycle, `doctor` lists its tenants from child to parent.
 
 #### Repair a tenant parent cycle
 
@@ -171,7 +217,7 @@ stratum scan --generate > migration.sql        # SQL to a file, report on the te
 stratum scan --exclude users,sessions --generate > migration.sql
 ```
 
-The report groups the tables of the `public` schema by what they lack: a `tenant_id` column, RLS, a policy that filters by tenant, or `FORCE ROW LEVEL SECURITY`. Stratum's own tables are left out.
+The report groups the tables of the [checked schemas](#the-checked-schemas) by what they lack: a `tenant_id` column, RLS, a policy that filters by tenant, or `FORCE ROW LEVEL SECURITY`. Stratum's own tables are left out.
 
 With `--generate` (or `-g`), the command writes only SQL to stdout and the report to stderr, so redirecting stdout gives a file that `psql -f migration.sql` runs. The SQL runs in one transaction. It adds a nullable `tenant_id` column (with a foreign key to `tenants(id)` when that table exists), enables and forces RLS, creates a `tenant_isolation` policy and an index on `tenant_id`. It does not touch a table whose existing policies do not filter by tenant; it lists those in a comment instead. New `tenant_id` columns start out `NULL`: backfill them, then set them `NOT NULL`, as the comment at the end of the file explains. Review the SQL before you run it.
 
@@ -203,9 +249,11 @@ For each table, migration:
 4. Creates index on `tenant_id`
 5. Adds foreign key to `tenants` table (if it exists)
 
-The foreign key needs the `REFERENCES` privilege on `tenants`. The role model of migration 032 does not give it to the application login, so after `stratum db roles` the migration stops, changes nothing, and names the grant (`GRANT REFERENCES (id) ON tenants TO <login>`). Granting it is opt-in: run it yourself, or `stratum db roles --apply --grant-references`.
+The foreign key needs the `REFERENCES` privilege on `tenants`. The role model does not give it to the application login, so after `stratum db roles` the migration stops, changes nothing, and names the grant (`GRANT REFERENCES (id) ON tenants TO <login>`). Granting it is opt-in: run it yourself, or `stratum db roles --apply --grant-references`.
 
-If the table already has rows, each row needs a tenant. Give that tenant with `--tenant <uuid>`, and the migration assigns every existing row to it. The tenant must exist in the `tenants` table; the command looks it up as the control role with `--admin-database-url` (or `DATABASE_ADMIN_URL`). Without `--tenant`, the migration stops and changes nothing. With `--all`, the same `--tenant` applies to every table that has rows.
+If the table already has rows, each row needs a tenant. Give that tenant with `--tenant <uuid>`, and the migration assigns every existing row to it. The tenant must exist in the `tenants` table; the command looks it up on the admin login. Without `--tenant`, the migration stops and changes nothing. With `--all`, the same `--tenant` applies to every table that has rows.
+
+`migrate <table>`, `migrate --all` and `migrate --scan` work on your own tables and need no admin login. With `--tenant`, in a database that has the Stratum `tenants` table, the command needs the admin login: pass `--admin-database-url` or set `DATABASE_ADMIN_URL`. Without it, the command exits with code 1 before it changes anything.
 
 The command migrates application tables only. It rejects the name of a table that Stratum's own migrations create, such as `tenants`, and `--all` skips those tables. It takes table names of lowercase letters, digits and underscores; for other names, use [`stratum scan --generate`](#stratum-scan).
 
@@ -213,22 +261,24 @@ The command migrates application tables only. It rejects the name of a table tha
 
 `migrate <table>` and `migrate --all` ask for confirmation. If stdin closes before the answer, the command exits with code 1 and changes nothing.
 
-A table counts as isolated only when RLS is enabled and forced and its policies filter rows by tenant: every permissive policy on the table must compare `tenant_id` with the current tenant setting, `app.current_tenant_id`, in `USING` and in any `WITH CHECK`. The policy's name does not matter. PostgreSQL combines permissive policies with OR, so one policy that admits other rows opens the whole table. `scan`, `migrate`, `health` and `doctor` report such a table with the policy that fails the check, and `migrate` does not replace policies you wrote: correct or drop that policy, then run the command again. `migrate --all` exits non-zero while any such table remains.
+A table counts as isolated only when RLS is enabled and forced and its policies filter rows by tenant: every permissive policy on the table must compare `tenant_id` with the current tenant setting, `app.current_tenant_id`, in `USING` and in any `WITH CHECK`. No policy on the table may read `app.bypass_rls` or call `stratum_legacy_bypass()`. The policy's name does not matter. PostgreSQL combines permissive policies with OR, so one policy that admits other rows opens the whole table. `scan`, `migrate`, `health` and `doctor` report such a table with the policy that fails the check, and `migrate` does not replace policies you wrote: correct or drop that policy, then run the command again. `migrate --all` exits non-zero while any such table remains.
 
 ### stratum generate api-key
 
 Generate an API key from the command line:
 
 ```bash
+# DATABASE_ADMIN_URL: the admin login
 stratum generate api-key --name "my-service"
-stratum generate api-key --name "admin" --tenant <tenant-uuid>
+stratum generate api-key --name "admin" --tenant <tenant-uuid> \
+  --admin-database-url postgres://stratum_admin:pass@host:5432/mydb
 ```
 
-The plaintext key is displayed once and never stored. When `STRATUM_API_KEY_HMAC_SECRET` is set, the key is stored with an HMAC hash, as the library stores it; otherwise with SHA-256. The key is written as the control role with `--admin-database-url` (or `DATABASE_ADMIN_URL`).
+The plaintext key is displayed once and never stored. When `STRATUM_API_KEY_HMAC_SECRET` is set, the key is stored with an HMAC hash, as the library stores it; otherwise with SHA-256. The key is written on the admin login, so the command needs `--admin-database-url` or `DATABASE_ADMIN_URL`. Without it, or with an empty value, the command exits with code 1 and writes no key.
 
 ### stratum db roles
 
-Print, or apply, the SQL that sets up the role model of migration 032:
+Print, or apply, the SQL that sets up the role model:
 
 ```bash
 # Print the SQL to review it, or to run it with psql
@@ -240,15 +290,6 @@ stratum db roles --apply --admin-role stratum_admin --app-role stratum_app \
 ```
 
 The SQL is `bootstrapRolesSql()` from `@stratum-hq/lib`. It first checks that the Stratum tables carry only what the Stratum migrations created, and stops otherwise. Then it creates the NOLOGIN control role, makes the admin login a member, moves the Stratum tables and functions that the application login owns to the admin login (never your application's tables), applies the control role (which drops every policy on the Stratum tables and re-creates the canonical ones), and limits the application login to `SELECT` on the read-list tables. `--grant-references` also grants the application login `REFERENCES (id)` on `tenants`, for foreign keys from its tables; it is opt-in because it also lets that login block the deletion of a tenant. With `--apply`, the command reports the resulting role model and exits 1 if the control role is not applied. `--control-role` names the control role (default: the connection's `stratum.control_role` setting, else the role the database already uses, else `stratum_control`), and `--schema` the schema of the Stratum tables (default `public`).
-
-### stratum db lock / db unlock
-
-```bash
-stratum db lock   --admin-database-url postgres://stratum_admin:pass@host:5432/mydb
-stratum db unlock --admin-database-url postgres://stratum_admin:pass@host:5432/mydb
-```
-
-These commands are for a 1.x schema. A 2.0 schema has no legacy switch, and both commands say so and exit with code 1. `db lock` turns the legacy switch of migration 032 off, so a session that sets `app.bypass_rls` no longer passes the tenant policies; `db unlock` turns it back on. Run them as a member of the control role: the command connects to `--admin-database-url` (or `DATABASE_ADMIN_URL`), else to `--database-url`, and fails when the login cannot change the switch. `db lock` refuses while the control role is not applied. The switch applies to every client of the database. See [Hardening: separate admin and app roles](/guides/hardening-roles/).
 
 ### stratum playground
 
@@ -346,10 +387,10 @@ The generated secrets are for development. Outside development and test (any oth
 | Flag | Description |
 |------|-------------|
 | `--database-url`, `-d` | PostgreSQL connection string |
-| `--admin-database-url` | Connection of the admin login, a member of the control role (default: `DATABASE_ADMIN_URL`). `doctor`, `generate api-key`, `migrate --tenant` and `db lock` use it for Stratum's tables. On a 2.0 schema, the login must be a superuser or a member of the control role |
-| `--control-role` | Control role of migration 032 (default: the `stratum.control_role` setting of the connection, else `stratum_control`) |
+| `--admin-database-url` | Connection of the admin login, a member of the control role (default: `DATABASE_ADMIN_URL`). `doctor`, `generate api-key` and `migrate --tenant` need it to read the Stratum tables across tenants |
+| `--control-role` | Control role (default: see [The Stratum schema](#the-stratum-schema)) |
 | `--admin-role`, `--app-role` | Logins for `db roles` |
-| `--schema` | Schema of the Stratum tables for the `db` commands (default `public`) |
+| `--schema` | Schema of the Stratum tables. For `db roles` the default is `public`. Other commands find it (see [The Stratum schema](#the-stratum-schema)) |
 | `--apply` | Run the `db roles` SQL instead of printing it |
 | `--grant-references` | `db roles`: also grant the application login `REFERENCES (id)` on `tenants` (opt-in) |
 | `--name` | Name for generated API key |
@@ -378,12 +419,13 @@ The generated secrets are for development. Outside development and test (any oth
 | Command | Exit code 0 | Exit code 1 |
 |------|-------------|-------------|
 | `health` | Every check passed, or only warnings | A check failed, or the database connection failed |
-| `doctor` | Every check passed, or only warnings | A check failed, or the database connection failed. Also a 1.x schema, and `--target 2.0`. An unknown target exits with code 2 |
+| `doctor` | Every check passed, or only warnings | A check failed, the database connection failed, or no admin login is configured. Also a 1.x schema, and `--target 2.0`. An unknown target exits with code 2 |
 | `scan` | The scan ran, whether or not tables need migration | The database connection or a query failed |
-| `migrate` | The migration ran, or you declined it | An error, stdin closed at a prompt, or (`--all`) a table keeps a policy that does not filter by tenant |
+| `migrate` | The migration ran, or you declined it | An error, stdin closed at a prompt, `--tenant` without the admin login, or (`--all`) a table keeps a policy that does not isolate tenants |
+| `generate api-key` | The key is written | No admin login, a login that is not a member of the control role, or another error |
 | `db roles --apply` | The control role is applied | The SQL failed, or the control role is not applied |
 
-Every command exits with code 1 on an error, an unknown command, or invalid options.
+Every command exits with code 1 on an error, an unknown command (also an unknown `db` command), or invalid options.
 
 ## Examples
 
@@ -401,5 +443,6 @@ npx @stratum-hq/cli migrate orders
 npx @stratum-hq/cli scaffold react --out src/components
 
 # Generate a tenant-scoped API key
-npx @stratum-hq/cli generate api-key --name "web-app" --tenant abc123
+npx @stratum-hq/cli generate api-key --name "web-app" --tenant abc123 \
+  --admin-database-url postgres://stratum_admin:pass@localhost/mydb
 ```

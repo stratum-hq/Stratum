@@ -8,7 +8,7 @@ import {
   TenantSuspendedError,
   ValidationError,
 } from "@stratum-hq/core";
-import { getPool, closePool, runMigrations, cleanTestData, getAdminPool } from "./helpers/db.js";
+import { getPool, closePool, runMigrations, cleanTestData, getAdminPool, getAppPool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 describe("tenant domains (integration)", () => {
@@ -21,7 +21,7 @@ describe("tenant domains (integration)", () => {
 
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool(), logger: noopLogger });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool(), logger: noopLogger });
   });
 
   afterEach(async () => {

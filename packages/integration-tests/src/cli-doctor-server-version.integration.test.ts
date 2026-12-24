@@ -30,7 +30,7 @@ describe("stratum doctor on the version of the real server", () => {
     const major = Math.floor(versionNum / 10000);
     const minor = versionNum % 10000;
 
-    const run = spawnSync(process.execPath, [CLI, "doctor", "--database-url", BASE_URL], {
+    const run = spawnSync(process.execPath, [CLI, "doctor", "--database-url", BASE_URL, "--admin-database-url", BASE_URL], {
       encoding: "utf8",
       env: { ...process.env, NODE_ENV: "test" },
       timeout: 30000,

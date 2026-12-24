@@ -3,88 +3,125 @@ title: Quick start
 description: Add multi-tenancy to your Node.js app in 30 seconds.
 ---
 
-import { Steps, Tabs, TabItem, Aside } from "@astrojs/starlight/components";
+import { Aside } from "@astrojs/starlight/components";
 
-Get from zero to working multi-tenancy in 30 seconds. All you need is a PostgreSQL connection string.
+Get from zero to working multi-tenancy in 30 seconds. You need [Docker](https://docs.docker.com/get-started/get-docker/) with Docker Compose 2.23.1 or later, and Node.js 22.12 or later. Start in an empty folder.
 
 <Aside type="tip" title="Want a full project scaffold?">
   Use the [Stack Wizard](/start/) to pick your database, ORM, and framework, then generate a ready-to-run project with one command.
 </Aside>
 
-## 1. Install
+Stratum uses two database logins:
+
+- The **admin login** (`stratum_admin`) is for Stratum only: it creates the Stratum tables and reads them across tenants.
+- The **application login** (`stratum_app`) is for your own queries: row-level security applies to it, and it cannot write the Stratum tables.
+
+## 1. Start PostgreSQL
+
+Save this file as `compose.yaml`. The passwords are for your machine only.
+
+```yaml title="compose.yaml"
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: postgres_dev
+      POSTGRES_DB: app
+    ports:
+      - "127.0.0.1:5432:5432"
+    configs:
+      - source: logins
+        target: /docker-entrypoint-initdb.d/logins.sql
+    healthcheck:
+      # The server accepts TCP connections only after it has run logins.sql.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "app"]
+      interval: 1s
+      retries: 60
+
+configs:
+  logins:
+    content: |
+      -- The control role. Only its members read the rows of all tenants.
+      CREATE ROLE stratum_control NOLOGIN;
+      GRANT USAGE, CREATE ON SCHEMA public TO stratum_control;
+      -- The admin login, for Stratum only. It owns the Stratum tables.
+      CREATE ROLE stratum_admin LOGIN PASSWORD 'admin_dev';
+      GRANT stratum_control TO stratum_admin;
+      GRANT CREATE ON SCHEMA public TO stratum_admin;
+      -- The application login, for your own queries.
+      CREATE ROLE stratum_app LOGIN PASSWORD 'app_dev';
+      -- Your own tables go here. The schema is first on the search path of stratum_app.
+      CREATE SCHEMA stratum_app AUTHORIZATION stratum_app;
+```
+
+This command starts PostgreSQL, creates both logins, and waits until the database is ready:
+
+```bash
+docker compose up -d --wait
+```
+
+PostgreSQL runs the SQL of `compose.yaml` only when it creates the database. To start again with an empty database, run `docker compose down -v` first. That command deletes the data.
+
+## 2. Install
 
 ```bash
 npm install @stratum-hq/lib pg
 ```
 
-## 2. Start PostgreSQL
+## 3. Create your first tenants
 
-<Tabs>
-  <TabItem label="Docker Compose (recommended)">
-    If you cloned the Stratum repo, one command gives you a ready-to-use
-    database:
+Save this program as `quickstart.mjs`:
 
-    ```bash
-    docker compose up db -d
-    ```
-
-    Connection string: `postgres://stratum:stratum_dev@localhost:5432/stratum`
-  </TabItem>
-  <TabItem label="Plain Docker">
-    ```bash
-    docker run -d --name stratum-db \
-      -e POSTGRES_USER=stratum \
-      -e POSTGRES_PASSWORD=stratum_dev \
-      -e POSTGRES_DB=stratum \
-      -p 127.0.0.1:5432:5432 postgres:16
-    ```
-  </TabItem>
-  <TabItem label="Existing PostgreSQL">
-    Stratum needs PostgreSQL 16 or later and no extension. Use the connection string of your database.
-  </TabItem>
-</Tabs>
-
-## 3. Create your first tenant
-
-The simplest setup: a single tenant with `autoMigrate` so Stratum creates
-its tables on first run.
-
-```typescript
+```js title="quickstart.mjs"
 import { Pool } from "pg";
 import { Stratum } from "@stratum-hq/lib";
 
-const pool = new Pool({
-  connectionString: "postgres://stratum:stratum_dev@localhost:5432/stratum",
-});
+// The admin login: only Stratum uses it.
+const adminPool = new Pool({ connectionString: process.env.DATABASE_ADMIN_URL });
+// The application login: your queries use it, under row-level security.
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
-const stratum = new Stratum({ pool, autoMigrate: true });
+// autoMigrate creates the Stratum tables on the first run.
+const stratum = new Stratum({ adminPool, pool, autoMigrate: true });
 await stratum.initialize();
 
-// Create a root tenant
-const tenant = await stratum.createTenant({
-  name: "Acme Corp",
-  slug: "acme",
-});
+// Create a parent tenant and a child tenant. A second run finds both.
+const msp = await stratum.getTenantBySlug("northstar").catch(() =>
+  stratum.createTenant({ name: "NorthStar MSP", slug: "northstar" }),
+);
+const client = await stratum.getTenantBySlug("client_alpha").catch(() =>
+  stratum.createTenant({
+    name: "Client Alpha",
+    slug: "client_alpha",
+    parent_id: msp.id,
+  }),
+);
 
-// Set a config value
-await stratum.setConfig(tenant.id, "theme", { value: "dark" });
+// Set a value on the parent. The child inherits it.
+await stratum.setConfig(msp.id, "max_seats", { value: 500 });
+const config = await stratum.resolveConfig(client.id);
+console.log(config.max_seats.value); // 500
 
-// Read it back
-const config = await stratum.resolveConfig(tenant.id);
-console.log(config.theme.value); // "dark"
+await Promise.all([pool.end(), adminPool.end()]);
 ```
 
-That's it. `autoMigrate: true` handles schema setup automatically, no CLI
-or migration step required to get started.
+Set the two connection strings and run the program:
+
+```bash
+export DATABASE_ADMIN_URL=postgres://stratum_admin:admin_dev@localhost:5432/app
+export DATABASE_URL=postgres://stratum_app:app_dev@localhost:5432/app
+node quickstart.mjs
+```
+
+The last line of the output is `500`: the child tenant inherits the value of its parent. You can run the program again.
+
+`new Stratum()` throws an error without `adminPool`.
 
 <Aside type="tip">
-  For production, remove `autoMigrate: true` and run Stratum's migrations as a
-  deploy step with `migrate({ pool: adminPool })` from `@stratum-hq/lib`. Give
-  Stratum its own admin login as `adminPool` and connect your application with a
-  login that row-level security applies to: `new Stratum({ adminPool, pool })`.
-  [Hardening: separate admin and app roles](/guides/hardening-roles/) sets this
-  up. This example connects as the Docker superuser with `pool` only, so Stratum
-  logs a one-time warning that `adminPool` is missing.
+  For production, leave out `autoMigrate: true` and run Stratum's migrations as a
+  deploy step with `migrate({ pool: adminPool })` from `@stratum-hq/lib`. Set
+  `enforceRls: true`. [Hardening: separate admin and app roles](/guides/hardening-roles/)
+  explains the two logins and their rights.
 
   `npx @stratum-hq/cli migrate` is a different command. It adds `tenant_id` and
   row-level security to your own tables, and it does not create Stratum's tables.
@@ -92,7 +129,7 @@ or migration step required to get started.
 
 ## What's next
 
-The example above uses a single flat tenant. Most real apps need either
+The example above uses a parent tenant and a child tenant. Most real apps need either
 multi-tenant isolation or a parent/child hierarchy. Pick your path:
 
 | I want to... | Guide |

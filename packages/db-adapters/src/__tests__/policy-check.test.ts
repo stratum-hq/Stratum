@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { tablePolicyIssues, tablePolicyWarnings, type PolicyRow } from "../rls/policy-check.js";
+import { permissivePolicyIssue, tablePolicyIssues, type PolicyRow } from "../rls/policy-check.js";
 
 // Expressions below are in the deparsed form PostgreSQL 16 stores in pg_policies.
 const GENERATED =
@@ -32,7 +32,6 @@ describe("tablePolicyIssues", () => {
       ["no policies", []],
       ["the policy createPolicy generates", [policy({})]],
       ["without NULLIF", [policy({ qual: "(tenant_id = (current_setting('app.current_tenant_id'::text))::uuid)" })]],
-      ["with Stratum's administrative bypass OR the tenant match", [policy({ qual: WITH_BYPASS })]],
       [
         "with the operands reversed",
         [policy({ qual: "((NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid = tenant_id)" })],
@@ -90,7 +89,17 @@ describe("tablePolicyIssues", () => {
       [
         "the bypass alone",
         [policy({ qual: "(current_setting('app.bypass_rls'::text, true) = 'on'::text)" })],
-        /does not filter by tenant/,
+        /reads app\.bypass_rls/,
+      ],
+      ["the 1.x bypass ORed with the tenant match", [policy({ qual: WITH_BYPASS })], /reads app\.bypass_rls/],
+      ["the 1.x bypass in WITH CHECK only", [policy({ with_check: WITH_BYPASS })], /reads app\.bypass_rls/],
+      [
+        "a restrictive policy that reads the setting in another case",
+        [
+          policy({}),
+          policy({ policyname: "r", permissive: "RESTRICTIVE", qual: "(current_setting('App.Bypass_RLS'::text) <> 'x'::text)" }),
+        ],
+        /"r" reads app\.bypass_rls/,
       ],
       ["a WITH CHECK of true", [policy({ with_check: "true" })], /WITH CHECK \(true\) does not filter by tenant/],
       ["a restrictive tenant_isolation", [policy({ permissive: "RESTRICTIVE" })], /restrictive, not permissive/],
@@ -208,27 +217,21 @@ describe("the control role model of migration 032", () => {
   const control = (overrides: Partial<PolicyRow>) =>
     policy({ policyname: "stratum_control_plane", qual: "true", with_check: "true", roles: ["stratum_control"], ...overrides });
 
-  it("accepts tenant_isolation in the legacy form of migration 032", () => {
-    expect(tablePolicyIssues([policy({ qual: LEGACY(), with_check: LEGACY() })], "public")).toEqual([]);
-  });
-
-  it("accepts the legacy function qualified with the schema of the tenants table", () => {
-    expect(tablePolicyIssues([policy({ qual: LEGACY("tenancy.stratum_legacy_bypass") })], "tenancy")).toEqual([]);
-  });
-
-  it("rejects the legacy function qualified with another schema", () => {
-    expect(tablePolicyIssues([policy({ qual: LEGACY("public.stratum_legacy_bypass") })], "tenancy").join("; ")).toMatch(
-      /USING/,
+  it("refuses tenant_isolation in the legacy form of migration 032", () => {
+    expect(tablePolicyIssues([policy({ qual: LEGACY(), with_check: LEGACY() })], "public").join("; ")).toMatch(
+      /"tenant_isolation".*calls stratum_legacy_bypass\(\)/,
     );
   });
 
-  it("rejects the legacy function without a tenant match", () => {
-    const qual = "( SELECT stratum_legacy_bypass() AS stratum_legacy_bypass)";
-    expect(tablePolicyIssues([policy({ qual })], "public").join("; ")).toMatch(/USING/);
+  it("reports the legacy form in permissivePolicyIssue too", () => {
+    for (const qual of [LEGACY(), WITH_BYPASS]) {
+      expect(permissivePolicyIssue(policy({ qual }), "public")).toMatch(/USING .* does not filter by tenant/);
+      expect(permissivePolicyIssue(policy({ with_check: qual }), "public")).toMatch(/WITH CHECK .* does not filter/);
+    }
   });
 
   it("accepts stratum_control_plane for exactly the control role", () => {
-    expect(tablePolicyIssues([policy({ qual: LEGACY() }), control({})], "public")).toEqual([]);
+    expect(tablePolicyIssues([policy({}), control({})], "public")).toEqual([]);
   });
 
   it("accepts stratum_control_plane for a configured control role", () => {
@@ -254,20 +257,55 @@ describe("the control role model of migration 032", () => {
       /"admin_all"/,
     );
   });
+});
 
-  describe("tablePolicyWarnings", () => {
-    it("flags a policy that admits app.bypass_rls directly", () => {
-      expect(tablePolicyWarnings([policy({ qual: WITH_BYPASS })]).join("; ")).toMatch(
-        /"tenant_isolation".*app\.bypass_rls/,
-      );
-    });
+describe("quoted identifiers", () => {
+  /** A tenant_isolation policy next to a subtree policy that calls the function in the schema `qualifier`. */
+  const subtree = (qualifier: string): PolicyRow[] => [
+    policy({}),
+    policy({
+      policyname: "tenant_subtree_read",
+      cmd: "SELECT",
+      qual: SUBTREE_READ.replace("SELECT stratum_", () => `SELECT ${qualifier}.stratum_`),
+    }),
+  ];
 
-    it("flags app.bypass_rls in WITH CHECK too", () => {
-      expect(tablePolicyWarnings([policy({ with_check: WITH_BYPASS })])).toHaveLength(1);
-    });
+  it.each([
+    ["a space", "my strat", '"my strat"'],
+    ["a capital letter", "Stratum", '"Stratum"'],
+    ["a dash", "my-strat", '"my-strat"'],
+    ["a parenthesis", "a)b(", '"a)b("'],
+    ["a quote", 'a"b', '"a""b"'],
+    ["a single quote", "a'b", '"a\'b"'],
+    ["the text of an OR", "x) or (y", '"x) or (y"'],
+    ["the text of a cast", "a::text", '"a::text"'],
+    ["a dollar sign", "a$b", '"a$b"'],
+    ["a reserved word", "user", '"user"'],
+  ])("accepts the subtree policy in a schema with %s", (_name, schema, qualifier) => {
+    expect(tablePolicyIssues(subtree(qualifier), schema)).toEqual([]);
+  });
 
-    it("does not flag the legacy form of migration 032, the generated policy or the control policy", () => {
-      expect(tablePolicyWarnings([policy({ qual: LEGACY() }), policy({ policyname: "g" }), control({})])).toEqual([]);
-    });
+  it.each([
+    ["Stratum", "stratum"],
+    ["stratum", '"Stratum"'],
+    ["my strat", '"My Strat"'],
+    ["my strat", '"mystrat"'],
+    ["mystrat", '"my strat"'],
+    ["x", '"x) or (y"'],
+  ])("refuses a function of another schema than %j, such as %s", (schema, qualifier) => {
+    expect(tablePolicyIssues(subtree(qualifier), schema)).toHaveLength(1);
+  });
+
+  it.each(['"tenant_id "', '"Tenant_Id"', '"tenant_id)"', '"x) OR (tenant_id"'])(
+    "refuses a policy that compares the column %s with the tenant",
+    (column) => {
+      const qual = GENERATED.replace("tenant_id =", () => `${column} =`);
+      expect(tablePolicyIssues([policy({ qual })])).toHaveLength(1);
+    },
+  );
+
+  it("refuses a setting value that only looks like subtree after a change of the literal", () => {
+    const qual = SUBTREE_READ.replace("'subtree'", "'(subtree)'");
+    expect(tablePolicyIssues([policy({}), policy({ policyname: "s", cmd: "SELECT", qual })], "public")).toHaveLength(1);
   });
 });

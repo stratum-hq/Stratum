@@ -1,7 +1,7 @@
 import pg from "pg";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { Stratum } from "@stratum-hq/lib";
-import { getPool, closePool, runMigrations, cleanTestData, getAdminPool } from "./helpers/db.js";
+import { getPool, closePool, runMigrations, cleanTestData, getAdminPool, getAppPool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 import { track, waitForLockWaiters } from "./helpers/interleave.js";
 
@@ -39,7 +39,7 @@ async function begin(): Promise<pg.Client> {
 beforeAll(async () => {
   process.env.STRATUM_ENCRYPTION_KEY = "test-encryption-key-32chars-long!";
   await runMigrations();
-  stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+  stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   // An insert of the value "gated" waits, inside its transaction, on GATE.
   await getPool().query(`
     CREATE OR REPLACE FUNCTION cpw_test_gate() RETURNS trigger AS $$

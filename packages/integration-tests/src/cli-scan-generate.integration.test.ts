@@ -189,7 +189,7 @@ describe("stratum migrate", () => {
     const scan = runCli(["migrate", "--scan", "--database-url", suUrl], { env: { NO_COLOR: "1" } });
     const suggested = [...scan.stdout.matchAll(/^\s+stratum migrate (\S+)$/gm)].map((m) => m[1]);
     for (const table of suggested) {
-      const res = runCli(["migrate", table, "--tenant", TENANT_ID, "--database-url", suUrl], { input: "y\n" });
+      const res = runCli(["migrate", table, "--tenant", TENANT_ID, "--database-url", suUrl, "--admin-database-url", suUrl], { input: "y\n" });
       expect(res.code, `${table}: ${res.stdout}${res.stderr}`).toBe(0);
     }
   });

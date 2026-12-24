@@ -96,7 +96,7 @@ cp .env.example .env   # npm run dev reads .env
 npm run dev            # run the app
 ```
 
-The generated starter code does not create Stratum's tables. To create them, construct `Stratum` with `autoMigrate: true` and call `initialize()` once at startup. The generated `README.md` lists the remaining setup steps of the preset, such as `npm run tenant:provision` for the schema and database presets.
+The generated starter code does not create Stratum's tables. To create them, construct `Stratum` with `adminPool` (Stratum's own login, `STRATUM_ADMIN_DATABASE_URL`), `pool` (the app role) and `autoMigrate: true`, and call `initialize()` once at startup. A PostgreSQL preset creates both logins in `init.sql`. The generated `README.md` lists the remaining setup steps of the preset, such as `npm run tenant:provision` for the schema and database presets.
 
 ## Tenant resolution
 

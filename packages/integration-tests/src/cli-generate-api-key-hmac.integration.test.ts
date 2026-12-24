@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Stratum, noopLogger } from "@stratum-hq/lib";
-import { getPool, closePool, runMigrations, getAdminPool } from "./helpers/db.js";
+import { getPool, closePool, runMigrations, getAdminPool, getAppPool } from "./helpers/db.js";
 
 /**
  * `stratum generate api-key` stores the key's hash itself. Once
@@ -28,7 +28,7 @@ const SECRET = "cli-hmac-secret-0123456789-0123456789-0123456789";
 const NAME = `cli_hmac_${Date.now()}`;
 
 function generate(name: string, env: Record<string, string | undefined>): { code: number | null; out: string; key: string } {
-  const res = spawnSync(process.execPath, [CLI, "generate", "api-key", "--name", name, "--database-url", BASE_URL], {
+  const res = spawnSync(process.execPath, [CLI, "generate", "api-key", "--name", name, "--database-url", BASE_URL, "--admin-database-url", BASE_URL], {
     encoding: "utf8",
     env: { ...process.env, NODE_ENV: "test", ...env },
     timeout: 30000,
@@ -45,7 +45,7 @@ async function validate(key: string, secret: string | undefined, allowLegacyKeyH
   if (secret === undefined) delete process.env.STRATUM_API_KEY_HMAC_SECRET;
   else process.env.STRATUM_API_KEY_HMAC_SECRET = secret;
   try {
-    const stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool(), allowLegacyKeyHashes, logger: noopLogger });
+    const stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool(), allowLegacyKeyHashes, logger: noopLogger });
     return await stratum.validateApiKey(key);
   } finally {
     if (saved === undefined) delete process.env.STRATUM_API_KEY_HMAC_SECRET;

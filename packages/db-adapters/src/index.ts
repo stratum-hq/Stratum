@@ -27,7 +27,6 @@ export {
 export type { CreatePolicyOptions } from "./rls/manager.js";
 export {
   tablePolicyIssues,
-  tablePolicyWarnings,
   permissivePolicyIssue,
   isControlPlanePolicy,
   DEFAULT_CONTROL_ROLE,
@@ -38,7 +37,6 @@ export {
   setTenantContext,
   resetTenantContext,
   withTenantContext,
-  withRlsBypass,
   getCurrentTenantId,
 } from "./rls/session.js";
 export type { TenantScope, TenantContextOptions } from "./rls/session.js";

@@ -13,9 +13,9 @@ import { BASE_URL, ROLE_PREFIX, dropTestRole, scratchDatabase, urlFor } from "./
  * - the control-role opt-in counts only when the migrating session sets it;
  * - `stratum db roles --apply` runs only as a superuser or the named admin
  *   login;
- * - with adminPool and enforceRls, an application login that can create
- *   objects in the Stratum schema stops initialize(), also when the control
- *   role is not applied; without adminPool it is a warning;
+ * - with enforceRls, an application login that can create objects in the
+ *   Stratum schema stops initialize(), also when the control role is not
+ *   applied;
  * - applying the control role takes every Stratum function from its former
  *   owner;
  * - autoMigrate refuses an adminPool that logs in as the application login;
@@ -209,12 +209,14 @@ describe("stratum_apply_control_role()", () => {
   });
 });
 
-describe("initialize() without adminPool", () => {
+describe("initialize() and CREATE on the Stratum schema", () => {
   it("warns when the application login can create objects in the Stratum schema", async () => {
     await suDb.query(`GRANT CREATE ON SCHEMA public TO "${APP}"`);
     try {
       const logger = capture();
-      await withPools([appUrl], (app) => new Stratum({ pool: app, controlRole: CONTROL, logger }).initialize());
+      await withPools([appUrl, ownerUrl], (app, adminPool) =>
+        new Stratum({ pool: app, adminPool, controlRole: CONTROL, logger }).initialize(),
+      );
       expect(logger.warnings.join("\n")).toMatch(/the app role "[^"]+" can create objects in the schema "public"/);
     } finally {
       await suDb.query(`REVOKE CREATE ON SCHEMA public FROM "${APP}"`);

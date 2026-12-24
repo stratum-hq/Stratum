@@ -1,5 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
+import { Code } from 'astro:components';
+import { quickstart } from '../data/quickstart';
 import '../styles/global.css';
 import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
@@ -186,21 +188,12 @@ import EarthBand from '../../../assets/ansi/EarthBand.astro';
 
 <!-- Getting Started -->
 <section class="wis-section wis-getting-started">
-  <h2>Get started in 5 lines</h2>
+  <h2>Get started</h2>
   <div class="code-block">
     <div class="code-block-header">
-      <span class="code-block-filename">quickstart.ts</span>
+      <span class="code-block-filename">quickstart.mjs</span>
     </div>
-    <pre set:html={`<span class="kw">import</span> &#123; Pool &#125; <span class="kw">from</span> <span class="str">"pg"</span>;
-<span class="kw">import</span> &#123; Stratum &#125; <span class="kw">from</span> <span class="str">"@stratum-hq/lib"</span>;
-
-<span class="kw">const</span> stratum = <span class="kw">new</span> <span class="fn">Stratum</span>(&#123; pool: <span class="kw">new</span> <span class="fn">Pool</span>(), autoMigrate: <span class="num">true</span> &#125;);
-<span class="kw">await</span> stratum.<span class="fn">initialize</span>();
-
-<span class="cm">// Create a tenant and set config</span>
-<span class="kw">const</span> org = <span class="kw">await</span> stratum.<span class="fn">createOrganization</span>(&#123; name: <span class="str">"Acme Corp"</span>, slug: <span class="str">"acme"</span> &#125;);
-<span class="kw">await</span> stratum.<span class="fn">setConfig</span>(org.id, <span class="str">"max_users"</span>, &#123; value: <span class="num">100</span> &#125;);
-<span class="cm">// That's it. Multi-tenancy with config inheritance, ready to go.</span>`} />
+    <Code code={quickstart} lang="js" theme="css-variables" />
   </div>
 </section>
 

@@ -30,22 +30,26 @@ export function getPool(): pg.Pool {
   return pool;
 }
 
-/**
- * The admin login's pool, from DATABASE_ADMIN_URL, or undefined when it is
- * not set. The admin login is a member of the control role of
- * @stratum-hq/lib migration 032: the library, the migrations and the
- * isolation service run on it, and the library sets no app.bypass_rls.
- */
-export function getAdminPool(): pg.Pool | undefined {
-  const url = process.env.DATABASE_ADMIN_URL;
-  if (!url) return undefined;
-  if (!adminPool) adminPool = createPool(url);
-  return adminPool;
+/** DATABASE_ADMIN_URL is missing or empty. The message is one line and holds no URL. */
+export class MissingAdminUrlError extends Error {
+  constructor() {
+    super("[stratum] DATABASE_ADMIN_URL is required since 2.0: the URL of a login that is a member of the control role.");
+    this.name = "MissingAdminUrlError";
+  }
 }
 
-/** The pool for Stratum's own work: the admin pool when configured, else the application pool. */
-export function getStratumPool(): pg.Pool {
-  return getAdminPool() ?? getPool();
+/**
+ * The admin login's pool, from DATABASE_ADMIN_URL. The admin login is a member
+ * of the control role of @stratum-hq/lib: the library, the migrations and the
+ * isolation service run on it.
+ *
+ * @throws MissingAdminUrlError - The variable is missing or empty.
+ */
+export function getAdminPool(): pg.Pool {
+  const url = process.env.DATABASE_ADMIN_URL?.trim();
+  if (!url) throw new MissingAdminUrlError();
+  if (!adminPool) adminPool = createPool(url);
+  return adminPool;
 }
 
 export async function closePool(): Promise<void> {

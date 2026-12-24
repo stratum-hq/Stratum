@@ -158,7 +158,7 @@ describe("stratum db roles --apply on tables the application login owned", () =>
 
   it("doctor reports a tenant_isolation policy that the former owner changed", async () => {
     await appPool.query("ALTER POLICY tenant_isolation ON tenants USING (true) WITH CHECK (true)");
-    const { out } = runCli(["doctor", "--database-url", suUrl]);
+    const { out } = runCli(["doctor", "--database-url", suUrl, "--admin-database-url", suUrl]);
     expect(line(out, "Stratum policies")).toMatch(/differ/);
     expect(out).toContain("tenants: policy tenant_isolation");
   });
@@ -184,7 +184,7 @@ describe("stratum db roles --apply on tables the application login owned", () =>
   });
 
   it("doctor reports every Stratum policy as canonical after the bootstrap", () => {
-    const { out } = runCli(["doctor", "--database-url", suUrl]);
+    const { out } = runCli(["doctor", "--database-url", suUrl, "--admin-database-url", suUrl]);
     expect(line(out, "Stratum policies")).toMatch(/match/);
   });
 });

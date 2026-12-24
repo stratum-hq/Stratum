@@ -22,9 +22,7 @@ export function healthRoutes(
   return async function healthRoutesPlugin(app: FastifyInstance): Promise<void> {
     app.get("/api/v1/health", async (_request, reply) => {
       const dbStatus = await poolStatus(getPool());
-      // Reported only when DATABASE_ADMIN_URL is set.
-      const adminPool = getAdminPool();
-      const adminStatus = adminPool ? await poolStatus(adminPool) : undefined;
+      const adminStatus = await poolStatus(getAdminPool());
 
       const redisStatus = await checkRedisHealth();
 
@@ -32,7 +30,7 @@ export function healthRoutes(
         status: "ok",
         timestamp: new Date().toISOString(),
         db: dbStatus,
-        ...(adminStatus ? { admin_db: adminStatus } : {}),
+        admin_db: adminStatus,
         redis: redisStatus,
       });
     });

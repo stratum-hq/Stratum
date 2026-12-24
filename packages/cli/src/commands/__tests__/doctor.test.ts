@@ -1,13 +1,36 @@
 import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from "vitest";
 import { doctor } from "../doctor.js";
-import { connectDb } from "../../utils/db.js";
+import { connectDb, requireAdminDb } from "../../utils/db.js";
+import { inspectRoleModel, policyDifferences, schemaIntegrityProblems } from "@stratum-hq/lib";
 
 // The fake pool answers the data checks directly, so the cross-tenant runner
 // only passes the pool through.
-vi.mock("../../utils/db.js", () => ({
+// The role model and the policy comparison of @stratum-hq/lib need a server.
+vi.mock("@stratum-hq/lib", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@stratum-hq/lib")>()),
+  schemaOfTable: vi.fn(() => Promise.resolve("public")),
+  policyDifferences: vi.fn(),
+  inspectRoleModel: vi.fn(),
+  schemaIntegrityProblems: vi.fn(() => Promise.resolve([])),
+}));
+
+// The integration table setup-verdicts runs this check against a database.
+vi.mock("../../utils/owner-rights.js", () => ({ ownerRightsObjects: vi.fn().mockResolvedValue([]) }));
+
+vi.mock("../../utils/db.js", async (importOriginal) => ({
   connectDb: vi.fn(),
-  connectAdminDb: vi.fn(() => Promise.resolve(undefined)),
+  requireAdminDb: vi.fn(),
+  loginSchemaWarning: vi.fn(() => Promise.resolve(null)),
+  findStratumSchema: vi.fn(() => Promise.resolve("public")),
+  getConnectionString: vi.fn(() => "postgres://app@localhost/db"),
+  getAdminConnectionString: vi.fn(() => "postgres://admin@localhost/db"),
+  onStratumSchema: vi.fn((pool: unknown) => Promise.resolve(pool)),
+  requireAdminConnectionString: (await importOriginal<typeof import("../../utils/db.js")>())
+    .requireAdminConnectionString,
   controlRoleFlag: vi.fn(() => undefined),
+  checkedSchemas: vi.fn(() => Promise.resolve(["public"])),
+  stratumSchemas: vi.fn(() => Promise.resolve(["public"])),
+  SCHEMA_1X_MESSAGE: (await importOriginal<typeof import("../../utils/db.js")>()).SCHEMA_1X_MESSAGE,
   has1xSchema: vi.fn(async (pool: { query: (sql: string) => Promise<{ rows: { found: boolean }[] }> }) =>
     (await pool.query("ancestry_ltree")).rows[0].found,
   ),
@@ -70,7 +93,23 @@ function makeFakePool(schemaTables: string[], maxDepth = 3, versionNum = 170012,
   return pool;
 }
 
+function roleReport(overrides: Record<string, unknown>) {
+  return {
+    migrated: true,
+    hardeningActive: true,
+    controlRole: "stratum_control",
+    adminIssues: [],
+    appIssues: [],
+    controlRoleIssues: [],
+    controlMembers: [],
+    adminLogin: "stratum_admin",
+    searchPathIssue: null,
+    ...overrides,
+  };
+}
+
 describe("doctor", () => {
+  let adminPool: ReturnType<typeof makeFakePool>;
   let logSpy: ReturnType<typeof vi.spyOn>;
   let exitSpy: ReturnType<typeof vi.spyOn>;
   let savedKey: string | undefined;
@@ -78,6 +117,7 @@ describe("doctor", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    adminPool = makeFakePool(STRATUM_TABLES);
     logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     exitSpy = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
       throw new ExitError(code ?? 0);
@@ -86,9 +126,20 @@ describe("doctor", () => {
     process.env.STRATUM_ENCRYPTION_KEY = "test-key";
     savedDepthWarning = process.env.STRATUM_DOCTOR_DEPTH_WARNING;
     delete process.env.STRATUM_DOCTOR_DEPTH_WARNING;
+    vi.stubEnv("DATABASE_ADMIN_URL", "postgres://admin@localhost/db");
+    (requireAdminDb as Mock).mockImplementation(() => Promise.resolve(adminPool));
+    (inspectRoleModel as Mock).mockResolvedValue(roleReport({}));
+    (policyDifferences as Mock).mockResolvedValue([]);
   });
 
+  /** Uses `pool` for both logins. */
+  const useDatabase = (pool: ReturnType<typeof makeFakePool>) => {
+    adminPool = pool;
+    (connectDb as Mock).mockResolvedValue(pool);
+  };
+
   afterEach(() => {
+    vi.unstubAllEnvs();
     logSpy.mockRestore();
     exitSpy.mockRestore();
     if (savedKey === undefined) delete process.env.STRATUM_ENCRYPTION_KEY;
@@ -163,7 +214,7 @@ describe("doctor", () => {
   });
 
   it("warns about an unpatched server and does not exit non-zero", async () => {
-    (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES, 3, 160015));
+    useDatabase(makeFakePool(STRATUM_TABLES, 3, 160015));
 
     await doctor({});
 
@@ -175,16 +226,181 @@ describe("doctor", () => {
   });
 
   it("prints no patch level line for a patched server", async () => {
-    (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES));
+    useDatabase(makeFakePool(STRATUM_TABLES));
 
     await doctor({});
 
     expect(output()).not.toContain("PostgreSQL patch level");
   });
 
+  describe("the admin login", () => {
+    const line = (label: string) => logSpy.mock.calls.flat().find((l) => String(l).includes(label)) as string;
+
+    it.each([["no", undefined], ["an empty", ""]])(
+      "exits 1 with %s DATABASE_ADMIN_URL and names it",
+      async (_name, value) => {
+        vi.stubEnv("DATABASE_ADMIN_URL", value);
+        const pool = makeFakePool(STRATUM_TABLES);
+        (connectDb as Mock).mockResolvedValue(pool);
+
+        await expect(doctor({})).rejects.toThrow("DATABASE_ADMIN_URL");
+
+        expect(requireAdminDb).not.toHaveBeenCalled();
+        expect(pool.end).toHaveBeenCalled();
+      },
+    );
+
+    it("names the command of the 0.12 CLI on a 1.x schema without an admin login", async () => {
+      vi.stubEnv("DATABASE_ADMIN_URL", "");
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES, 3, 170012, true));
+
+      await expect(doctor({})).rejects.toMatchObject({ code: 1 });
+
+      expect(errorSpy.mock.calls.flat().join("\n")).toContain("@stratum-hq/cli@0.12 doctor --target 2.0");
+      errorSpy.mockRestore();
+    });
+
+    it("fails when the admin login is not a member of the control role", async () => {
+      useDatabase(makeFakePool(STRATUM_TABLES));
+      (inspectRoleModel as Mock).mockResolvedValue(roleReport({ adminIssues: ["not a member"] }));
+
+      await expect(doctor({})).rejects.toMatchObject({ code: 1 });
+
+      expect(line("Admin role")).toContain("✗");
+    });
+
+    it("fails when it cannot check the role model", async () => {
+      useDatabase(makeFakePool(STRATUM_TABLES));
+      (inspectRoleModel as Mock).mockRejectedValue(new Error("permission denied"));
+
+      await expect(doctor({})).rejects.toMatchObject({ code: 1 });
+
+      expect(line("Control role")).toContain("✗");
+    });
+
+    it("fails for a problem of the application login", async () => {
+      useDatabase(makeFakePool(STRATUM_TABLES));
+      (inspectRoleModel as Mock).mockResolvedValue(roleReport({ appIssues: ["can write tenants"] }));
+
+      await expect(doctor({})).rejects.toMatchObject({ code: 1 });
+
+      expect(line("App role")).toContain("✗");
+    });
+
+    it("keeps wider attributes of the control role a warning", async () => {
+      useDatabase(makeFakePool(STRATUM_TABLES));
+      (inspectRoleModel as Mock).mockResolvedValue(roleReport({ controlRoleIssues: ["superuser"] }));
+
+      await doctor({});
+
+      expect(line("Control role attributes")).toContain("⚠");
+      expect(exitSpy).not.toHaveBeenCalled();
+    });
+
+    it("fails for an object that the migrations did not create", async () => {
+      useDatabase(makeFakePool(STRATUM_TABLES));
+      (schemaIntegrityProblems as Mock).mockResolvedValueOnce(["rule r on tenants"]);
+
+      await expect(doctor({})).rejects.toMatchObject({ code: 1 });
+
+      expect(line("Stratum schema integrity")).toContain("✗");
+    });
+  });
+
+  describe("the policies", () => {
+    const line = (label: string) => logSpy.mock.calls.flat().find((l) => String(l).includes(label)) as string;
+
+    const OWN = "(tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)";
+
+    it.each([
+      ["fails on a permissive one that does not filter", "PERMISSIVE", ["public"], "true", "✗"],
+      ["warns on a permissive one that filters by tenant", "PERMISSIVE", ["public"], OWN, "⚠"],
+      ["warns on one for the control role only", "PERMISSIVE", ["stratum_control"], "true", "⚠"],
+      ["warns on a restrictive one", "RESTRICTIVE", ["public"], "true", "⚠"],
+    ])("%s, for a policy that is not from Stratum", async (_name, permissive, roles, qual, icon) => {
+      const pool = makeFakePool(STRATUM_TABLES);
+      const answer = pool.query.getMockImplementation()!;
+      pool.query.mockImplementation((sql: string) =>
+        sql.includes("tablename = ANY($2)")
+          ? Promise.resolve({
+              rows: [{ tablename: "tenants", policyname: "extra", permissive, cmd: "ALL", qual, with_check: null, roles }],
+            })
+          : answer(sql),
+      );
+      useDatabase(pool);
+      (policyDifferences as Mock).mockResolvedValue([
+        { table: "tenants", policy: "extra", kind: "unknown policy", message: "tenants: policy extra" },
+      ]);
+
+      await doctor({}).catch(() => undefined);
+
+      expect(line("Stratum policies")).toContain(icon);
+    });
+
+    it.each(["rls", "policy missing", "policy changed", "table missing"])(
+      "fails on a Stratum table with the difference %s",
+      async (kind) => {
+        useDatabase(makeFakePool(STRATUM_TABLES));
+        (policyDifferences as Mock).mockResolvedValue([{ table: "tenants", kind, message: "tenants: differs" }]);
+
+        await expect(doctor({})).rejects.toMatchObject({ code: 1 });
+
+        expect(line("Stratum policies")).toContain("✗");
+      },
+    );
+
+    it("warns about a policy that is not from Stratum", async () => {
+      useDatabase(makeFakePool(STRATUM_TABLES));
+      (policyDifferences as Mock).mockResolvedValue([
+        { table: "tenants", kind: "unknown policy", message: "tenants: policy extra is not from Stratum" },
+      ]);
+
+      await doctor({});
+
+      expect(line("Stratum policies")).toContain("⚠");
+      expect(exitSpy).not.toHaveBeenCalled();
+    });
+
+    it("fails when it cannot compare the Stratum policies", async () => {
+      useDatabase(makeFakePool(STRATUM_TABLES));
+      (policyDifferences as Mock).mockRejectedValue(new Error("permission denied"));
+
+      await expect(doctor({})).rejects.toMatchObject({ code: 1 });
+
+      expect(line("Stratum policies")).toContain("✗");
+    });
+
+    it.each([
+      ["reads the legacy setting", "(current_setting('app.bypass_rls'::text, true) = 'on'::text)"],
+      ["calls the legacy function", "( SELECT public.stratum_legacy_bypass() AS stratum_legacy_bypass)"],
+    ])("fails on a policy of the user that %s", async (_name, qual) => {
+      const pool = makeFakePool(STRATUM_TABLES);
+      const answer = pool.query.getMockImplementation()!;
+      pool.query.mockImplementation((sql: string) =>
+        sql.includes("GROUP BY schemaname, tablename")
+          ? Promise.resolve({
+              rows: [
+                {
+                  table_name: "app.notes",
+                  policies: [{ policyname: "old", permissive: "PERMISSIVE", cmd: "ALL", qual, with_check: null }],
+                },
+              ],
+            })
+          : answer(sql),
+      );
+      useDatabase(pool);
+
+      await expect(doctor({})).rejects.toMatchObject({ code: 1 });
+
+      expect(line("Legacy setting policies")).toContain("✗");
+      expect(output()).toContain('app.notes: policy "old"');
+    });
+  });
+
   describe("tree depth advisory", () => {
     it("passes and reports the maximum depth at or below the warning threshold", async () => {
-      (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES, 20));
+      useDatabase(makeFakePool(STRATUM_TABLES, 20));
 
       await doctor({});
 
@@ -194,7 +410,7 @@ describe("doctor", () => {
     });
 
     it("warns above the default threshold of 20 and does not exit non-zero", async () => {
-      (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES, 50));
+      useDatabase(makeFakePool(STRATUM_TABLES, 50));
 
       await doctor({});
 
@@ -206,7 +422,7 @@ describe("doctor", () => {
     });
 
     it("never calls the depth a limit", async () => {
-      (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES, 50));
+      useDatabase(makeFakePool(STRATUM_TABLES, 50));
 
       await doctor({});
 
@@ -214,7 +430,7 @@ describe("doctor", () => {
     });
 
     it("takes the threshold from the --depth-warning flag", async () => {
-      (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES, 8));
+      useDatabase(makeFakePool(STRATUM_TABLES, 8));
 
       await doctor({ "depth-warning": "5" });
 
@@ -225,7 +441,7 @@ describe("doctor", () => {
 
     it("takes the threshold from STRATUM_DOCTOR_DEPTH_WARNING", async () => {
       process.env.STRATUM_DOCTOR_DEPTH_WARNING = "30";
-      (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES, 25));
+      useDatabase(makeFakePool(STRATUM_TABLES, 25));
 
       await doctor({});
 
@@ -235,7 +451,7 @@ describe("doctor", () => {
 
     it("prefers the --depth-warning flag to STRATUM_DOCTOR_DEPTH_WARNING", async () => {
       process.env.STRATUM_DOCTOR_DEPTH_WARNING = "30";
-      (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES, 25));
+      useDatabase(makeFakePool(STRATUM_TABLES, 25));
 
       await doctor({ "depth-warning": "10" });
 
@@ -246,7 +462,7 @@ describe("doctor", () => {
     it.each([["abc"], ["0"], ["-3"], ["2.5"], [true]])(
       "warns about an invalid threshold %s, uses the default, and does not exit non-zero",
       async (value) => {
-        (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES, 3));
+        useDatabase(makeFakePool(STRATUM_TABLES, 3));
 
         await doctor({ "depth-warning": value });
 
@@ -289,7 +505,7 @@ describe("doctor", () => {
       ["an HKDF salt that is not hex", GOOD_KEY, "not-hex", /STRATUM_HKDF_SALT must be/],
     ])("fails and exits 1 in production with %s", async (_name, key, salt, message) => {
       setEnv("production", key, salt);
-      (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES));
+      useDatabase(makeFakePool(STRATUM_TABLES));
 
       await expect(doctor({})).rejects.toBeInstanceOf(ExitError);
 
@@ -300,7 +516,7 @@ describe("doctor", () => {
 
     it("passes in production with a key of at least 32 bytes and a hex salt", async () => {
       setEnv("production", GOOD_KEY, GOOD_SALT);
-      (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES));
+      useDatabase(makeFakePool(STRATUM_TABLES));
 
       await doctor({});
 
@@ -310,7 +526,7 @@ describe("doctor", () => {
 
     it("warns in development without a key, and says the built-in development key is used", async () => {
       setEnv("development", undefined, undefined);
-      (connectDb as Mock).mockResolvedValue(makeFakePool(STRATUM_TABLES));
+      useDatabase(makeFakePool(STRATUM_TABLES));
 
       await doctor({});
 

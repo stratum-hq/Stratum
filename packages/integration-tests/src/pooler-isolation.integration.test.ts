@@ -4,7 +4,6 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { sql } from "drizzle-orm";
 import { Sequelize, QueryTypes } from "sequelize";
 import { Stratum, runScopedJob, stratumPolicyDrift, withPinnedSearchPath } from "@stratum-hq/lib";
-import { TenantNotFoundError } from "@stratum-hq/core";
 import {
   createTenantPool,
   SchemaRawAdapter,
@@ -12,7 +11,6 @@ import {
   prismaWithTenant,
   sequelizeWithTenantScope,
   setSchemaSearchPath,
-  withRlsBypass,
   withTenantContext,
 } from "@stratum-hq/db-adapters";
 import { getPool, closePool, runMigrations, cleanTestData } from "./helpers/db.js";
@@ -153,19 +151,6 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
         );
       }
     });
-  }
-
-  /** Runs `fn` with two root tenants in the registry, as fixtures of the superuser. */
-  async function withTwoTenants(fn: (firstId: string) => Promise<void>): Promise<void> {
-    const res = await admin.query<{ id: string }>(
-      `INSERT INTO tenants (name, slug, ancestry_path)
-       VALUES ('p1', 'pooler_t1', 'pooler_t1'), ('p2', 'pooler_t2', 'pooler_t2') RETURNING id`,
-    );
-    try {
-      await fn(res.rows[0].id);
-    } finally {
-      await admin.query("DELETE FROM tenants WHERE id = ANY($1)", [res.rows.map((r) => r.id)]);
-    }
   }
 
   async function dropFixtures(): Promise<void> {
@@ -382,26 +367,6 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
       }
     });
     expect(names(rows)).toEqual(["a-seed"]);
-  });
-
-  it("withRlsBypass keeps the bypass setting in its transaction, and it gives no access", async () => {
-    await withTwoTenants(async () => {
-      const rows = await expectNoContextDuringAndAfter("public.tenants", () =>
-        withRlsBypass(appPool, async (c) => (await c.query("SELECT slug AS name FROM tenants ORDER BY slug")).rows),
-      );
-      // A 2.0 schema has no legacy path, so the setting admits no row to this login.
-      expect(rows).toEqual([]);
-    });
-  });
-
-  it("the library without adminPool keeps the bypass setting in its transaction, and it gives no access", async () => {
-    await withTwoTenants(async (firstId) => {
-      const stratum = new Stratum({ pool: appPool });
-      const error = await expectNoContextDuringAndAfter("public.tenants", () =>
-        stratum.getTenant(firstId).catch((e: unknown) => e),
-      );
-      expect(error).toBeInstanceOf(TenantNotFoundError);
-    });
   });
 
   it("withPinnedSearchPath keeps the search_path in its transaction", async () => {

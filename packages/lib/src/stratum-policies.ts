@@ -59,7 +59,7 @@ const TENANT_ID_TABLES = [
   "usage_events",
 ];
 
-/** Tables without the subtree read of migration 031: only their own tenant reads their rows. */
+/** Tables without the subtree read: only their own tenant reads their rows. */
 const EXACT_TENANT_TABLES = ["webhooks", "api_keys", "tenant_domains"];
 const SUBTREE_TENANT_ID_TABLES = TENANT_ID_TABLES.filter((t) => !EXACT_TENANT_TABLES.includes(t));
 
@@ -228,7 +228,10 @@ async function compareInTransaction(
     await client.query("BEGIN");
     await client.query(`SET LOCAL search_path = ${PINNED_SEARCH_PATH}`);
     const ns = await client.query<{ control: string | null }>(
-      `SELECT (SELECT min(r::text) FROM pg_policies p, unnest(p.roles) r WHERE p.policyname = 'stratum_control_plane') AS control`,
+      `SELECT (SELECT min(r::text) FROM pg_policies p, unnest(p.roles) r
+                WHERE p.policyname = 'stratum_control_plane' AND p.schemaname = $1::text
+                  AND p.tablename = ANY ($2::text[])) AS control`,
+      [nsp, [...STRATUM_RLS_TABLES]],
     );
     const applied = strict || ns.rows[0].control !== null;
     const control = options.controlRole ?? ns.rows[0].control ?? STRATUM_CONTROL_ROLE;

@@ -31,7 +31,7 @@ vi.mock("@stratum-hq/lib", () => ({
     }
   },
 }));
-vi.mock("../db/connection.js", () => ({ getPool: () => ({}), getAdminPool: () => undefined }));
+vi.mock("../db/connection.js", () => ({ getPool: () => ({}), getAdminPool: () => ({}) }));
 
 let app: FastifyInstance;
 

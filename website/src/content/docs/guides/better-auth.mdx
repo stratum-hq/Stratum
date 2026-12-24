@@ -352,6 +352,5 @@ A second user with a second organization gets an empty list.
 
 ## Before production
 
-- Close the legacy path of Stratum with `stratum db lock`. The server logs a warning until you do. See the [hardening guide](/guides/hardening-roles/).
 - Run the migrations in your deployment step, not at the start of each server.
 - The example does not archive the tenant when you delete an organization. Call `stratum.archiveTenant` from the [`afterDeleteOrganization` hook](https://www.better-auth.com/docs/plugins/organization#organization-hooks).

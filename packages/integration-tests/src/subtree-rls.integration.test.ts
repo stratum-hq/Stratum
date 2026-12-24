@@ -11,7 +11,7 @@ import {
   withTenantContext,
 } from "@stratum-hq/db-adapters";
 import { runScopedJob, Stratum } from "@stratum-hq/lib";
-import { getPool, closePool, runMigrations, getAdminPool } from "./helpers/db.js";
+import { getPool, closePool, runMigrations, getAdminPool, getAppPool } from "./helpers/db.js";
 import { ROLE_PREFIX, controlRoleName } from "./helpers/role-model.js";
 
 /**
@@ -261,7 +261,7 @@ describe("subtree read scope (migration 031)", () => {
   });
 
   it("follows the tree at once when moveTenant moves a tenant to another parent", async () => {
-    const stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    const stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
     await stratum.moveTenant(id.b1, id.mspA);
     try {
       const seen = await asApp(async (c) => {

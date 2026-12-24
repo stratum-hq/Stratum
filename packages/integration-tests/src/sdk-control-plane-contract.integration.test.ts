@@ -25,6 +25,8 @@ import {
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
+  useControlPlaneLogins,
 } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
@@ -46,12 +48,15 @@ let parentId: string;
 let childId: string;
 let adminKey: string;
 
+let restoreLogins: () => void;
+
 describe("SDK against the real control plane (integration)", () => {
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
     const cpApp: ControlPlaneApp = await import("../../control-plane/dist/app.js");
     cpDb = await import("../../control-plane/dist/db/connection.js");
+    restoreLogins = useControlPlaneLogins();
     app = await cpApp.buildApp();
     app.log.level = "silent";
     baseUrl = await app.listen({ port: 0, host: "127.0.0.1" });
@@ -62,6 +67,7 @@ describe("SDK against the real control plane (integration)", () => {
     await cpDb.closePool();
     await cleanTestData();
     await closePool();
+    restoreLogins();
   });
 
   beforeEach(async () => {
@@ -204,6 +210,11 @@ describe("SDK against the real control plane (integration)", () => {
       const client = await operatorClient();
       await client.deleteTenant(childId);
       expect((await stratum.getTenant(childId, true)).status).toBe("archived");
+    });
+
+    it("maps a purge of a tenant that does not exist to TenantNotFoundError", async () => {
+      const client = await operatorClient();
+      await expect(client.purgeTenant("00000000-0000-4000-8000-000000000000")).rejects.toBeInstanceOf(TenantNotFoundError);
     });
 
     it("purges a tenant through purgeTenant", async () => {

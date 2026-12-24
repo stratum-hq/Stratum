@@ -8,6 +8,7 @@ import {
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
 } from "./helpers/db.js";
 
 const SUBTREE_INDEX = "idx_tenant_ancestry_path_prefix";
@@ -34,7 +35,7 @@ describe("subtree queries on ancestry_path (integration)", () => {
 
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   });
 
   afterEach(async () => {
@@ -86,8 +87,8 @@ describe("subtree queries on ancestry_path (integration)", () => {
   async function recordQueries(
     work: () => Promise<unknown>,
   ): Promise<RecordedQuery[]> {
-    // In admin mode the library runs its SQL on the admin pool.
-    const pool = getAdminPool() ?? getPool();
+    // The library runs its SQL on the admin pool.
+    const pool = getAdminPool();
     const seen: RecordedQuery[] = [];
     const originalConnect = pool.connect;
     const connectClient = originalConnect.bind(pool) as () => Promise<pg.PoolClient>;

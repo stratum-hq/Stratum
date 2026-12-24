@@ -1,6 +1,14 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { Stratum, ValidationError } from "@stratum-hq/lib";
-import { getPool, closePool, runMigrations, cleanTestData } from "./helpers/db.js";
+import {
+  getPool,
+  closePool,
+  runMigrations,
+  cleanTestData,
+  getAppPool,
+  getAdminPool,
+  useControlPlaneLogins,
+} from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 // A config write over the control-plane API that leaves out `sensitive` keeps
@@ -31,12 +39,15 @@ function put(url: string, payload: Record<string, unknown>) {
   return app.inject({ method: "PUT", url, headers: { "x-api-key": apiKey }, payload });
 }
 
+let restoreLogins: () => void;
+
 describe("config writes over the API keep the sensitive flag (integration)", () => {
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
     const cpApp: ControlPlaneApp = await import("../../control-plane/dist/app.js");
     cpDb = await import("../../control-plane/dist/db/connection.js");
+    restoreLogins = useControlPlaneLogins();
     app = await cpApp.buildApp();
     app.log.level = "silent";
     await app.ready();
@@ -47,6 +58,7 @@ describe("config writes over the API keep the sensitive flag (integration)", () 
     await cpDb.closePool();
     await cleanTestData();
     await closePool();
+    restoreLogins();
   });
 
   beforeEach(async () => {
