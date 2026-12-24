@@ -1,4 +1,4 @@
-import type pg from "pg";
+import pg from "pg";
 
 /**
  * Reads the schema of one database from the PostgreSQL catalogs, so that two
@@ -95,4 +95,27 @@ export async function readSchema(client: pg.Client): Promise<string[]> {
     lines.push(...rows.map((row) => `${kind} ${JSON.stringify(row)}`));
   }
   return lines.sort();
+}
+
+/**
+ * Return the schema of a database and the rows of each of its tables. Two calls
+ * give equal lines when nothing changed between them.
+ */
+export async function snapshot(connectionString: string): Promise<string[]> {
+  const client = new pg.Client({ connectionString });
+  await client.connect();
+  try {
+    const { rows: tables } = await client.query<{ name: string }>(
+      `SELECT format('%I.%I', schemaname, tablename) AS name FROM pg_tables
+        WHERE schemaname NOT LIKE 'pg\\_%' AND schemaname <> 'information_schema' ORDER BY 1`,
+    );
+    const lines = await readSchema(client);
+    for (const { name } of tables) {
+      const { rows } = await client.query<{ row: string }>(`SELECT to_jsonb(t)::text AS row FROM ${name} t ORDER BY 1`);
+      lines.push(...rows.map((r) => `${name} ${r.row}`));
+    }
+    return lines;
+  } finally {
+    await client.end();
+  }
 }
