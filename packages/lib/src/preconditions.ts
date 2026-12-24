@@ -289,7 +289,7 @@ export async function assertPreconditions20(
   await run("Integrity", async () =>
     named(
       "Integrity",
-      "Remove each object, or restore the Stratum function from the migrations:",
+      "Remove each object, or restore the Stratum function from the migrations of @stratum-hq/lib 1.11:",
       await integrityProblems(client, schema),
     ),
   );
