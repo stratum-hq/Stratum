@@ -3,28 +3,7 @@ import { SchemaPrismaAdapter } from "../adapters/schema-prisma.js";
 
 const BASE = "postgresql://user:pass@db.internal:5432/app?sslmode=require";
 
-class FakePrisma {
-  static made: FakePrisma[] = [];
-  disconnected = false;
-  constructor(readonly options: { datasources: { db: { url: string } } }) {
-    FakePrisma.made.push(this);
-  }
-  async $disconnect() {
-    this.disconnected = true;
-  }
-}
-
-describe("SchemaPrismaAdapter with a datasource URL (Prisma 5 and 6)", () => {
-  it("names the tenant schema in the datasource URL and keeps the rest of the URL", () => {
-    const client = new SchemaPrismaAdapter(FakePrisma, BASE).getClient("acme");
-    const url = new URL(client.options.datasources.db.url);
-    expect(url.searchParams.get("schema")).toBe("tenant_acme");
-    expect(url.searchParams.get("sslmode")).toBe("require");
-    expect(url.pathname).toBe("/app");
-  });
-});
-
-// Prisma 7 removed the `datasources` option. Its client takes a driver adapter,
+// A Prisma 7 client takes a driver adapter,
 // such as PrismaPg from @prisma/adapter-pg, which holds the connection settings.
 class FakeDriverAdapter {
   constructor(
@@ -39,6 +18,9 @@ class FakePrisma7 {
   constructor(readonly options: { adapter: FakeDriverAdapter }) {
     FakePrisma7.made.push(this);
   }
+  $extends() {
+    return this;
+  }
   async $disconnect() {
     this.disconnected = true;
   }
@@ -52,7 +34,7 @@ function make7(maxClients?: number) {
   });
 }
 
-describe("SchemaPrismaAdapter with a driver adapter (Prisma 7)", () => {
+describe("SchemaPrismaAdapter", () => {
   it("gives the driver adapter the tenant schema and passes no datasources option", () => {
     const client = make7().getClient("acme");
     expect(client.options).not.toHaveProperty("datasources");
@@ -91,28 +73,15 @@ describe("SchemaPrismaAdapter with a driver adapter (Prisma 7)", () => {
   });
 });
 
-// Prisma 7 throws a PrismaClientConstructorValidationError with this message
-// when a caller without types passes the Prisma 5 and 6 form.
-describe("a client class that rejects the datasources option", () => {
-  it("throws an error that names the driverAdapter option", () => {
-    class Rejecting {
-      constructor() {
-        throw new Error("Unknown property datasources provided to PrismaClient constructor.");
-      }
-      async $disconnect() {}
-    }
-    const adapter = new SchemaPrismaAdapter(Rejecting as never, BASE);
-    expect(() => adapter.getClient("acme")).toThrow(/driverAdapter/);
-  });
-
-  it("keeps any other constructor error unchanged", () => {
+describe("a client class that throws", () => {
+  it("keeps the constructor error unchanged", () => {
     class Rejecting {
       constructor() {
         throw new Error("Invalid datasource URL");
       }
       async $disconnect() {}
     }
-    const adapter = new SchemaPrismaAdapter(Rejecting as never, BASE);
+    const adapter = new SchemaPrismaAdapter(Rejecting, BASE, { driverAdapter: FakeDriverAdapter });
     expect(() => adapter.getClient("acme")).toThrow("Invalid datasource URL");
   });
 });

@@ -25,6 +25,8 @@ The role model puts both decisions in PostgreSQL's role system. Only a member of
 
 The read list, `APP_READ_TABLES` in `@stratum-hq/lib`: `tenants`, `config_entries`, `permission_policies`, `audit_logs`, `webhook_events`, `webhook_deliveries`, `consent_records`, `abac_policies`, `roles`, `principal_roles`, `usage_events`. Row-level security still limits each of them to the current tenant. The application login gets nothing on `api_keys`, `tenant_domains`, `webhooks` and `regions`.
 
+On your own tenant tables, grant the application login only `SELECT`, `INSERT`, `UPDATE` and `DELETE`, and do not make it their owner. PostgreSQL does not apply row-level security to `TRUNCATE` (see [Row Security Policies](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)).
+
 The control role's name is configurable per database, because roles are cluster-wide: pass `controlRole` to `migrate()`, `migrateAllSchemas()` or `new Stratum()`, set `STRATUM_CONTROL_ROLE` for the control plane, `--control-role` for the CLI, or run `ALTER DATABASE <db> SET stratum.control_role = '<name>'`. Without any of these, a database keeps the role its policies already name, else `stratum_control`.
 
 ### What the model covers, and its limit

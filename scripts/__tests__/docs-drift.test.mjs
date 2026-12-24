@@ -341,31 +341,26 @@ describe("tenant header use in the website docs", () => {
   });
 });
 
-describe("tenant.purged in the website docs and in core", () => {
-  // purgeTenant never emits tenant.purged. The purge erases the event log of
-  // the tenant, and webhook_events.tenant_id references tenants, so the event
-  // row for a purged tenant cannot be stored. Core keeps the event type until
-  // the next major version, so each mention must state both facts.
-  const DEPRECATED = /deprecated/i;
-  const NOT_EMITTED = /never emit/i;
+describe("tenant.purged in the website docs", () => {
+  // 2.0 removed the webhook event tenant.purged. The audit action of the same
+  // name stays, so each mention must say which of the two it means.
+  const REMOVED_OR_AUDIT = /removed|audit action/i;
 
-  /** Return the line numbers that name tenant.purged without both facts. */
+  /** Return the line numbers that name tenant.purged without that fact. */
   function unqualified(text) {
     return text
       .split("\n")
       .flatMap((line, index) =>
-        line.includes("tenant.purged") && !(DEPRECATED.test(line) && NOT_EMITTED.test(line))
-          ? [index + 1]
-          : [],
+        line.includes("tenant.purged") && !REMOVED_OR_AUDIT.test(line) ? [index + 1] : [],
       );
   }
 
   it("finds an unqualified mention in a sample", () => {
     expect(unqualified("| `tenant.purged` | Tenant deleted |")).toEqual([1]);
-    expect(unqualified("`tenant.purged` is deprecated. purgeTenant never emits it.")).toEqual([]);
+    expect(unqualified("2.0 removed the event `tenant.purged`.")).toEqual([]);
   });
 
-  it("states on each line that names tenant.purged that it is deprecated and never emitted", () => {
+  it("states on each line that names tenant.purged that 2.0 removed it, or that it is the audit action", () => {
     const missing = [];
     let mentions = 0;
     for (const { name, text } of docs) {
@@ -375,11 +370,6 @@ describe("tenant.purged in the website docs and in core", () => {
     // Zero mentions means that the docs no longer name the event, and this check is obsolete.
     expect(mentions).toBeGreaterThan(0);
     expect(missing).toEqual([]);
-  });
-
-  it("marks TENANT_PURGED as @deprecated in the TenantEvent of core", () => {
-    const source = readFileSync(join(ROOT, "packages/core/src/types/webhook.ts"), "utf8");
-    expect(source).toMatch(/\/\*\*(?:(?!\*\/)[\s\S])*@deprecated(?:(?!\*\/)[\s\S])*\*\/\s*TENANT_PURGED:/);
   });
 });
 

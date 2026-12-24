@@ -8,7 +8,7 @@ import type {
   WebhookDelivery,
   ListWebhookEventsQuery,
 } from "@stratum-hq/core";
-import { WebhookNotFoundError } from "@stratum-hq/core";
+import { ValidationError, WebhookNotFoundError } from "@stratum-hq/core";
 import { encrypt, decrypt } from "../crypto.js";
 import { loadActiveTenant } from "./tenant-service.js";
 
@@ -25,10 +25,25 @@ export function decryptSecret(encrypted: string): string {
   return decrypt(encrypted);
 }
 
+/**
+ * Refuse the event that 2.0 removed. The types do not allow it, but a
+ * JavaScript caller can pass it, and no webhook would ever receive it.
+ *
+ * @throws ValidationError when `events` names `tenant.purged`.
+ */
+function assertNoRemovedEvent(events: readonly string[] | undefined): void {
+  if (events?.includes("tenant.purged")) {
+    throw new ValidationError("Validation failed", {
+      issues: [{ path: ["events"], message: "2.0 removed the event tenant.purged", code: "invalid_enum_value" }],
+    });
+  }
+}
+
 export async function createWebhook(
   pool: pg.Pool,
   input: CreateWebhookInput,
 ): Promise<Webhook> {
+  assertNoRemovedEvent(input.events);
   return withClient(pool, async (client) => {
     if (input.tenant_id) {
       await loadActiveTenant(client, input.tenant_id);
@@ -108,6 +123,7 @@ export async function updateWebhook(
   id: string,
   input: UpdateWebhookInput,
 ): Promise<Webhook> {
+  assertNoRemovedEvent(input.events);
   return withTransaction(pool, async (client) => {
     const existing = await client.query<{ id: string; tenant_id: string | null }>(
       `SELECT id, tenant_id FROM webhooks WHERE id = $1`,

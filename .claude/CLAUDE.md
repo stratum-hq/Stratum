@@ -77,7 +77,7 @@ These carry real implementation. Treat changes here as load-bearing.
 | `@stratum-hq/control-plane` | `packages/control-plane` | Fastify v5 REST API over the library, with auth, scopes, OpenTelemetry, Redis rate limiting. |
 | `@stratum-hq/create` | `packages/create` | Project scaffolding, `npx @stratum-hq/create my-app`. |
 | `@stratum-hq/core` | `packages/core` | Shared types, Zod schemas, error classes. Everything else depends on it. |
-| `@stratum-hq/db-adapters` | `packages/db-adapters` | PostgreSQL adapters: raw pg, Prisma, Sequelize, Drizzle, plus RLS and schema / database isolation. |
+| `@stratum-hq/db-adapters` | `packages/db-adapters` | PostgreSQL adapters: raw pg, Prisma, Drizzle, plus RLS and schema / database isolation. |
 | `@stratum-hq/mysql` | `packages/mysql` | MySQL isolation with TypeORM / Knex / Sequelize helpers. |
 | `@stratum-hq/mongodb` | `packages/mongodb` | MongoDB isolation with a Mongoose plugin. |
 | `@stratum-hq/sdk` | `packages/sdk` | HTTP client for the control plane, LRU cache, Express / Fastify middleware. |

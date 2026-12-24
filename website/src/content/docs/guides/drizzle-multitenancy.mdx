@@ -62,9 +62,7 @@ const orders = await tenantDb.execute(
 ```
 
 <Aside type="note">
-  The `drizzleWithTenant` function was previously named `drizzleWithTenantScope`.
-  The old name still works as a deprecated alias, but new code should use
-  `drizzleWithTenant` for consistency with the Prisma adapter (`prismaWithTenant`).
+  2.0 removes the old name `drizzleWithTenantScope`. Use `drizzleWithTenant`.
 </Aside>
 
 ## Full walkthrough

@@ -42,7 +42,7 @@ one of them:
    issue calls out as legitimately needing to cross the boundary.
 
 2. Data plane (`packages/db-adapters`, the `RawAdapter` / `BaseAdapter` and the
-   Prisma / Drizzle / Sequelize adapters). This is what a downstream application
+   Prisma / Drizzle adapters). This is what a downstream application
    uses to store and query ITS OWN tenant-scoped rows in the shared tables. Every
    query here carries a single tenant context. This is where a missing filter is a
    real risk, and this is where RLS enforces isolation.
@@ -70,7 +70,7 @@ Helpers (`packages/db-adapters/src/rls/session.ts`):
 
 The issue used `stratum.tenant_id` illustratively ("e.g."). We use
 `app.current_tenant_id` because that is the namespace the entire existing codebase
-already uses: `base-adapter.ts`, every adapter (`prisma`, `drizzle`, `sequelize`),
+already uses: `base-adapter.ts`, every adapter (`prisma`, `drizzle`),
 `packages/test-utils/src/assertions.ts`, and the demo API and seed. Introducing a
 second namespace would fragment the convention and require touching every one of
 those call sites for no security benefit. The bypass flag is `app.bypass_rls` for

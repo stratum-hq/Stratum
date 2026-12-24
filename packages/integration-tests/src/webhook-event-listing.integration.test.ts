@@ -166,6 +166,19 @@ describe("webhook event listing (integration)", () => {
     expect(window.map((e) => e.id)).toEqual([mid]);
   });
 
+  // A 1.x database can hold an event of a type that 2.0 removed.
+  it("lists and retries a stored tenant.purged event", async () => {
+    const a = await rawTenant(uniqueSlug("evt_old"));
+    const webhook = await rawWebhook(a);
+    const event = await rawEvent(a, "tenant.purged");
+    const delivery = await rawDelivery(webhook, event, "failed");
+
+    const events = await stratum.listWebhookEvents({ tenantId: a });
+    expect(events.map((e) => [e.id, e.type])).toEqual([[event, "tenant.purged"]]);
+    expect((await stratum.listFailedDeliveries(100, a)).map((d) => d.id)).toEqual([delivery]);
+    expect(await stratum.retryDelivery(delivery)).toBe(true);
+  });
+
   it("lists exactly the deliveries of one event", async () => {
     const a = await rawTenant(uniqueSlug("evt_del"));
     const w = await rawWebhook(a);

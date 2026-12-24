@@ -194,8 +194,8 @@ Stratum has two integration paths over one library. `@stratum-hq/lib` runs in yo
    │   (tree, RLS, AES-256-GCM)       │     ├── @stratum-hq/nestjs (guard, decorator, DI)
    │                                  │     └── @stratum-hq/hono (middleware, ALS context)
    └── @stratum-hq/db-adapters        │
-       (pg, Prisma, Sequelize,        └── @stratum-hq/react (admin components)
-        Drizzle, RLS, schema and
+       (pg, Prisma, Drizzle,          └── @stratum-hq/react (admin components)
+        RLS, schema and
         database isolation)
 
 @stratum-hq/mongodb   shared collection, collection or database per tenant, Mongoose plugin

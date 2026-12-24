@@ -483,16 +483,6 @@ export async function activateTenant(pool: pg.Pool, id: string): Promise<TenantN
   });
 }
 
-/**
- * Soft-delete a tenant.
- *
- * @deprecated Prefer {@link archiveTenant}; soft-deleting a tenant is archiving
- * it. Retained as an alias so existing callers keep working.
- */
-export async function deleteTenant(pool: pg.Pool, id: string): Promise<void> {
-  await archiveTenant(pool, id);
-}
-
 export async function moveTenant(
   pool: pg.Pool,
   id: string,
@@ -746,7 +736,7 @@ export async function getRoot(pool: pg.Pool, id: string): Promise<TenantNode> {
  *
  * By default this returns only LIVE descendants (`status = 'active'`), matching
  * `getChildren`, `listTenants`, and the default of `getTenant`. Archived and
- * soft-deleted tenants are excluded. `deleteTenant` sets `status = 'archived'`
+ * soft-deleted tenants are excluded. `archiveTenant` sets `status = 'archived'`
  * (alongside `deleted_at`), so a single `status = 'active'` predicate excludes
  * both archived and soft-deleted rows.
  *
