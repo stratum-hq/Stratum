@@ -107,6 +107,20 @@ const orders = await schemas.getClient("acme").order.findMany();
 
 `SchemaPrismaAdapter` gives the driver adapter the tenant schema. `DatabasePrismaAdapter` gives it the tenant database URL, and the `schema` parameter of your URL when the URL has one. Any driver adapter class with the constructor `new (config, { schema })` works. Without the `driverAdapter` option, the constructor throws an error that names the option.
 
+#### Raw SQL
+
+Prisma adds the schema name to the tables of model queries, not to the tables of raw SQL. So each tenant client of `SchemaPrismaAdapter` sets `search_path` to the tenant schema for `$queryRaw`, `$executeRaw`, their `Unsafe` forms and both forms of `$transaction`. `DatabasePrismaAdapter` does the same with the schema of the `schema` parameter, when your URL has one.
+
+```typescript
+const prisma = schemas.getClient("acme");
+// Reads tenant_acme.orders.
+const rows = await prisma.$queryRaw`SELECT * FROM orders`;
+```
+
+- The path holds the tenant schema only. Name the schema of each other object, such as `public.my_function()`.
+- The client sets the path inside the transaction of the statement. The settings of the URL, the role and `PGOPTIONS` do not override it, and it ends with the transaction. So it also works through a pooler in [transaction mode](/guides/connection-poolers/).
+- A raw statement outside `$transaction` gets a transaction of its own. A statement that PostgreSQL does not run in a transaction, such as `VACUUM`, fails. Run it with `pg`.
+
 ## RLS management
 
 ### Enable RLS on a table

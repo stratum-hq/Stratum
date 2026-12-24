@@ -61,13 +61,22 @@ Hono 4 and Hono 5 both work with `@stratum-hq/hono`. Hono 5 and NestJS 12 are ES
 | Prisma 7 | Give `SchemaPrismaAdapter` and `DatabasePrismaAdapter` the `driverAdapter` option, if you do not give it now. |
 | Prisma 8 | The adapters refuse its client. Use the [Prisma 8 recipe](/guides/prisma-rls/#prisma-8). |
 
-The third argument of the two adapters is now an options object. Replace `new SchemaPrismaAdapter(PrismaClient, url, 20)` with `new SchemaPrismaAdapter(PrismaClient, url, { driverAdapter: PrismaPg, maxClients: 20 })`. The type check reports the old form, and the constructor throws an error.
+The last argument of the two adapters is now an options object. The type check reports the old form, and the constructor throws an error. Replace each call:
+
+| Old call | New call |
+|---|---|
+| `new SchemaPrismaAdapter(PrismaClient, url, 20)` | `new SchemaPrismaAdapter(PrismaClient, url, { driverAdapter: PrismaPg, maxClients: 20 })` |
+| `new DatabasePrismaAdapter(poolManager, PrismaClient, url, 20)` | `new DatabasePrismaAdapter(poolManager, PrismaClient, url, { driverAdapter: PrismaPg, maxClients: 20 })` |
+
+The tenant clients of `SchemaPrismaAdapter` set `search_path`, so raw SQL (`$queryRaw`, `$executeRaw`) uses the tenant schema. The tenant clients of `DatabasePrismaAdapter` do the same when your URL has a `schema` parameter. See [Raw SQL](/packages/db-adapters/#raw-sql).
 
 `prismaWithTenant` and `PrismaAdapter` take the client that you make. A Prisma 5 or 6 client still passes the type check there, and no error reports it. 2.0 does not test it, so upgrade it too.
 
 Name the major version in each install command: `npm install @prisma/client@7 @prisma/adapter-pg@7` and `npm install -D prisma@7`. Without it, `npm install prisma` installs a later major version.
 
 ## Run the migration
+
+Before you migrate, run the type check of your application and do the sections with code changes that follow: [Removed names](#removed-names), [Replace the Sequelize adapter](#replace-the-sequelize-adapter) and [your own SQL](#search-your-own-sql-for-ancestry_ltree).
 
 Upgrade all Stratum packages together, and run `migrate()` on the admin login. The packages `cli`, `create`, `mongodb`, `mysql` and `test-utils` keep a version below 1.0: install the release of each one that came with 2.0. With `autoMigrate` and `adminPool`, `initialize()` does it. For tenant schemas, also run `migrateAllSchemas()` on the admin login.
 
@@ -105,6 +114,7 @@ Tree queries use `ancestry_path`, a text column with a prefix index. It does not
 | `setTenantSession` | `@stratum-hq/mysql` | The scoped methods of `MysqlSharedAdapter`. |
 | `drizzleWithTenantScope` | `@stratum-hq/db-adapters` | `drizzleWithTenant` |
 | `withSchemaTenant` | `@stratum-hq/db-adapters` | `SchemaPrismaAdapter` |
+| `withRlsBypass` | `@stratum-hq/db-adapters` | A pool of the admin login, which is a member of the control role. |
 | `SequelizeAdapter`, `sequelizeWithTenantScope` | `@stratum-hq/db-adapters` | [The transaction pattern](#replace-the-sequelize-adapter) |
 
 `DELETE /api/v1/tenants/:id` does not change. It archives the tenant, returns 204, and records `tenant.deleted`, so a 1.11 SDK that calls `deleteTenant` continues to work. `archiveTenant` of the library emits `tenant.archived` and records that action. If a webhook or an audit query of yours reads `tenant.deleted`, change it when you replace `deleteTenant`.

@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import crypto from "node:crypto";
 import * as log from "../utils/log.js";
+import { detectFramework, prismaClientSpecifier } from "./init.js";
 import { databaseEnvLines, secretEnvLines } from "../utils/env-template.js";
 import { expressProxy, nextjsProxyRoute } from "../utils/proxy-templates.js";
 import { nextjsAppRoot, writeNextjsTenantFile } from "../utils/nextjs-middleware-template.js";
@@ -313,7 +314,7 @@ import { prismaWithTenant } from "@stratum-hq/db-adapters";
 import { getTenantContext } from "@stratum-hq/sdk";
 // The output path of the client generator in prisma/schema.prisma. Change it
 // to yours.
-import { PrismaClient } from "./generated/prisma/client.js";
+import { PrismaClient } from "${prismaClientSpecifier(detectFramework(process.cwd()))}";
 
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });

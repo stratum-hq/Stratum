@@ -80,6 +80,20 @@ describe("scaffold", () => {
     expect(read("stratum-prisma.ts")).toContain("prismaWithTenant");
   });
 
+  it.each([
+    [{ next: "^16.0.0" }, 'from "./generated/prisma/client";'],
+    [{ express: "*" }, 'from "./generated/prisma/client.js";'],
+  ])("prisma template writes the client import that the framework of %o resolves", async (dependencies, line) => {
+    fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify({ dependencies }));
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(tmpDir);
+    try {
+      await scaffold(["prisma"], { out: tmpDir });
+    } finally {
+      cwd.mockRestore();
+    }
+    expect(read("stratum-prisma.ts")).toContain(line);
+  });
+
   it("prisma template makes a Prisma 7 client and names version 7 in each install command", async () => {
     await scaffold(["prisma"], { out: tmpDir });
     expect(read("stratum-prisma.ts")).toContain("new PrismaClient({ adapter: new PrismaPg(");

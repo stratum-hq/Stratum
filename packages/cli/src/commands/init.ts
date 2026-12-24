@@ -15,7 +15,7 @@ interface ProjectInfo {
   hasReact: boolean;
 }
 
-function detectFramework(cwd: string): string | null {
+export function detectFramework(cwd: string): string | null {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf8"));
     const allDeps = { ...pkg.dependencies, ...pkg.devDependencies };
@@ -43,6 +43,29 @@ function detectOrm(cwd: string): string | null {
     // no package.json
   }
   return null;
+}
+
+/**
+ * The specifier of the generated Prisma client. The bundler of Next.js does not
+ * resolve a `.js` specifier to a `.ts` file, and Node needs the `.js`.
+ */
+export function prismaClientSpecifier(framework: string | null): string {
+  return framework === "nextjs" ? "./generated/prisma/client" : "./generated/prisma/client.js";
+}
+
+/**
+ * The Prisma major version of the project, from the version range in its
+ * package.json. It is `null` when the range names no number.
+ */
+function prismaMajor(cwd: string): number | null {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf8"));
+    const allDeps = { ...pkg.dependencies, ...pkg.devDependencies };
+    const major = /^\D*(\d+)/.exec(allDeps["@prisma/client"] ?? allDeps["prisma"] ?? "");
+    return major ? Number(major[1]) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The packages that the package.json of the project names. */
@@ -188,8 +211,13 @@ export async function init(flags: Record<string, string | boolean>): Promise<voi
   if (info.integrationPath === "lib" || info.orm === "prisma" || info.orm === "pg") {
     packages.push("pg");
   }
+  // The generated code and the adapters are for Prisma 7. A project on another
+  // major version gets the page to follow, and no command that changes Prisma.
+  const major = info.orm === "prisma" ? prismaMajor(cwd) : null;
+  const installsPrisma = info.orm === "prisma" && (major === null || major === 7);
   if (info.orm === "prisma") {
-    packages.push("@stratum-hq/db-adapters", "@prisma/client@7", "@prisma/adapter-pg@7");
+    packages.push("@stratum-hq/db-adapters");
+    if (installsPrisma) packages.push("@prisma/client@7", "@prisma/adapter-pg@7");
   } else if (info.orm === "pg") {
     packages.push("@stratum-hq/db-adapters");
   }
@@ -216,8 +244,15 @@ export async function init(flags: Record<string, string | boolean>): Promise<voi
 
   log.info(`1. Install packages:`);
   log.dim(`   npm install ${packages.join(" ")}`);
-  if (info.orm === "prisma") {
+  if (installsPrisma) {
     log.dim(`   npm install -D prisma@7`);
+  } else if (major !== null) {
+    log.warn(`Your project uses Prisma ${major}, and the generated Prisma code needs Prisma 7.`);
+    log.dim(
+      major < 7
+        ? `   Upgrade first: https://docs.stratum-hq.org/guides/v2-migration/#prisma`
+        : `   Use the recipe: https://docs.stratum-hq.org/guides/prisma-rls/#prisma-8`,
+    );
   }
   console.log();
   log.info(`2. Set up your database:`);
@@ -646,7 +681,7 @@ import { Pool } from "pg";
 import { prismaWithTenant } from "@stratum-hq/db-adapters";
 // The output path of the client generator in prisma/schema.prisma. Change it
 // to yours.
-import { PrismaClient } from "./generated/prisma/client.js";
+import { PrismaClient } from "${prismaClientSpecifier(info.framework)}";
 ${info.integrationPath === "sdk"
   ? `import { getTenantContext } from "@stratum-hq/sdk";`
   : ``}
