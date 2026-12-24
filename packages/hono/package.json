@@ -1,6 +1,6 @@
 {
   "name": "@stratum-hq/hono",
-  "version": "1.3.2",
+  "version": "2.0.0-rc.1",
   "description": "Hono multi-tenancy middleware: tenant resolution with AsyncLocalStorage context",
   "keywords": [
     "multi-tenancy",
@@ -41,13 +41,13 @@
     "registry": "https://registry.npmjs.org/"
   },
   "peerDependencies": {
-    "@stratum-hq/core": "^1.0.0",
-    "@stratum-hq/sdk": "^1.2.0",
+    "@stratum-hq/core": "^2.0.0-rc.1",
+    "@stratum-hq/sdk": "^2.0.0-rc.1",
     "hono": "^4.0.0 || ^5.0.0"
   },
   "devDependencies": {
-    "@stratum-hq/core": "*",
-    "@stratum-hq/sdk": "*",
+    "@stratum-hq/core": "2.0.0-rc.1",
+    "@stratum-hq/sdk": "2.0.0-rc.1",
     "hono": "^5.0.5",
     "typescript": "^5.4.0",
     "vitest": "^4.1.11"

@@ -1,5 +1,95 @@
 # @stratum-hq/db-adapters
 
+## 2.0.0-rc.1
+
+### Major Changes
+
+- f3832c1: `withRlsBypass` is removed. Run cross-tenant work on a pool whose login is a
+  member of the control role.
+
+  `createPolicy`, `createIsolationPolicy` and `migrateTable` refuse a table with a
+  policy that reads `app.bypass_rls` or calls `stratum_legacy_bypass()`. The
+  `STRATUM_GUC_BYPASS_POLICY` process warning and `tablePolicyWarnings` are
+  removed, and `permissivePolicyIssue` reports such a policy.
+
+- 8c950c1: Stratum needs no PostgreSQL extension, and no superuser for one.
+
+  - `createPglitePool` loads no extension by default. A caller can still pass
+    `extensions`. A PGlite data directory that 1.x made needs `ltree` and
+    `uuid_ossp`: see the guide "Upgrade to 2.0".
+  - The SQL files that `@stratum-hq/create` and `stratum scaffold docker` write
+    create no extension.
+
+- e7a6d3a: The package requires Node.js 22.12 or later. Releases before 22.12
+  are not supported. Upgrade Node.js before you upgrade the package. Projects that
+  `@stratum-hq/create` generates require Node.js 22.12 or later too.
+
+  On an older Node.js release, `@stratum-hq/lib`, the control plane and the CLI
+  still start. They emit one `STRATUM_NODE_VERSION` warning, now of the type
+  `Warning`, so `--no-deprecation` does not hide it.
+
+  To upgrade from 1.x, follow the guide
+  [Upgrade to 2.0](https://docs.stratum-hq.org/guides/v2-migration/).
+
+- e7a6d3a: The peer ranges now accept only versions that CI tests.
+
+  - `@stratum-hq/nestjs`: `@nestjs/common` and `@nestjs/core` `^11.0.0 || ^12.0.0` (was `>=10.0.0`).
+  - `@stratum-hq/hono`: `hono` `^4.0.0 || ^5.0.0` (was `>=4.0.0`). The types of the package fit Hono 4 and 5.
+  - `@stratum-hq/db-adapters`: `drizzle-orm` `>=0.45.2 <1.0.0` (was `>=0.29.0`).
+  - `@stratum-hq/mysql`: `knex` `^3.0.1` (was `>=3.0.0`). The published package of Knex 3.0.0 does not load.
+  - `@stratum-hq/create`: a new Hono project uses Hono 5, and a new NestJS project uses NestJS 12.
+
+- e7a6d3a: The peer range of `@electric-sql/pglite` is now `^0.6.0`. A data directory that
+  PGlite 0.4 made does not open in 0.6: see the guide "Upgrade to 2.0".
+- 87e4080: The Prisma adapters support Prisma 7 only. Upgrade a Prisma 5 or 6 project to
+  Prisma 7 first.
+
+  - The last argument of `SchemaPrismaAdapter` and `DatabasePrismaAdapter` is now a
+    required options object, with the `driverAdapter` option. The form with only a
+    datasource URL, and a number of clients as the last argument, do not exist. Use
+    `{ driverAdapter: PrismaPg, maxClients }`.
+  - Each statement of a tenant client of `SchemaPrismaAdapter` runs with
+    `search_path` set to the tenant schema, so raw SQL uses it. The clients of
+    `DatabasePrismaAdapter` do the same when the URL has a `schema` parameter. A
+    statement outside a transaction takes four round trips.
+  - The option `extraSearchPath` of both adapters names schemas to search after
+    that schema, for example `["public"]` for a `@db.Citext` column. By default
+    the path holds the tenant schema only.
+  - A connection of a Prisma transaction goes back to its pool only after a
+    `COMMIT` or `ROLLBACK` that succeeds, and a transaction has one end.
+  - A client without `$extends`, such as a Prisma 8 client, gets an error that
+    names Prisma 7, before any query.
+  - `stratum init` and `stratum scaffold prisma` write a Prisma 7 client, and name
+    major version 7 in the install commands.
+  - The install commands of `stratum init` and `stratum scaffold prisma` name each
+    package that the written files import.
+  - In a Next.js project, the two commands write the import of the Prisma client
+    without `.js`.
+  - In a project on a Prisma major version other than 7, `stratum init` and
+    `stratum scaffold prisma` link the page to follow and name no Prisma package
+    in the install commands.
+
+- 87e4080: 2.0 removes these names. Each one has this replacement:
+
+  - `SequelizeAdapter` and `sequelizeWithTenantScope`: a Sequelize transaction that
+    sets `app.current_tenant_id`, as the
+    [migration guide](https://docs.stratum-hq.org/guides/v2-migration/#replace-the-sequelize-adapter)
+    shows. Pass the transaction to each query and model method.
+  - `drizzleWithTenantScope`: `drizzleWithTenant`.
+  - `withSchemaTenant`: `SchemaPrismaAdapter`.
+
+### Patch Changes
+
+- f3832c1: The policy check keeps double-quoted identifiers as PostgreSQL prints them.
+  It accepts the subtree policy when the name of the Stratum schema needs quotes,
+  for example `"my strat"`.
+- f3832c1: Samples, generated files and messages show the 2.0 setup with an admin login
+  and an application login. `stratum init` no longer writes
+  `allowLegacyKeyHashes: false`, which is the default.
+- Updated dependencies [e7a6d3a]
+- Updated dependencies [87e4080]
+  - @stratum-hq/core@2.0.0-rc.1
+
 ## 1.8.0
 
 ### Minor Changes

@@ -1,0 +1,27 @@
+---
+// Replaces Starlight's Banner with one notice for each page, because the docs
+// describe 2.0 while npm still installs 1.11 without a tag. Remove this file
+// and its entry in astro.config.mjs when 2.0.0 is on npm.
+---
+
+<div class="release-notice" data-pagefind-ignore>
+	<p>These docs describe Stratum 2.0, a release candidate: <code>npm install @stratum-hq/lib@next</code>.</p>
+	<p>Without <code>@next</code>, npm installs 1.11. <a href="https://github.com/stratum-hq/Stratum/tree/v1.11.1/website/src/content/docs">Read the 1.11 docs</a>.</p>
+</div>
+
+<style>
+	.release-notice {
+		padding: var(--sl-nav-pad-y) var(--sl-nav-pad-x);
+		border-bottom: 1px solid var(--sl-color-hairline);
+		background-color: var(--sl-color-bg-nav);
+		color: var(--sl-color-text);
+		line-height: var(--sl-line-height);
+		text-align: center;
+	}
+	.release-notice p {
+		margin: 0;
+	}
+	.release-notice a {
+		color: var(--sl-color-text-accent);
+	}
+</style>

@@ -73,6 +73,8 @@ export default defineConfig({
         ThemeSelect: "./src/components/ThemeSelect.astro",
         // Adds the marketing site links to the header, ahead of GitHub.
         SocialIcons: "./src/components/SocialIcons.astro",
+        // The notice on each page that 2.0 is a release candidate.
+        Banner: "./src/components/Banner.astro",
         // The splash title screen and the bedrock band under every page.
         Hero: "./src/components/Hero.astro",
         Footer: "./src/components/Footer.astro",
