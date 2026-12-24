@@ -42,10 +42,11 @@ describe("crypto", () => {
     const err = caught as DecryptionError;
     expect(err.code).toBe(ErrorCode.DECRYPTION_FAILED);
     expect(err.message).toMatch(/STRATUM_ENCRYPTION_KEY or STRATUM_HKDF_SALT/);
-    expect(err.message).not.toMatch(/Unsupported state/);
+    expect(err.message).not.toMatch(/Unsupported state|bad decrypt/);
     expect(err.message).not.toContain("secret-plaintext");
     // The original error stays available for debugging.
-    expect((err.cause as Error).message).toMatch(/Unsupported state or unable to authenticate data/);
+    // The first text comes from OpenSSL 3, the second from OpenSSL 4.
+    expect((err.cause as Error).message).toMatch(/Unsupported state or unable to authenticate data|Provider routines::bad decrypt/);
   });
 
   it("different plaintexts produce different ciphertexts", () => {

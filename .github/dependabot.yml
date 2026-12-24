@@ -11,7 +11,7 @@ updates:
           - "patch"
     open-pull-requests-limit: 5
     ignore:
-      # Types must match the minimum supported runtime (engines: node >=20).
+      # Types must match the minimum supported runtime (engines: node >=22.12).
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
 

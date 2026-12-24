@@ -4,8 +4,8 @@ import "@testing-library/jest-dom/vitest";
 // unless the process was started with `--localstorage-file`. Vitest's jsdom environment
 // only copies window properties that are not already present on globalThis, so on those
 // Node versions jsdom's real Storage never lands and `localStorage.clear()` throws.
-// Install an in-memory Storage when the ambient global is unusable. This is a no-op on
-// Node 20, where jsdom's own Storage comes through untouched.
+// Install an in-memory Storage when the ambient global is unusable. This is a no-op where
+// jsdom's own Storage comes through untouched.
 function installMemoryStorage(name: "localStorage" | "sessionStorage"): void {
   const entries = new Map<string, string>();
   const storage: Storage = {

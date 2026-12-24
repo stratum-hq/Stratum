@@ -9,7 +9,7 @@ Hono's typed `Context` variable bag and consumed by route handlers.
 
 ## Prerequisites
 
-- Node.js 20+
+- Node.js 22.12 or later
 - PostgreSQL 16+
 
 ## Setup

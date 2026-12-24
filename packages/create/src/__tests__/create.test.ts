@@ -111,7 +111,7 @@ describe("createProject", () => {
     expect(pkg.dependencies["next"]).toBe("^16.4.5");
     expect(pkg.dependencies["react"]).toBe("^19.2.0");
     expect(pkg.dependencies["react-dom"]).toBe("^19.2.0");
-    expect(pkg.engines.node).toBe(">=20.9.0");
+    expect(pkg.engines.node).toBe(">=22.12.0");
   });
 
   it("package.json contains @stratum-hq/lib dependency", () => {
