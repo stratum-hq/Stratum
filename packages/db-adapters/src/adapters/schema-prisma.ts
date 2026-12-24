@@ -3,6 +3,7 @@ import { tenantSchemaName } from "../schema/manager.js";
 import {
   assertClientClass,
   newPrismaClient,
+  withSearchPath,
   type PrismaDriverAdapterClientClass,
   type PrismaDriverAdapterOptions,
 } from "./prisma-driver-adapter.js";
@@ -21,6 +22,9 @@ interface PrismaClientLike {
  * settings, so `search_path` cannot route its queries. Each tenant therefore
  * gets its own Prisma client whose connection settings name the tenant's
  * schema. Clients are cached per tenant slug, least recently used first out.
+ *
+ * Each statement of a tenant client runs with `search_path` set to the tenant's
+ * schema only, so raw SQL uses that schema. See {@link withSearchPath}.
  *
  * Give the Prisma 7 client class and the driver adapter class. The adapter
  * passes the tenant's schema to the driver adapter:
@@ -42,11 +46,10 @@ export class SchemaPrismaAdapter<C extends PrismaClientLike = PrismaClientLike, 
     assertClientClass("SchemaPrismaAdapter", PrismaClient, options);
     const { driverAdapter: DriverAdapter, maxClients = 50 } = options;
     this.maxClients = maxClients;
-    this.createClient = (schemaName) =>
-      newPrismaClient(
-        PrismaClient,
-        new DriverAdapter({ connectionString: baseDatasourceUrl }, { schema: schemaName }),
-      );
+    this.createClient = (schemaName) => {
+      const adapter = new DriverAdapter({ connectionString: baseDatasourceUrl }, { schema: schemaName });
+      return newPrismaClient(PrismaClient, withSearchPath(adapter, schemaName));
+    };
   }
 
   /** Returns a Prisma client bound to the tenant's schema. */

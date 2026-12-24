@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import crypto from "node:crypto";
 import * as log from "../utils/log.js";
+import { detectFramework, printPrismaPage, prismaClientSpecifier, prismaMajor } from "./init.js";
 import { databaseEnvLines, secretEnvLines } from "../utils/env-template.js";
 import { expressProxy, nextjsProxyRoute } from "../utils/proxy-templates.js";
 import { nextjsAppRoot, writeNextjsTenantFile } from "../utils/nextjs-middleware-template.js";
@@ -313,7 +314,7 @@ import { prismaWithTenant } from "@stratum-hq/db-adapters";
 import { getTenantContext } from "@stratum-hq/sdk";
 // The output path of the client generator in prisma/schema.prisma. Change it
 // to yours.
-import { PrismaClient } from "./generated/prisma/client.js";
+import { PrismaClient } from "${prismaClientSpecifier(detectFramework(process.cwd()))}";
 
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -332,8 +333,15 @@ export const tenantPrisma = prismaWithTenant(
 export { prisma, pool };
 `, force);
 
-  log.info("Install: npm install @stratum-hq/db-adapters @stratum-hq/sdk @prisma/client@7 @prisma/adapter-pg@7 pg");
-  log.info("Install: npm install -D prisma@7");
+  // A project on another Prisma major version gets no command that changes Prisma.
+  const major = prismaMajor(process.cwd());
+  if (major === null || major === 7) {
+    log.info("Install: npm install @stratum-hq/db-adapters @stratum-hq/sdk @prisma/client@7 @prisma/adapter-pg@7 pg");
+    log.info("Install: npm install -D prisma@7");
+  } else {
+    log.info("Install: npm install @stratum-hq/db-adapters @stratum-hq/sdk pg");
+    printPrismaPage(major);
+  }
   log.info("Use tenantPrisma instead of prisma for tenant-scoped queries.");
 }
 

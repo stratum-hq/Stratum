@@ -439,11 +439,29 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
   });
 
   it.each([
-    ["options", { options: `-c app.current_tenant_id=${TENANT_A}` }, " in options: app.current_tenant_id"],
+    ["options with app.current_tenant_id", { options: `-c app.current_tenant_id=${TENANT_A}` }, " in options: app.current_tenant_id"],
     ["statement_timeout", { statement_timeout: 5000 }, ": statement_timeout"],
   ])("refuses the startup parameter %s", async (_parameter, config, message) => {
     await expect(
       withPgClient({ connectionString: poolerUrl(APP_ROLE), ...config }, async () => {}),
     ).rejects.toThrow(`unsupported startup parameter${message}`);
+  });
+
+  // PgBouncer restores `search_path` for each client only when the server
+  // reports it, which PostgreSQL does from 18.
+  it("accepts search_path in options, and keeps it for each client on PostgreSQL 18", async (ctx) => {
+    const version = await admin.query<{ v: string }>("SELECT current_setting('server_version_num') AS v");
+    ctx.skip(Number(version.rows[0].v) < 180000);
+    const connect = (schema: string) => ({
+      connectionString: poolerUrl(APP_ROLE),
+      options: `-c search_path=${schema}`,
+    });
+    const path = async (client: pg.Client) => (await client.query("SHOW search_path")).rows[0].search_path;
+    await withPgClient(connect("path_a"), (a) =>
+      withPgClient(connect("path_b"), async (b) => {
+        const seen = [await path(a), await path(b), await path(a), await path(b)];
+        expect(seen).toEqual(["path_a", "path_b", "path_a", "path_b"]);
+      }),
+    );
   });
 });

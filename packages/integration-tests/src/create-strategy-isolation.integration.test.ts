@@ -61,7 +61,9 @@ await a.item.create({ data: { tenantId: A, body: "a-note" } });
 const aSees = (await a.item.findMany()).map((r: any) => r.body).sort();
 const aUpdated = (await a.item.updateMany({ where: { id: bRow.id }, data: { body: "changed-by-a" } })).count;
 const bBody = (await b.item.findUnique({ where: { id: bRow.id } }))?.body ?? null;
-console.log("RESULT " + JSON.stringify({ aSees, aUpdated, bBody }));
+// Raw SQL of an adapter's tenant client names no schema: it reads that tenant's table.
+const aRaw = h.getTenantPrisma && (await a.$queryRaw\`SELECT body FROM items\`).map((r: any) => r.body);
+console.log("RESULT " + JSON.stringify({ aSees, aUpdated, bBody, aRaw }));
 process.exit(0);
 `;
 
@@ -343,6 +345,7 @@ function isolationSuite(strategy: "rls" | "schema" | "database", orm: "prisma" |
         aUpdated: 0,
         bBody: "b-secret",
         ...(orm === "pg" && { appName: APP_NAME }),
+        ...(orm === "prisma" && strategy !== "rls" && { aRaw: ["a-note"] }),
       });
     }, 120_000);
 

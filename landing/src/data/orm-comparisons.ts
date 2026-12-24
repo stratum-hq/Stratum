@@ -63,7 +63,7 @@ export const prisma: ORMComparison = {
   },
   gotchas: [
     "Prisma Migrate and Stratum migrations are independent. Run both during deployment.",
-    "When using schema-per-tenant isolation, Prisma needs a separate client per schema or use $executeRaw to SET search_path.",
+    "When using schema-per-tenant isolation, Prisma needs a separate client for each schema. Use SchemaPrismaAdapter.",
     "Prisma's connection pool and Stratum's pool are separate. Configure both for your connection limit.",
   ],
 };

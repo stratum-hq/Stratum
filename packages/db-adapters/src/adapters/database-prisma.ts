@@ -3,6 +3,7 @@ import { getDatabaseName } from "../database/manager.js";
 import {
   assertClientClass,
   newPrismaClient,
+  withSearchPath,
   type PrismaDriverAdapterClientClass,
   type PrismaDriverAdapterOptions,
 } from "./prisma-driver-adapter.js";
@@ -17,7 +18,9 @@ interface PrismaClientLike {
  * Prisma adapter for DB_PER_TENANT isolation.
  *
  * Creates a Prisma client instance scoped to the tenant's dedicated database
- * by replacing the database name in the connection URL.
+ * by replacing the database name in the connection URL. When the URL has a
+ * `schema` parameter, each statement runs with `search_path` set to that schema
+ * only, so raw SQL uses it.
  *
  * Give the Prisma 7 client class and the driver adapter class. The adapter
  * passes the tenant database URL to the driver adapter:
@@ -43,8 +46,10 @@ export class DatabasePrismaAdapter<C extends PrismaClientLike = PrismaClientLike
     // A driver adapter ignores the `schema` URL parameter and takes the schema
     // as an option.
     const schema = new URL(baseDatasourceUrl).searchParams.get("schema") ?? undefined;
-    this.createClient = (url) =>
-      newPrismaClient(PrismaClient, new DriverAdapter({ connectionString: url }, { schema }));
+    this.createClient = (url) => {
+      const adapter = new DriverAdapter({ connectionString: url }, { schema });
+      return newPrismaClient(PrismaClient, schema ? withSearchPath(adapter, schema) : adapter);
+    };
   }
 
   /**
