@@ -10,7 +10,7 @@ Read the documentation at [docs.stratum-hq.org/packages/nestjs](https://docs.str
 npm install @stratum-hq/nestjs @stratum-hq/sdk @stratum-hq/core
 ```
 
-Peer dependencies: `@nestjs/common >= 10`, `@nestjs/core >= 10`, `reflect-metadata`.
+Peer dependencies: `@nestjs/common` and `@nestjs/core` 11 or 12, `reflect-metadata`.
 
 ## Quick Start
 

@@ -1,0 +1,46 @@
+[
+  {
+    "package": "nestjs",
+    "version": "11.0.0",
+    "peers": ["@nestjs/common", "@nestjs/core"],
+    "with": ["@nestjs/platform-express", "@nestjs/testing"]
+  },
+  {
+    "package": "nestjs",
+    "version": "12",
+    "peers": ["@nestjs/common", "@nestjs/core"],
+    "with": ["@nestjs/platform-express", "@nestjs/testing"]
+  },
+  { "package": "hono", "version": "4.0.0", "peers": ["hono"] },
+  { "package": "hono", "version": "5", "peers": ["hono"] },
+  {
+    "package": "db-adapters",
+    "version": "0.45.2",
+    "peers": ["drizzle-orm"],
+    "database": "postgres",
+    "integration": "drizzle-rls-adapter"
+  },
+  {
+    "package": "db-adapters",
+    "version": "<1.0.0",
+    "peers": ["drizzle-orm"],
+    "database": "postgres",
+    "integration": "drizzle-rls-adapter"
+  },
+  {
+    "package": "db-adapters",
+    "version": "0.6.0",
+    "peers": ["@electric-sql/pglite"],
+    "packages": ["lib"],
+    "integration": "pglite-range"
+  },
+  {
+    "package": "db-adapters",
+    "version": "0.6",
+    "peers": ["@electric-sql/pglite"],
+    "packages": ["lib"],
+    "integration": "pglite-range"
+  },
+  { "package": "mysql", "version": "3.0.1", "peers": ["knex"], "database": "mysql" },
+  { "package": "mysql", "version": "3", "peers": ["knex"], "database": "mysql" }
+]

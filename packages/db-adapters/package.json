@@ -60,7 +60,7 @@
   },
   "peerDependencies": {
     "@electric-sql/pglite": "^0.6.0",
-    "drizzle-orm": ">=0.29.0"
+    "drizzle-orm": ">=0.45.2 <1.0.0"
   },
   "peerDependenciesMeta": {
     "@electric-sql/pglite": {

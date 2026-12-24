@@ -36,11 +36,16 @@ PGlite has no database URL for the CLI. If you use PGlite, follow [PGlite](#pgli
 
 ## Peer versions
 
-2.0 refuses the peer versions that this table lists. Upgrade each one together with the Stratum packages.
+2.0 refuses the peer versions that this table lists. `npm install` reports each version outside the range. Upgrade each one together with the Stratum packages.
 
 | Peer | 1.x range | 2.0 range | Action |
 |---|---|---|---|
+| `@nestjs/common`, `@nestjs/core` | `>=10.0.0` | `^11.0.0 \|\| ^12.0.0` | Upgrade NestJS 10 to 11 or 12. See the [NestJS migration guide](https://docs.nestjs.com/migration-guide). |
+| `drizzle-orm` | `>=0.29.0` | `>=0.45.2 <1.0.0` | Upgrade to 0.45.2 or a later 0.x release. See the [Drizzle releases](https://github.com/drizzle-team/drizzle-orm/releases). |
+| `knex` | `>=3.0.0` | `^3.0.1` | Upgrade Knex 3.0.0 to 3.0.1 or later. See the [Knex changelog](https://github.com/knex/knex/blob/master/CHANGELOG.md). |
 | `@electric-sql/pglite` | `^0.4.2` | `^0.6.0` | A 0.4 data directory does not open in 0.6. Follow [PGlite](#pglite). |
+
+Hono 4 and Hono 5 both work with `@stratum-hq/hono`. Hono 5 and NestJS 12 are ESM only. Before you move to them, read the vendor pages: [Hono](https://github.com/honojs/hono/blob/main/docs/MIGRATION.md), [NestJS](https://docs.nestjs.com/migration-guide).
 
 ## Run the migration
 

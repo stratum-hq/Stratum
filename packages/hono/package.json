@@ -43,12 +43,12 @@
   "peerDependencies": {
     "@stratum-hq/core": "^1.0.0",
     "@stratum-hq/sdk": "^1.2.0",
-    "hono": ">=4.0.0"
+    "hono": "^4.0.0 || ^5.0.0"
   },
   "devDependencies": {
     "@stratum-hq/core": "*",
     "@stratum-hq/sdk": "*",
-    "hono": "^4.13.16",
+    "hono": "^5.0.5",
     "typescript": "^5.4.0",
     "vitest": "^4.1.11"
   },

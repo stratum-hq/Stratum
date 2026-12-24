@@ -1,0 +1,67 @@
+name: Peer ranges
+
+# One job for each row of scripts/peer-rows.json: the lowest version and the
+# highest major version of each peer range. scripts/__tests__/peer-ranges.test.mjs
+# compares the rows with the ranges in each package.json.
+#
+# To add a peer:
+#   1. Add its two rows to scripts/peer-rows.json.
+#   2. Add the package and the peer to TESTED in the test, with the fields
+#      that its tests need. A peer without rows goes to UNTESTED, with a reason.
+#   3. If the peer needs a server that no step below starts, add one step with
+#      `if: matrix.database == '<name>'` and its URL.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rows:
+    name: Read the rows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rows: ${{ steps.read.outputs.rows }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: read
+        run: echo "rows=$(jq -c . scripts/peer-rows.json)" >> "$GITHUB_OUTPUT"
+
+  peer:
+    name: ${{ matrix.package }} with ${{ matrix.peers[0] }} ${{ matrix.version }}
+    needs: rows
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.rows.outputs.rows) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Start PostgreSQL 16
+        if: matrix.database == 'postgres'
+        run: |
+          docker run -d --name postgres -p 5433:5432 -e POSTGRES_USER=stratum_test -e POSTGRES_PASSWORD=stratum_test -e POSTGRES_DB=stratum_test postgres:16-alpine
+          timeout 60 sh -c 'until docker exec postgres pg_isready -q -h 127.0.0.1 -U stratum_test; do sleep 1; done'
+          echo "DATABASE_URL=postgresql://stratum_test:stratum_test@localhost:5433/stratum_test" >> "$GITHUB_ENV"
+      - name: Start MySQL 8.4
+        if: matrix.database == 'mysql'
+        run: |
+          docker run -d --name mysql -p 3306:3306 -e MYSQL_ALLOW_EMPTY_PASSWORD=yes mysql:8.4
+          timeout 120 sh -c 'until docker exec mysql mysqladmin ping -h 127.0.0.1 --silent; do sleep 2; done'
+          echo "MYSQL_URL=mysql://root@localhost:3306" >> "$GITHUB_ENV"
+      - name: Test with the peer version
+        env:
+          PACKAGE: ${{ matrix.package }}
+          VERSION: ${{ matrix.version }}
+        run: node scripts/peer-matrix.mjs "$PACKAGE" "$VERSION"

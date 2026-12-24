@@ -15,7 +15,7 @@
     "@stratum-hq/hono": "latest",
     "@stratum-hq/lib": "latest",
     "@stratum-hq/sdk": "latest",
-    "hono": "^4.13.9",
+    "hono": "^5.0.5",
     "pg": "^8.11.0"
   },
   "devDependencies": {
