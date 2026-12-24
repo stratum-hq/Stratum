@@ -3,7 +3,7 @@ import path from "node:path";
 import pg from "pg";
 import { assertRoleName, setApplyControlRole, setControlRole } from "./migration-sql.js";
 import { MIGRATIONS_1X, SCHEMA_20_MIGRATION } from "./migration-names.js";
-import { assertPreconditions20 } from "./preconditions.js";
+import { assertPreconditions20, assertServerVersion } from "./preconditions.js";
 import { defaultLogger } from "./logger.js";
 import { quoteIdentifier } from "./pinned-query.js";
 
@@ -32,8 +32,12 @@ export interface MigrateOptions {
   applyControlRole?: boolean;
 }
 
-/** Serializes concurrent migrate() calls; held until the transaction ends. */
-const LOCK_SQL = "SELECT pg_catalog.pg_advisory_xact_lock(8675309::pg_catalog.int8)";
+/**
+ * Serializes concurrent migrate() and migrateAllSchemas() transactions; held
+ * until the transaction ends. The preconditions read the policies of every
+ * schema, which a parallel migration would change under them.
+ */
+export const LOCK_SQL = "SELECT pg_catalog.pg_advisory_xact_lock(8675309::pg_catalog.int8)";
 
 /**
  * Throws when the connecting role has BYPASSRLS, so row-level security would
@@ -170,6 +174,7 @@ export async function migrateSchema(
   // pg_catalog is searched first when the path does not name it. No other
   // schema can supply an object to the SQL files.
   await client.query(`SET LOCAL search_path = ${quoted}, pg_temp`);
+  await assertServerVersion(client);
 
   const files = fs.readdirSync(path.resolve(__dirname, "migrations")).filter((f) => f.endsWith(".sql")).sort();
   const record = async (name: string): Promise<void> => {
@@ -199,7 +204,7 @@ export async function migrateSchema(
       for (const name of [...MIGRATIONS_1X, ...files]) await record(name);
       return false;
     }
-    await assertPreconditions20(client, schema);
+    await assertPreconditions20(client, schema, options.controlRole);
   }
 
   const { rows } = await client.query<{ name: string }>(`SELECT name FROM ${table}`);

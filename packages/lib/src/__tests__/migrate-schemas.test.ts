@@ -21,6 +21,9 @@ function createMockClient(schemas: string[] = []) {
       if (typeof sql === "string" && sql.includes("SELECT slug FROM tenants")) {
         return Promise.resolve({ rows: schemas.map((s) => ({ slug: s })) });
       }
+      if (typeof sql === "string" && sql.includes("server_version_num")) {
+        return Promise.resolve({ rows: [{ num: 160000 }] });
+      }
       // Track SET search_path calls
       if (typeof sql === "string" && sql.includes("search_path")) {
         return Promise.resolve({ rows: [] });
