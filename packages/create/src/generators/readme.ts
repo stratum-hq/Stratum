@@ -99,6 +99,17 @@ npx prisma db push
 \`\`\`
 `;
   }
+  if (preset.orm === "drizzle" && preset.database === "postgres") {
+    return `
+### 3b. Create the tables
+
+\`\`\`bash
+npm run db:push
+\`\`\`
+
+The tables are defined in the \`app\` schema in \`src/schema.ts\`, which \`drizzle.config.ts\` points at. \`npm run db:push\` runs \`drizzle-kit push\` as the superuser in \`DATABASE_SUPERUSER_URL\`, then applies \`sql/rls.sql\`, the row-level security policy of each tenant-scoped table. Run \`drizzle-kit push\` only through this script, which the policies need. Add each tenant-scoped table that you add to \`sql/rls.sql\` too. drizzle-kit changes only the \`app\` schema.
+`;
+  }
   if (preset.orm === "drizzle") {
     return `
 ### 3b. Create the tables
@@ -109,7 +120,7 @@ drizzle-kit does not read \`.env\`, so load it first:
 \`\`\`bash
 node --env-file=.env node_modules/drizzle-kit/bin.cjs push
 \`\`\`
-${preset.database === "postgres" ? "\nOn PostgreSQL drizzle-kit connects with `DATABASE_SUPERUSER_URL`, the superuser kept for migrations. It creates each table with the `tenant_isolation` policy that `src/schema.ts` declares for it. The app role still reads and writes the new tables, and because it does not own them, their row-level security policies apply to it.\n" : ""}`;
+`;
   }
   if (preset.database === "postgres") {
     return `

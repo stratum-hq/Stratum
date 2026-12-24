@@ -240,7 +240,7 @@ function getDatabaseScripts(preset: StackPreset): Record<string, string> {
   if (preset.strategy === "schema" || preset.strategy === "database") {
     return { "tenant:provision": "node --env-file=.env scripts/provision-tenant.mjs" };
   }
-  if (preset.orm === "prisma") {
+  if (preset.orm === "prisma" || preset.orm === "drizzle") {
     return { "db:push": "node --env-file=.env scripts/db-push.mjs" };
   }
   return {};
