@@ -9,7 +9,7 @@ import { Aside, Steps } from "@astrojs/starlight/components";
 This page describes the coming 2.0 release. Do not use it on a production database until 2.0 is on npm. The page can change before the release.
 </Aside>
 
-2.0 changes the Stratum tables one time. `migrate()` makes all the changes of one schema in one transaction. If it fails, the schema does not change.
+2.0 changes the Stratum tables one time. `migrate()` makes all the changes of one schema in one transaction. Before the first write, it checks that the schema is ready. If a check or the migration fails, the schema does not change, and the error names what to correct. Do the actions of the error in the printed order, then run `migrate()` again.
 
 ## Before you start
 
@@ -23,7 +23,9 @@ This page describes the coming 2.0 release. Do not use it on a production databa
    npx @stratum-hq/cli@0.12 doctor --target 2.0
    ```
 
-3. Make a backup of the database. 2.0 has no down migration.
+3. Give each 1.11 process an admin login with the option `adminPool`. See [Hardening roles](/guides/hardening-roles/). Such a process continues to work during and after the migration. A process without `adminPool` does not: on the 2.0 schema it cannot create tenants.
+
+4. Make a backup of the database. 2.0 has no down migration.
 
 </Steps>
 
