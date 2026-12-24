@@ -11,7 +11,10 @@ DATABASE_URL=postgres://stratum_app:stratum_dev@localhost:5432/stratum
 # Admin login: a member of the stratum_control role, neither superuser nor
 # BYPASSRLS. Stratum's migrations and cross-tenant work run on it: adminPool
 # in @stratum-hq/lib, DATABASE_ADMIN_URL for the control plane and the CLI.
-DATABASE_ADMIN_URL=postgres://stratum_admin:stratum_dev@localhost:5432/stratum`;
+DATABASE_ADMIN_URL=postgres://stratum_admin:stratum_dev@localhost:5432/stratum
+# For the migrations of your own tables, never for the application: the login
+# that creates them. With \`stratum scaffold docker\`, the bootstrap superuser.
+# DATABASE_SUPERUSER_URL=postgres://stratum:stratum_dev@localhost:5432/stratum`;
 }
 
 /**
