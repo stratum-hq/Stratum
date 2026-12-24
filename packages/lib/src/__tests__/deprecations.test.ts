@@ -56,18 +56,11 @@ describe("allowLegacyKeyHashes", () => {
   });
 });
 
-describe("deleteTenant", () => {
-  it("warns one time for two calls", async () => {
-    const stratum = create();
-    await stratum.deleteTenant("t-1");
-    await stratum.deleteTenant("t-2");
-    expect(codes()).toEqual(["STRATUM_DELETE_TENANT"]);
-  });
-
-  it("has an internal form that deletes, emits tenant.deleted, audits and does not warn", async () => {
+describe("archiveTenantAsDeleted", () => {
+  it("archives, emits tenant.deleted, audits and does not warn", async () => {
     await create().archiveTenantAsDeleted("t-1", AUDIT);
     expect(codes()).toEqual([]);
-    expect(tenantService.deleteTenant).toHaveBeenCalledWith(expect.anything(), "t-1");
+    expect(tenantService.archiveTenant).toHaveBeenCalledWith(expect.anything(), "t-1");
     expect(eventService.emitEvent).toHaveBeenCalledWith(
       expect.anything(), "tenant.deleted", "t-1", { tenant_id: "t-1" },
     );

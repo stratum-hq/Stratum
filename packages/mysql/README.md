@@ -1,6 +1,6 @@
 # @stratum-hq/mysql
 
-MySQL tenant isolation for [Stratum](https://github.com/stratum-hq/Stratum). Three isolation strategies, ORM integrations, and MySQL View utilities.
+MySQL tenant isolation for [Stratum](https://github.com/stratum-hq/Stratum). Three isolation strategies and ORM integrations.
 
 Read the documentation at [docs.stratum-hq.org/packages/mysql](https://docs.stratum-hq.org/packages/mysql/).
 
@@ -170,7 +170,7 @@ The helper also sets `@stratum_tenant_id` on the transaction's connection and cl
 
 ## MySQL Views (not supported)
 
-`createTenantView()` is deprecated and always throws. MySQL does not allow a view to read a session variable (`ER_VIEW_SELECT_VARIABLE`), so a view filtered on `@stratum_tenant_id` cannot be created. Use the shared-table adapter's scoped methods. `setTenantSession()` and `dropTenantView()` work in 1.x, but they are deprecated and 2.0 removes them.
+MySQL does not allow a view to read a session variable (`ER_VIEW_SELECT_VARIABLE`), so a view cannot filter on the tenant of the session. The package has no view helpers. Use the scoped methods of the shared-table adapter.
 
 ## GDPR Compliance
 

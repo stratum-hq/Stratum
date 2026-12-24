@@ -46,9 +46,6 @@ predictable behavior, both for the tenant itself and for its descendants.
 | `archiveTenant` | `active`, `suspended` | `archived` | Soft delete; reversible. |
 | `purgeTenant` | any | _(gone)_ | GDPR Article 17 hard delete; irreversible. |
 
-`deleteTenant` is retained as a deprecated alias of `archiveTenant`: soft
-deleting a tenant is archiving it.
-
 <Aside type="note">
 The state machine is strict, not idempotent. Suspending a tenant that is not
 active, resuming one that is already active, or archiving one that is already
@@ -151,9 +148,8 @@ await stratum.resumeTenant(child.id); // ok
 ## Webhook events
 
 Each lifecycle transition emits an event you can subscribe a webhook to:
-`tenant.activated`, `tenant.suspended`, `tenant.resumed`, and `tenant.archived`
-(plus `tenant.deleted` from the `deleteTenant` alias). See
-[Webhooks](/guides/webhooks/).
+`tenant.activated`, `tenant.suspended`, `tenant.resumed`, and `tenant.archived`.
+The endpoint `DELETE /api/v1/tenants/:id` archives the tenant and emits
+`tenant.deleted`, not `tenant.archived`. See [Webhooks](/guides/webhooks/).
 
 A purge emits no webhook event. The purge erases the event log of the tenant with the tenant itself.
-`tenant.purged` is deprecated: `purgeTenant` never emits it, and the next major version removes it.

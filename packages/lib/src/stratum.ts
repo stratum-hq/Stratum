@@ -73,7 +73,7 @@ import type {
   UsageAggregate,
   UsageAggregateQuery,
 } from "@stratum-hq/core";
-import { StratumError, TenantEvent, warnDeprecated } from "@stratum-hq/core";
+import { StratumError, TenantEvent } from "@stratum-hq/core";
 import { assertRoleSubjectToRls, migrate } from "./migrate.js";
 import { assertRoleName } from "./migration-sql.js";
 import {
@@ -317,20 +317,6 @@ export class Stratum {
     });
   }
   /**
-   * Archive a tenant.
-   *
-   * @deprecated Removed in 2.0. Use {@link archiveTenant} for a soft delete, or
-   * {@link purgeTenant} for a permanent removal.
-   */
-  async deleteTenant(id: string, audit?: AuditContext): Promise<void> {
-    warnDeprecated(
-      "STRATUM_DELETE_TENANT",
-      "deleteTenant is deprecated and will be removed in 2.0. Use archiveTenant for a soft delete, " +
-        "or purgeTenant for a permanent removal.",
-    );
-    return this.archiveTenantAsDeleted(id, audit);
-  }
-  /**
    * Archives a tenant with the event and the audit action `tenant.deleted`.
    * Only the control plane calls it, for `DELETE /api/v1/tenants/:id`.
    *
@@ -338,7 +324,7 @@ export class Stratum {
    */
   async archiveTenantAsDeleted(id: string, audit?: AuditContext): Promise<void> {
     return traced("tenant.delete", { tenant_id: id }, async (span) => {
-      await tenantService.deleteTenant(this.pool, id);
+      await tenantService.archiveTenant(this.pool, id);
       this.emitEvent(TenantEvent.TENANT_DELETED, id, { tenant_id: id }, span);
       if (audit) {
         await auditService.createAuditEntry(
@@ -416,8 +402,7 @@ export class Stratum {
   /**
    * Archive a tenant: a reversible soft delete. Accepts an active or suspended
    * tenant; rejects if already archived or it has active children. Reverse with
-   * {@link resumeTenant}. This is the canonical name for what {@link deleteTenant}
-   * does.
+   * {@link resumeTenant}.
    */
   async archiveTenant(id: string, audit?: AuditContext): Promise<TenantNode> {
     return traced("tenant.archive", { tenant_id: id }, async (span) => {

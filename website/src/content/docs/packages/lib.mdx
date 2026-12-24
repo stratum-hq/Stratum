@@ -144,7 +144,6 @@ stratum.getTenant(id, includeArchived?): Promise<TenantNode>
 stratum.getTenantBySlug(slug, includeArchived?): Promise<TenantNode>
 stratum.listTenants(pagination): Promise<PaginatedResult<TenantNode>>
 stratum.updateTenant(id, patch, audit?): Promise<TenantNode>
-stratum.deleteTenant(id, audit?): Promise<void>
 stratum.moveTenant(id, newParentId, audit?): Promise<TenantNode>
 stratum.getAncestors(id): Promise<TenantNode[]>
 stratum.getRoot(id): Promise<TenantNode>
@@ -172,11 +171,10 @@ stratum.activateTenant(id, audit?): Promise<TenantNode>
 ```
 
 - `suspendTenant`: a reversible block on access. Rejects if the tenant is not active or has active children (suspend leaf-first). Reverse with `resumeTenant`.
-- `archiveTenant`: a reversible soft delete. Accepts an active or suspended tenant; rejects if already archived or it has active children. Reverse with `resumeTenant`. This is the canonical name for what `deleteTenant` does.
+- `archiveTenant`: a reversible soft delete. Accepts an active or suspended tenant; rejects if already archived or it has active children. Reverse with `resumeTenant`.
 - `resumeTenant`: returns a suspended or archived tenant to active. Rejects if the tenant is already active or its parent is not active (resume top-down).
 - `activateTenant`: moves a `pending` tenant, created with its own schema or database, to active once its storage exists.
 - The control plane has a route only for archiving (`DELETE /api/v1/tenants/:id`). It has no route to suspend, resume or activate a tenant, so call these methods from the library. (`POST /api/v1/tenants` activates a tenant itself once it has provisioned the storage.)
-- `deleteTenant(id, audit?)` is retained as a **deprecated alias of `archiveTenant`**; prefer `archiveTenant`.
 
 See the [tenant lifecycle guide](/guides/tenant-lifecycle/) for the full state machine and descendant rules.
 

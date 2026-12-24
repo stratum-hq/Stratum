@@ -3,9 +3,8 @@ import knexFactory, { type Knex } from "knex";
 import { getTestPool, cleanupTestPool } from "./setup.js";
 import { MysqlSharedAdapter } from "../../adapters/shared.js";
 import { MysqlTableAdapter } from "../../adapters/table.js";
-import { createTenantView } from "../../views/manager.js";
 import { withTenantScope, type KnexLike } from "../../integrations/knex.js";
-import { createPool, type Pool } from "mysql2/promise";
+import type { Pool } from "mysql2/promise";
 import type { MysqlPoolLike } from "../../types.js";
 
 const MYSQL_URL = process.env.MYSQL_URL || "mysql://root@localhost:3306";
@@ -253,22 +252,5 @@ describe("table-per-tenant purge", () => {
     const [tables] = await pool.query(`SHOW TABLES FROM \`${TABLE_DB}\``);
     const names = (tables as Array<Record<string, string>>).map((r) => Object.values(r)[0]);
     expect(names).toEqual(["orders_corp_acme"]);
-  });
-});
-
-describe("createTenantView", () => {
-  it("fails with an explanatory error instead of a server error", async () => {
-    await pool.query(`CREATE DATABASE IF NOT EXISTS \`${SHARED_DB}\``);
-    await pool.query(
-      `CREATE TABLE IF NOT EXISTS \`${SHARED_DB}\`.\`users\` (id INT PRIMARY KEY, tenant_id VARCHAR(255))`,
-    );
-    const dbPool = createPool(`${MYSQL_URL}/${SHARED_DB}`);
-    try {
-      await expect(
-        createTenantView(dbPool as unknown as MysqlPoolLike, "users"),
-      ).rejects.toThrow(/not supported/i);
-    } finally {
-      await dbPool.end();
-    }
   });
 });

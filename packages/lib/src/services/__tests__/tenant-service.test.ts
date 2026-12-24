@@ -328,9 +328,9 @@ describe("moveTenant", () => {
 });
 
 // ---------------------------------------------------------------------------
-// deleteTenant (soft delete)
+// archiveTenant (soft delete)
 // ---------------------------------------------------------------------------
-describe("deleteTenant", () => {
+describe("archiveTenant", () => {
   it("soft deletes a tenant with no active children", async () => {
     const pool = makeMockPool();
     const mockQuery = vi.fn();
@@ -346,8 +346,8 @@ describe("deleteTenant", () => {
     mockQuery.mockResolvedValueOnce({ rows: [tenant] });
     // Query 3: COUNT children
     mockQuery.mockResolvedValueOnce({ rows: [{ count: "0" }] });
-    // Query 4: UPDATE to archived (RETURNING *; deleteTenant now delegates to
-    // archiveTenant, which reads the updated row back)
+    // Query 4: UPDATE to archived (RETURNING *; archiveTenant reads the
+    // updated row back)
     mockQuery.mockResolvedValueOnce({ rows: [{ ...tenant, status: "archived" }], rowCount: 1 });
 
     vi.mocked(poolHelpers.withTransaction).mockImplementation(async (_pool, fn) => {
@@ -355,7 +355,7 @@ describe("deleteTenant", () => {
       return fn(client);
     });
 
-    await expect(tenantService.deleteTenant(pool, "delete-me")).resolves.toBeUndefined();
+    await expect(tenantService.archiveTenant(pool, "delete-me")).resolves.toMatchObject({ status: "archived" });
 
     // Verify the UPDATE sets status to 'archived'
     const updateCall = mockQuery.mock.calls[3];
@@ -379,7 +379,7 @@ describe("deleteTenant", () => {
     });
 
     await expect(
-      tenantService.deleteTenant(pool, "parent-with-kids"),
+      tenantService.archiveTenant(pool, "parent-with-kids"),
     ).rejects.toThrow(TenantHasChildrenError);
   });
 
@@ -395,7 +395,7 @@ describe("deleteTenant", () => {
       return fn(client);
     });
 
-    await expect(tenantService.deleteTenant(pool, "nonexistent")).rejects.toThrow(
+    await expect(tenantService.archiveTenant(pool, "nonexistent")).rejects.toThrow(
       TenantNotFoundError,
     );
   });
@@ -605,7 +605,7 @@ describe("getDescendants", () => {
 
     await tenantService.getDescendants(pool, "parent-id");
 
-    // The subtree query (3rd call) filters to active rows only. deleteTenant
+    // The subtree query (3rd call) filters to active rows only. archiveTenant
     // sets status='archived' alongside deleted_at, so this one predicate drops
     // both archived and soft-deleted descendants, matching getChildren.
     const subtreeSql = mockQuery.mock.calls[2][0] as string;

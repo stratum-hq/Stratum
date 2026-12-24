@@ -53,7 +53,7 @@ async function tenantOperations(stratum: Stratum, prefix: string): Promise<void>
   expect((await stratum.getDescendants(other.id)).map((t) => t.id).sort()).toEqual([child.id, leaf.id].sort());
   expect((await stratum.listTenants({ limit: 100 })).data.map((t) => t.id)).toContain(leaf.id);
 
-  await stratum.deleteTenant(leaf.id);
+  await stratum.archiveTenant(leaf.id);
   expect((await stratum.getDescendants(other.id)).map((t) => t.id)).toEqual([child.id]);
 }
 

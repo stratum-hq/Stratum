@@ -1,5 +1,4 @@
 import {
-  warnDeprecated,
   DEFAULT_CACHE_TTL_MS,
   ErrorCode,
   ForbiddenError,
@@ -283,27 +282,6 @@ export class StratumClient {
   }
 
   async archiveTenant(tenantId: string): Promise<void> {
-    await this.fetch<void>(`/api/v1/tenants/${pathSegment(tenantId)}`, {
-      method: "DELETE",
-    });
-    this.cache.invalidate(cacheKey(tenantId));
-  }
-
-  /**
-   * Archive the tenant. This is a soft delete, and it is identical to `archiveTenant`.
-   *
-   * The tenant row and its data stay in the database, and the archive is reversible.
-   * To remove the tenant data permanently, call `purgeTenant`.
-   *
-   * @deprecated The name suggests that the data is removed. Use `archiveTenant` for
-   * a soft delete, or `purgeTenant` for an irreversible hard delete.
-   */
-  async deleteTenant(tenantId: string): Promise<void> {
-    warnDeprecated(
-      "STRATUM_DELETE_TENANT",
-      "deleteTenant is deprecated and will be removed in 2.0. Use archiveTenant for a soft delete, " +
-        "or purgeTenant for a permanent removal.",
-    );
     await this.fetch<void>(`/api/v1/tenants/${pathSegment(tenantId)}`, {
       method: "DELETE",
     });
