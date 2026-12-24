@@ -78,6 +78,9 @@ services:
       DATABASE_URL: postgres://stratum_app:stratum_dev@db:5432/stratum
       # The seed inserts the bootstrap API key as the admin login.
       DATABASE_ADMIN_URL: postgres://stratum_admin:stratum_dev@db:5432/stratum
+      # The demo's own table is created as the superuser: the application
+      # login creates no table.
+      DATABASE_SUPERUSER_URL: postgres://stratum:stratum_dev@db:5432/stratum
       CONTROL_PLANE_URL: http://control-plane:3001/api/v1
       DEMO_KEY_FILE: /demo-shared/api-key
     volumes:

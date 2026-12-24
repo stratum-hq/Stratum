@@ -112,7 +112,7 @@ Not workspace packages, but present at the repo root: `website/` (Starlight docs
 ```bash
 npm install          # or npm ci
 npm run build        # turbo build, 15 tasks
-npm test             # turbo test test:root, unit tests only, no database needed
+npm test             # turbo build, then turbo test test:root, unit tests only, no database needed
 npm run lint         # turbo lint lint:root, which is ESLint per package plus the root, 17 tasks
 npm run typecheck    # turbo typecheck, tsc --noEmit per package
 npm run verify       # lint + typecheck + test + build; the pre-push hook runs this

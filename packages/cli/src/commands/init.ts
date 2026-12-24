@@ -263,6 +263,7 @@ export async function init(flags: Record<string, string | boolean>): Promise<voi
   log.info(`2. Set up your database:`);
   log.dim(`   stratum health`);
   log.dim(`   stratum migrate --scan`);
+  log.dim(`   To change a table with \`stratum migrate <table>\`, pass the login that owns it as --database-url.`);
   console.log();
   let step = 3;
   // The generated lib/stratum.ts imports the library, which a Next.js bundle

@@ -319,6 +319,8 @@ async function lostConnections(url, a) {
   }
   done = true;
   await terminate;
+  // The pool needs a moment to remove a connection that ended while it was idle.
+  await sleep(500);
   const [row] = await db.$queryRaw\`SELECT current_schema() AS schema\`;
   await adapter.disconnectAll();
   await admin.end();

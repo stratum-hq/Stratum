@@ -182,6 +182,21 @@ describe("scaffold", () => {
     expect(compose).toMatch(/STRATUM_API_KEY_HMAC_SECRET:\s*\n/);
   });
 
+  it("docker template lets the superuser, not the application login, create the application's tables", async () => {
+    await scaffold(["docker"], { out: tmpDir });
+    const sql = read("stratum-init-db.sql");
+    expect(sql).toContain(
+      "ALTER DEFAULT PRIVILEGES FOR ROLE stratum IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO stratum_app;",
+    );
+    expect(sql).toContain(
+      "ALTER DEFAULT PRIVILEGES FOR ROLE stratum IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO stratum_app;",
+    );
+    expect(sql).not.toMatch(/CREATE SCHEMA/);
+    expect(read("docker-compose.stratum.yml")).toContain(
+      "DATABASE_SUPERUSER_URL=postgres://stratum:stratum_dev@localhost:5432/stratum",
+    );
+  });
+
   it("docker template runs the same statements as the repository's docker/init-db.sql", async () => {
     await scaffold(["docker"], { out: tmpDir });
     const statements = (sql: string) =>

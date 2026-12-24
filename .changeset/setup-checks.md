@@ -18,6 +18,8 @@ the control plane use one definition of a safe application login.
   - writes no Stratum table or column, reads no credential table or column,
     and has no `TRIGGER` privilege on a Stratum table.
 - The definition applies with and without the control role on the tables.
+- When a `role` setting makes a connection run as another role than its login,
+  `stratum doctor` and `stratum health` check both.
 - Outside development and test, the control plane does not start with an unsafe
   application login. Before you upgrade the control plane, run
   `stratum db roles --apply` to set the grants of the application login, then

@@ -6,7 +6,7 @@
   ],
   "scripts": {
     "build": "turbo build",
-    "test": "turbo test test:root",
+    "test": "turbo build && turbo test test:root",
     "test:root": "vitest run --dir scripts",
     "typecheck": "turbo typecheck",
     "lint": "turbo lint lint:root",
@@ -16,6 +16,7 @@
     "lint:deps": "node scripts/check-deps.mjs",
     "lint:deps:write": "node scripts/check-deps.mjs --write",
     "lint:links": "node scripts/check-site-links.mjs",
+    "exports:write": "turbo build && node scripts/public-exports.mjs --write",
     "verify": "npm run lint && npm run typecheck && npm test && npm run build",
     "prepare": "git rev-parse --git-dir > /dev/null 2>&1 && git config core.hooksPath .githooks || true",
     "clean": "turbo clean",

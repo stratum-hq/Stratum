@@ -178,6 +178,24 @@ describe("a new database", () => {
     }
   });
 
+  it("gives a role without a grant no privilege on a table or a column", async () => {
+    const database = await newDatabase("outsider");
+    const db = await connect(database);
+    try {
+      const { rows } = await db.query<{ name: string; granted: boolean }>(
+        `SELECT c.relname AS name,
+                has_any_column_privilege($1, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+                  OR has_table_privilege($1, c.oid, 'DELETE, TRUNCATE, TRIGGER') AS granted
+           FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' ORDER BY 1`,
+        [OUTSIDER],
+      );
+      expect(rows.map((row) => row.name)).toEqual(expect.arrayContaining(["api_keys", "webhooks", "regions", "tenant_domains"]));
+      expect(rows.filter((row) => row.granted)).toEqual([]);
+    } finally {
+      await db.end();
+    }
+  });
+
   it("takes two parallel migrate() calls", async () => {
     const database = await createDatabase("parallel");
     await withPool(database, async (first) => {

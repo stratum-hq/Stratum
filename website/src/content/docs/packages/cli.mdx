@@ -92,7 +92,9 @@ Checks:
   - it does not have the rights of `pg_read_server_files`, `pg_write_server_files` or `pg_execute_server_program`;
   - it is not a member of the control role, and is not the admin login;
   - it owns no Stratum object and not the Stratum schema, and cannot create objects in that schema;
-  - it writes no Stratum table or column, reads no credential table or column, and has no `TRIGGER` privilege on a Stratum table
+  - it writes no Stratum table or column, reads no credential table or column, and has no `TRIGGER` privilege on a Stratum table.
+
+  A `role` setting can make a connection run as another role than its login. `doctor` and `health` then check both, and name the one with the problem
 - Owner rights: views and functions that run with the rights of their owner (a warning, see [Owner rights](#owner-rights))
 - Admin role: the login of `--admin-database-url` can act as the control plane
 - Stratum policies: how RLS and the policies of the Stratum tables differ from the canonical set of `@stratum-hq/lib` (`stratum db roles --apply` restores it)
@@ -240,6 +242,8 @@ stratum migrate --all
 stratum migrate orders --tenant <tenant-uuid>
 ```
 
+Run `migrate` as the login that owns your tables: `--database-url "$DATABASE_SUPERUSER_URL"` in the setups that Stratum generates. The application login of these setups owns no table, so PostgreSQL refuses its change.
+
 For each table, migration:
 
 1. Adds `tenant_id UUID NOT NULL` column
@@ -248,7 +252,7 @@ For each table, migration:
 4. Creates index on `tenant_id`
 5. Adds foreign key to `tenants` table (if it exists)
 
-The foreign key needs the `REFERENCES` privilege on `tenants`. The role model does not give it to the application login, so after `stratum db roles` the migration stops, changes nothing, and names the grant (`GRANT REFERENCES (id) ON tenants TO <login>`). Granting it is opt-in: run it yourself, or `stratum db roles --apply --grant-references`.
+The foreign key needs the `REFERENCES` privilege on `tenants`. A superuser has it. For another login, the migration stops, changes nothing, and names the grant (`GRANT REFERENCES (id) ON tenants TO <login>`). See [Your own tables](/guides/hardening-roles/#your-own-tables).
 
 If the table already has rows, each row needs a tenant. Give that tenant with `--tenant <uuid>`, and the migration assigns every existing row to it. The tenant must exist in the `tenants` table; the command looks it up on the admin login. Without `--tenant`, the migration stops and changes nothing. With `--all`, the same `--tenant` applies to every table that has rows.
 
@@ -359,7 +363,10 @@ Generates:
 - `stratum-init-db.sql`: runs once, as the bootstrap superuser, when the database volume is created. It runs the same statements as `docker/init-db.sql` in the Stratum repository: it creates the roles of [the role model](/guides/hardening-roles/):
   - `stratum_control`: the NOLOGIN control role.
   - `stratum_admin`: the admin login, a member of `stratum_control`, neither superuser nor `BYPASSRLS`. It runs the migrations and owns the Stratum tables.
-  - `stratum_app`: the application login, without `BYPASSRLS`, with no privilege on the Stratum tables. It can create its own tables.
+  - `stratum_app`: the application login, without `BYPASSRLS`, with no privilege on the Stratum tables. It creates no table.
+  - `stratum`, the bootstrap superuser: it creates and owns your application's tables. Run your migrations with `DATABASE_SUPERUSER_URL=postgres://stratum:stratum_dev@localhost:5432/stratum`. `stratum_app` gets `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the tables that `stratum` creates in `public`, so give each tenant table a row-level security policy.
+
+The SQL runs only when the database volume is created. An existing volume does not change: start with a new volume.
 
 Once the control plane has migrated, give the application login read access to the read list:
 
@@ -376,6 +383,7 @@ Generates:
 
 - `.env.stratum`: all Stratum environment variables with defaults and descriptions:
   - `DATABASE_URL`, the application login, and `DATABASE_ADMIN_URL`, the admin login of the role model
+  - a commented `DATABASE_SUPERUSER_URL`, the login that creates your application's tables
   - `JWT_SECRET`, `STRATUM_ENCRYPTION_KEY`, `STRATUM_HKDF_SALT` and `STRATUM_API_KEY_HMAC_SECRET`, each with a new random value
   - the control plane URL and API key for `@stratum-hq/sdk`, and optional tuning
 

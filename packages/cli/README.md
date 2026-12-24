@@ -31,7 +31,7 @@ Checks connectivity, PostgreSQL version, the Stratum schema, the isolation and r
 
 ### `stratum doctor`
 
-Deep diagnostic of a database that runs Stratum: RLS and policies, the role model (control role applied, application login limited, admin login), indexes, orphaned tenants, parent cycles, stale and expired keys, encryption key, tree depth. It needs the admin login: pass `--admin-database-url` or set `DATABASE_ADMIN_URL`. `--depth-warning <n>` sets the tree depth above which it warns (default: `STRATUM_DOCTOR_DEPTH_WARNING`, else 20). Exits with code 1 without the admin login, and when a check fails, for example when the application login is not safe (the same definition as `enforceRls` of `@stratum-hq/lib`); warnings keep exit code 0. `doctor` warns when the PostgreSQL server is older than 16.16, 17.12, 18.7 or 19.0 (for its major version), because it then misses a fix for row-level security. The warning does not change the exit code.
+Deep diagnostic of a database that runs Stratum: RLS and policies, the role model (control role applied, application login limited, admin login), indexes, orphaned tenants, parent cycles, stale and expired keys, encryption key, tree depth. It needs the admin login: pass `--admin-database-url` or set `DATABASE_ADMIN_URL`. `--depth-warning <n>` sets the tree depth above which it warns (default: `STRATUM_DOCTOR_DEPTH_WARNING`, else 20). Exits with code 1 without the admin login, and when a check fails, for example when the application login is not safe (the same definition as `enforceRls` of `@stratum-hq/lib`); warnings keep exit code 0. When a `role` setting makes a connection run as another role than its login, `doctor` and `health` check both. `doctor` warns when the PostgreSQL server is older than 16.16, 17.12, 18.7 or 19.0 (for its major version), because it then misses a fix for row-level security. The warning does not change the exit code.
 
 This release does not check a 1.x database. Before you upgrade to 2.0, run `npx @stratum-hq/cli@0.12 doctor --target 2.0`. See the [CLI reference](https://docs.stratum-hq.org/packages/cli/#the-upgrade-from-1x-to-20).
 
@@ -57,6 +57,8 @@ stratum migrate orders      # migrate a single table
 stratum migrate --all       # migrate all unmigrated tables interactively
 stratum migrate orders --tenant <tenant-uuid>   # assign existing rows to one tenant
 ```
+
+Run `migrate` as the login that owns your tables: `--database-url "$DATABASE_SUPERUSER_URL"` in the setups that Stratum generates. The application login of these setups owns no table, so PostgreSQL refuses its change.
 
 Each migration adds a `tenant_id UUID NOT NULL` column, enables `FORCE ROW LEVEL SECURITY`, creates a `tenant_isolation` policy, and indexes `tenant_id`. When a `tenants` table exists, the migration also adds a foreign key from `tenant_id` to `tenants(id)`, which needs the `REFERENCES` privilege on `tenants`; the command names the grant when it is missing.
 
@@ -111,7 +113,7 @@ stratum scaffold env       # .env template with all variables
 
 For Next.js, `init` and `scaffold nextjs` read the Next.js version from `node_modules/next`, else from `package.json`. Next.js 16 and later get `proxy.ts`. Next.js 15 gets `middleware.ts`. When the version is unknown, they write `middleware.ts`, which Next.js 15 and 16 both run. They never write one of the two files next to the other, because Next.js 16 refuses a project that has both.
 
-`scaffold docker` writes a compose file and `stratum-init-db.sql`, which sets up the role model: the NOLOGIN `stratum_control` role, the admin login `stratum_admin` (a member of it, neither superuser nor `BYPASSRLS`), and the application login `stratum_app`, with no privilege on the Stratum tables until `stratum db roles --apply` grants the read list.
+`scaffold docker` writes a compose file and `stratum-init-db.sql`, which sets up the role model: the NOLOGIN `stratum_control` role, the admin login `stratum_admin` (a member of it, neither superuser nor `BYPASSRLS`), and the application login `stratum_app`, with no privilege on the Stratum tables until `stratum db roles --apply` grants the read list. `stratum_app` creates no table. Run the migrations of your own tables as the bootstrap superuser (`DATABASE_SUPERUSER_URL=postgres://stratum:stratum_dev@localhost:5432/stratum`): `stratum_app` gets `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the tables that it creates in `public`. An existing database volume does not change: start with a new volume.
 
 `scaffold env` (and `init`) write `.env.stratum` with `DATABASE_URL`, `DATABASE_ADMIN_URL`, and new random values for `JWT_SECRET`, `STRATUM_ENCRYPTION_KEY`, `STRATUM_HKDF_SALT` and `STRATUM_API_KEY_HMAC_SECRET`. The values are for development: generate new ones for each environment, keep them in a secret manager, and keep them stable once data exists.
 
