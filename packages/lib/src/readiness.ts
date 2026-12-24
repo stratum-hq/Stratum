@@ -7,8 +7,8 @@
  * `schema` is a schema name without quotes.
  */
 import type pg from "pg";
-import { integrityChecksPlpgsql } from "./role-model.js";
-import { quoteIdentifier } from "./pinned-query.js";
+import { INTEGRITY_LISTS, integrityChecksPlpgsql, type IntegrityLists } from "./role-model.js";
+import { quoteIdentifier, withPinnedSearchPath } from "./pinned-query.js";
 import {
   CONTROL_ROLE_FUNCTIONS_1X,
   FUNCTION_BODY_MD5_1X,
@@ -64,7 +64,16 @@ export async function stratumSchemas(db: pg.ClientBase): Promise<string[]> {
  * Return the objects of `schema` that the Stratum migrations did not put
  * there, as the integrity check of `db roles` finds them.
  */
-export async function integrityProblems(db: pg.ClientBase, schema: string): Promise<string[]> {
+export async function integrityProblems(
+  db: pg.ClientBase,
+  schema: string,
+  lists: IntegrityLists = {
+    tables: TABLES_1X,
+    functions: FUNCTIONS_1X,
+    bodyMd5: FUNCTION_BODY_MD5_1X,
+    supersededBodyMd5: SUPERSEDED_FUNCTION_BODY_MD5_1X,
+  },
+): Promise<string[]> {
   // A DO block takes no parameter and returns no row, so settings carry both.
   await db.query("SELECT set_config('stratum.integrity_schema', $1, true)", [schema]);
   await db.query(`DO $integrity$
@@ -75,16 +84,24 @@ DECLARE
   v_problems text[];
   r record;
 BEGIN
-${integrityChecksPlpgsql({
-  tables: TABLES_1X,
-  functions: FUNCTIONS_1X,
-  bodyMd5: FUNCTION_BODY_MD5_1X,
-  supersededBodyMd5: SUPERSEDED_FUNCTION_BODY_MD5_1X,
-})}
+${integrityChecksPlpgsql(lists)}
   PERFORM set_config('stratum.integrity_findings', array_to_json(v_problems)::text, true);
 END $integrity$`);
   const res = await db.query<{ findings: string }>("SELECT current_setting('stratum.integrity_findings') AS findings");
   return JSON.parse(res.rows[0].findings) as string[];
+}
+
+/**
+ * Return the objects on the Stratum tables of a 2.0 schema that the Stratum
+ * migrations did not put there: the integrity check of `stratum db roles`,
+ * which this runs without a change to the database.
+ *
+ * @param pool - A pool of any login that can read the catalog.
+ * @param schema - The schema of the Stratum tables, without quotes.
+ * @returns One line for each object. Empty when there is none.
+ */
+export function schemaIntegrityProblems(pool: pg.Pool, schema: string): Promise<string[]> {
+  return withPinnedSearchPath(pool, (client) => integrityProblems(client, schema, INTEGRITY_LISTS));
 }
 
 /**

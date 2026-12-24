@@ -12,7 +12,17 @@
  */
 
 import { pinnedQuery } from "@stratum-hq/lib";
-import { connectDb, findStratumSchema, controlRoleFlag, quoteIdent, scanTables, type TableInfo } from "../utils/db.js";
+import {
+  connectDb,
+  findStratumSchema,
+  controlRoleFlag,
+  quoteIdent,
+  scanTables,
+  has1xSchema,
+  checkedSchemas,
+  SCHEMA_1X_MESSAGE,
+  type TableInfo,
+} from "../utils/db.js";
 import * as log from "../utils/log.js";
 
 interface ScanResult {
@@ -73,6 +83,12 @@ function tablesNeedingWork(result: ScanResult): TableInfo[] {
   ];
 }
 
+/** The table as SQL names it: with its schema outside public. */
+function sqlName(table: TableInfo): string {
+  const name = quoteIdent(table.relname);
+  return table.schema_name === "public" ? name : `${quoteIdent(table.schema_name)}.${name}`;
+}
+
 function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean, stratumSchema: string): string {
   const lines: string[] = [
     "-- Stratum Migration Scanner (auto-generated)",
@@ -91,7 +107,7 @@ function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean, stra
     const tenants = stratumSchema === "public" ? "tenants" : `${quoteIdent(stratumSchema)}.tenants`;
     const reference = hasTenantsTable ? ` REFERENCES ${tenants}(id)` : "";
     for (const table of result.needsTenantId) {
-      lines.push(`ALTER TABLE ${quoteIdent(table.table_name)} ADD COLUMN tenant_id UUID${reference};`);
+      lines.push(`ALTER TABLE ${sqlName(table)} ADD COLUMN tenant_id UUID${reference};`);
     }
     lines.push("");
   }
@@ -101,7 +117,7 @@ function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean, stra
   if (tablesNeedingRLS.length > 0) {
     lines.push("-- Step 2: Enable Row-Level Security");
     for (const table of tablesNeedingRLS) {
-      lines.push(`ALTER TABLE ${quoteIdent(table.table_name)} ENABLE ROW LEVEL SECURITY;`);
+      lines.push(`ALTER TABLE ${sqlName(table)} ENABLE ROW LEVEL SECURITY;`);
     }
     lines.push("");
   }
@@ -111,7 +127,7 @@ function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean, stra
   if (tablesNeedingForce.length > 0) {
     lines.push("-- Step 2b: Force Row-Level Security (applies policies to the table owner)");
     for (const table of tablesNeedingForce) {
-      lines.push(`ALTER TABLE ${quoteIdent(table.table_name)} FORCE ROW LEVEL SECURITY;`);
+      lines.push(`ALTER TABLE ${sqlName(table)} FORCE ROW LEVEL SECURITY;`);
     }
     lines.push("");
   }
@@ -126,7 +142,7 @@ function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean, stra
     lines.push("-- Step 3: Create tenant isolation policies");
     for (const table of tablesNeedingPolicy) {
       lines.push(
-        `CREATE POLICY tenant_isolation ON ${quoteIdent(table.table_name)}` +
+        `CREATE POLICY tenant_isolation ON ${sqlName(table)}` +
         `  USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);`,
       );
     }
@@ -138,7 +154,7 @@ function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean, stra
     lines.push("-- Step 4: Add indexes for tenant_id lookups");
     for (const table of result.needsTenantId) {
       lines.push(
-        `CREATE INDEX ${quoteIdent(`idx_${table.table_name}_tenant`)} ON ${quoteIdent(table.table_name)}(tenant_id);`,
+        `CREATE INDEX ${quoteIdent(`idx_${table.relname}_tenant`)} ON ${sqlName(table)}(tenant_id);`,
       );
     }
     lines.push("");
@@ -186,8 +202,13 @@ export async function scan(
   const pool = await connectDb(flags);
 
   try {
+    if (await has1xSchema(pool)) {
+      log.fail(SCHEMA_1X_MESSAGE);
+      process.exit(1);
+    }
     const stratumSchema = (await findStratumSchema(pool, flags)) ?? "public";
-    const tables = await scanTables(pool, controlRole, undefined, stratumSchema);
+    const schemas = await checkedSchemas(pool, stratumSchema);
+    const tables = await scanTables(pool, controlRole, undefined, stratumSchema, schemas);
     const result = analyzeTables(tables, exclude);
 
     const totalTables = tables.length - result.skipped.length;
@@ -200,7 +221,7 @@ export async function scan(
       result.needsForce.length;
 
     // Report
-    log.info(`Found ${totalTables} tables in public schema.\n`);
+    log.info(`Found ${totalTables} tables. Checked schemas: ${schemas.join(", ")}.\n`);
 
     if (result.alreadyIsolated.length > 0) {
       log.success(`  ${isolated} already isolated:`);

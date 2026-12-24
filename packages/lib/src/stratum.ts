@@ -116,11 +116,11 @@ export interface StratumOptions {
   /** Run migrations automatically on initialize(). Defaults to false. */
   autoMigrate?: boolean;
   /**
-   * When true, initialize() (and migrations) hard-fail if the PG role has
-   * BYPASSRLS. Checked on every initialize, whether or not a migration runs.
-   * initialize() also fails when the login of pool does not fit the role
-   * model, including when it can create objects in the schema of the Stratum
-   * tables. Use in production.
+   * When true, initialize() throws when the login of pool is not a safe
+   * application login: for example a superuser, a login with BYPASSRLS, or a
+   * login that writes a Stratum table. Checked on every initialize, whether or
+   * not a migration runs. It does not compare the Stratum policies;
+   * `stratum doctor` and `stratum health` do. Use in production.
    */
   enforceRls?: boolean;
 }

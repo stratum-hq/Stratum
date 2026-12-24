@@ -12,12 +12,13 @@ export interface RoleModelCheck {
  * The checks of the role model of @stratum-hq/lib, from an
  * inspectRoleModel() report. In `doctor` and `health` the application login
  * is the one of `--database-url` and the admin login the one of
- * `--admin-database-url`. Each problem is a warning here; `doctor` raises the
- * severity of the ones that stop the setup from working.
+ * `--admin-database-url`. A problem of the application login is a failure,
+ * as it is an error of `initialize()` with `enforceRls`. Each other problem is
+ * a warning here; `doctor` and `health` raise the severity of the admin login.
  *
- * Before the control role is applied, only the hardening line is reported
- * (with the search path check, which does not depend on it); the other checks
- * have nothing to check against yet.
+ * Before the control role is applied, only the hardening line, the application
+ * login and the search path are reported: the checks of the admin login and of
+ * the members have nothing to check against yet.
  */
 export function roleModelChecks(report: RoleModelReport): RoleModelCheck[] {
   const searchPath: RoleModelCheck[] = report.searchPathIssue
@@ -30,9 +31,31 @@ export function roleModelChecks(report: RoleModelReport): RoleModelCheck[] {
         },
       ]
     : [];
+  const app = report.appIssues ?? [];
+  const appLogin: RoleModelCheck[] = [
+    app.length === 0
+      ? { status: "pass", label: "App role", summary: "Not a member or owner; no writes or credential reads" }
+      : {
+          status: "fail",
+          label: "App role",
+          summary: `${app.length} problem(s) with the application login`,
+          details: [...app, "Fix: stratum db roles --apply --app-role <app login> --admin-role <admin login>"],
+        },
+  ];
+  const controlAttributes: RoleModelCheck[] = report.controlRoleIssues.length
+    ? [
+        {
+          status: "warn",
+          label: "Control role attributes",
+          summary: "Wider than the role model needs",
+          details: report.controlRoleIssues,
+        },
+      ]
+    : [];
   if (!report.migrated) {
     return [
       { status: "warn", label: "Control role", summary: "No control role model; run the Stratum migrations" },
+      ...appLogin,
       ...searchPath,
     ];
   }
@@ -44,29 +67,18 @@ export function roleModelChecks(report: RoleModelReport): RoleModelCheck[] {
         summary: "Hardening not active: the control role is not applied",
         details: ["Run `stratum db roles --apply` as a superuser (or the SQL it prints) to apply it."],
       },
+      ...appLogin,
+      ...controlAttributes,
       ...searchPath,
     ];
   }
 
   const checks: RoleModelCheck[] = [
     { status: "pass", label: "Control role", summary: `Hardening active (control role ${report.controlRole})` },
+    ...controlAttributes,
     ...searchPath,
+    ...appLogin,
   ];
-
-  const app = report.appIssues ?? [];
-  checks.push(
-    app.length === 0
-      ? { status: "pass", label: "App role", summary: "Not a member or owner; no writes or credential reads" }
-      : {
-          status: "warn",
-          label: "App role",
-          summary: `${app.length} problem(s) with the application login`,
-          details: [
-            ...app,
-            "Fix: stratum db roles --apply --app-role <app login> --admin-role <admin login>",
-          ],
-        },
-  );
 
   if (report.adminIssues !== null) {
     checks.push(

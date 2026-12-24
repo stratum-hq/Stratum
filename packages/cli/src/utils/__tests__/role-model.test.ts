@@ -9,6 +9,7 @@ function report(overrides: Partial<RoleModelReport>): RoleModelReport {
     controlRole: "stratum_control",
     adminIssues: [],
     appIssues: [],
+    controlRoleIssues: [],
     controlMembers: [{ role: "stratum_admin", login: true }],
     adminLogin: "stratum_admin",
     searchPathIssue: null,

@@ -49,20 +49,17 @@ describe("control-plane configuration from the environment", () => {
     return (await import("../config.js")).config;
   }
 
-  it("leaves the admin URL, control role and legacy key hash option unset by default", async () => {
-    const config = await loadConfig({ DATABASE_ADMIN_URL: "", STRATUM_CONTROL_ROLE: "", STRATUM_ALLOW_LEGACY_KEY_HASHES: "" });
-    expect(config.databaseAdminUrl).toBeUndefined();
+  it("leaves the control role and legacy key hash option unset by default", async () => {
+    const config = await loadConfig({ STRATUM_CONTROL_ROLE: "", STRATUM_ALLOW_LEGACY_KEY_HASHES: "" });
     expect(config.controlRole).toBeUndefined();
     expect(config.allowLegacyKeyHashes).toBeUndefined();
   });
 
-  it("reads DATABASE_ADMIN_URL, STRATUM_CONTROL_ROLE and STRATUM_ALLOW_LEGACY_KEY_HASHES", async () => {
+  it("reads STRATUM_CONTROL_ROLE and STRATUM_ALLOW_LEGACY_KEY_HASHES", async () => {
     const config = await loadConfig({
-      DATABASE_ADMIN_URL: "postgres://admin@db/stratum",
       STRATUM_CONTROL_ROLE: "acme_control",
       STRATUM_ALLOW_LEGACY_KEY_HASHES: "false",
     });
-    expect(config.databaseAdminUrl).toBe("postgres://admin@db/stratum");
     expect(config.controlRole).toBe("acme_control");
     expect(config.allowLegacyKeyHashes).toBe(false);
   });

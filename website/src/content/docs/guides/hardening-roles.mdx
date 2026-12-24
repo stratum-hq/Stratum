@@ -21,7 +21,7 @@ The role model puts both decisions in PostgreSQL's role system. Only a member of
 |---|---|---|---|
 | `stratum_control` | No | The control role. Every Stratum table has a `stratum_control_plane` policy for it. | Read and write access to the Stratum tables. Owns the `SECURITY DEFINER` helper functions. |
 | Admin login, for example `stratum_admin` | Yes | Stratum's own connection: `adminPool` in the library, `DATABASE_ADMIN_URL` in the control plane and the CLI. Runs the migrations. | Member of `stratum_control` (with `INHERIT`). Owns the Stratum tables. Needs neither `SUPERUSER` nor `BYPASSRLS`. |
-| Application login, for example `stratum_app` | Yes | Your application's connection: `pool` in the library, `DATABASE_URL`. | Not a member of `stratum_control`, owns no Stratum object, writes no Stratum table, and reads only the read list below. |
+| Application login, for example `stratum_app` | Yes | Your application's connection: `pool` in the library, `DATABASE_URL`. | Not a superuser, no `BYPASSRLS` or `REPLICATION`, none of `pg_read_server_files`, `pg_write_server_files` and `pg_execute_server_program`, not a member of `stratum_control`, owns no Stratum object, writes no Stratum table, has no `TRIGGER` privilege on one, and reads only the read list below. It also cannot use another role (`SET ROLE`) that has one of these rights. |
 
 The read list, `APP_READ_TABLES` in `@stratum-hq/lib`: `tenants`, `config_entries`, `permission_policies`, `audit_logs`, `webhook_events`, `webhook_deliveries`, `consent_records`, `abac_policies`, `roles`, `principal_roles`, `usage_events`. Row-level security still limits each of them to the current tenant. The application login gets nothing on `api_keys`, `tenant_domains`, `webhooks` and `regions`.
 
@@ -35,6 +35,8 @@ With the role model applied, SQL that runs as the application login:
 - reads no row of `api_keys`, `tenant_domains`, `webhooks` or `regions`;
 - inserts, updates and deletes no row of a Stratum table;
 - cannot change the Stratum tables, their policies or Stratum's functions, and cannot join `stratum_control`.
+
+The model does not limit how much of the server the login uses, such as locks, connections and time. Session state stays on a pooled connection, so reset it before the next request, or set it only inside a transaction.
 
 <Aside type="caution" title="Scope: the tenant context">
 The current tenant is the session setting `app.current_tenant_id`, which your application sets for each request. The role model decides access across tenants and to credentials. It does not authenticate the tenant context itself: the application login sees the read-list rows, and the rows of your own tables with a `tenant_id` policy, of the tenant its session names. Set the tenant context only from authenticated request data. A signed tenant context is under consideration after 2.0.
@@ -126,7 +128,7 @@ Policies are not part of the refusal, because the bootstrap re-creates all of th
 
 ### Your application's own tables
 
-The application login must not be able to create objects in the schema of the Stratum tables, because Stratum's functions and queries resolve names there. `stratum doctor` and `initialize()` report an application login that can, in every mode. With `adminPool` and `enforceRls: true`, `initialize()` fails instead, also while the control role is not applied yet. Give your application's tables another schema instead. The least disruptive setup, which `docker/init-db.sql` and `stratum scaffold docker` use, is a schema named after the application login and owned by it:
+The application login must not be able to create objects in the schema of the Stratum tables, because Stratum's functions and queries resolve names there. `stratum doctor`, `stratum health` and `initialize()` report an application login that can. With `enforceRls: true`, `initialize()` fails, also while the control role is not applied yet. Give your application's tables another schema instead. The least disruptive setup, which `docker/init-db.sql` and `stratum scaffold docker` use, is a schema named after the application login and owned by it:
 
 ```sql
 GRANT USAGE ON SCHEMA public TO stratum_app;
@@ -172,7 +174,7 @@ const stratum = new Stratum({ adminPool, pool, enforceRls: true });
 await stratum.initialize();
 ```
 
-Every library query and `autoMigrate` run on `adminPool`. Your application keeps using `pool` for its own queries, with the tenant context. `new Stratum()` without `adminPool` throws an error. `initialize()` checks both logins against the role model and warns about each problem. With `enforceRls: true`, a problem with the application login throws.
+Every library query and `autoMigrate` run on `adminPool`. Your application keeps using `pool` for its own queries, with the tenant context. `new Stratum()` without `adminPool` throws an error. `initialize()` checks both logins against the role model and warns about each problem. With `enforceRls: true`, a problem with the application login throws, also while the control role is not applied. `initialize()` does not compare the policies of the Stratum tables: `stratum doctor` and `stratum health` do.
 
 `inspectRoleModel({ appPool, adminPool })` returns the same checks as data, without logging, for your own health checks.
 
@@ -181,7 +183,7 @@ Every library query and `autoMigrate` run on `adminPool`. Your application keeps
 | Variable | Description |
 |---|---|
 | `DATABASE_URL` | The application login. |
-| `DATABASE_ADMIN_URL` | Required. The admin login. The control plane runs the migrations, the library and tenant schema and database provisioning on it, checks both logins at startup, and `/api/v1/health` reports `admin_db`. Without it, the control plane does not start. |
+| `DATABASE_ADMIN_URL` | Required. The admin login. The control plane runs the migrations, the library and tenant schema and database provisioning on it, checks both logins at startup, and `/api/v1/health` reports `admin_db`. Unless `NODE_ENV` is `development`, `test` or unset, the control plane does not start with an unsafe application login (`enforceRls`). Without it, the control plane does not start. |
 | `STRATUM_CONTROL_ROLE` | The control role name, when it is not the default. |
 | `STRATUM_ALLOW_LEGACY_KEY_HASHES` | `false` by default. `true` accepts API keys with a legacy hash (see [API key hashes](#api-key-hashes)). |
 
@@ -240,10 +242,10 @@ That adds `GRANT REFERENCES (id) ON tenants TO stratum_app` to the setup SQL. Wi
 
 ```bash
 stratum doctor --database-url "$DATABASE_URL" --admin-database-url "$DATABASE_ADMIN_URL"
-stratum health --database-url "$DATABASE_URL"
+stratum health --database-url "$DATABASE_URL" --admin-database-url "$DATABASE_ADMIN_URL"
 ```
 
-`doctor` reports whether the control role is applied, whether the application login is limited as above, and whether the admin login can act as the control plane. It also reports policies that read `app.bypass_rls`, and differences in the RLS flags and policies of the Stratum tables. It exits with code 1 when the setup does not work or does not isolate tenants. See [stratum doctor](/packages/cli/#stratum-doctor).
+`doctor` and `health` report whether the control role is applied, whether the application login is limited as above, and whether the admin login can act as the control plane. They also report policies that read `app.bypass_rls`, differences in the RLS flags and policies of the Stratum tables, and objects on those tables that the Stratum migrations did not create. They exit with code 1 when the setup does not work or does not isolate tenants. `initialize()` with `enforceRls: true` and the control plane apply the same definition of a safe application login. `doctor` and `health` also warn about [views and functions that run with the rights of their owner](/packages/cli/#owner-rights). See [stratum doctor](/packages/cli/#stratum-doctor).
 
 ## Upgrade a 1.x database
 

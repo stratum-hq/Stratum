@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from "vitest";
 import { doctor } from "../doctor.js";
 import { connectDb, requireAdminDb } from "../../utils/db.js";
-import { inspectRoleModel, policyDifferences } from "@stratum-hq/lib";
+import { inspectRoleModel, policyDifferences, schemaIntegrityProblems } from "@stratum-hq/lib";
 
 // The fake pool answers the data checks directly, so the cross-tenant runner
 // only passes the pool through.
@@ -11,7 +11,11 @@ vi.mock("@stratum-hq/lib", async (importOriginal) => ({
   schemaOfTable: vi.fn(() => Promise.resolve("public")),
   policyDifferences: vi.fn(),
   inspectRoleModel: vi.fn(),
+  schemaIntegrityProblems: vi.fn(() => Promise.resolve([])),
 }));
+
+// The integration table setup-verdicts runs this check against a database.
+vi.mock("../../utils/owner-rights.js", () => ({ ownerRightsObjects: vi.fn().mockResolvedValue([]) }));
 
 vi.mock("../../utils/db.js", async (importOriginal) => ({
   connectDb: vi.fn(),
@@ -24,6 +28,9 @@ vi.mock("../../utils/db.js", async (importOriginal) => ({
   requireAdminConnectionString: (await importOriginal<typeof import("../../utils/db.js")>())
     .requireAdminConnectionString,
   controlRoleFlag: vi.fn(() => undefined),
+  checkedSchemas: vi.fn(() => Promise.resolve(["public"])),
+  stratumSchemas: vi.fn(() => Promise.resolve(["public"])),
+  SCHEMA_1X_MESSAGE: (await importOriginal<typeof import("../../utils/db.js")>()).SCHEMA_1X_MESSAGE,
   has1xSchema: vi.fn(async (pool: { query: (sql: string) => Promise<{ rows: { found: boolean }[] }> }) =>
     (await pool.query("ancestry_ltree")).rows[0].found,
   ),
@@ -56,12 +63,6 @@ const STRATUM_TABLES = [
 function makeFakePool(schemaTables: string[], maxDepth = 3, versionNum = 170012, schema1x = false) {
   const pool = {
     query: vi.fn((sql: string) => {
-      if (sql.includes("rolbypassrls, ")) {
-        return Promise.resolve({ rows: [{ me: "stratum_app", rolsuper: false, rolbypassrls: false, member: false }] });
-      }
-      if (sql.includes("current_user::text AS me")) {
-        return Promise.resolve({ rows: [{ me: "stratum_admin" }] });
-      }
       if (sql.includes("ancestry_ltree")) {
         return Promise.resolve({ rows: [{ found: schema1x }] });
       }
@@ -99,6 +100,7 @@ function roleReport(overrides: Record<string, unknown>) {
     controlRole: "stratum_control",
     adminIssues: [],
     appIssues: [],
+    controlRoleIssues: [],
     controlMembers: [],
     adminLogin: "stratum_admin",
     searchPathIssue: null,
@@ -277,51 +279,32 @@ describe("doctor", () => {
       expect(line("Control role")).toContain("✗");
     });
 
-    it("keeps wider rights of the application login a warning", async () => {
+    it("fails for a problem of the application login", async () => {
       useDatabase(makeFakePool(STRATUM_TABLES));
       (inspectRoleModel as Mock).mockResolvedValue(roleReport({ appIssues: ["can write tenants"] }));
 
+      await expect(doctor({})).rejects.toMatchObject({ code: 1 });
+
+      expect(line("App role")).toContain("✗");
+    });
+
+    it("keeps wider attributes of the control role a warning", async () => {
+      useDatabase(makeFakePool(STRATUM_TABLES));
+      (inspectRoleModel as Mock).mockResolvedValue(roleReport({ controlRoleIssues: ["superuser"] }));
+
       await doctor({});
 
-      expect(line("App role")).toContain("⚠");
+      expect(line("Control role attributes")).toContain("⚠");
       expect(exitSpy).not.toHaveBeenCalled();
     });
-  });
 
-  describe("the application login", () => {
-    const line = (label: string) => logSpy.mock.calls.flat().find((l) => String(l).includes(label)) as string;
-    const login = { me: "stratum_app", rolsuper: false, rolbypassrls: false, member: false };
-
-    /** A database whose --database-url login has the facts `facts`. */
-    function withLogin(facts: Partial<typeof login>) {
-      const pool = makeFakePool(STRATUM_TABLES);
-      const answer = pool.query.getMockImplementation()!;
-      pool.query.mockImplementation((sql: string) =>
-        sql.includes("rolbypassrls, ") ? Promise.resolve({ rows: [{ ...login, ...facts }] }) : answer(sql),
-      );
-      (connectDb as Mock).mockResolvedValue(pool);
-    }
-
-    it.each([
-      ["is a superuser", { rolsuper: true, member: true }, /superuser/],
-      ["has BYPASSRLS", { rolbypassrls: true }, /BYPASSRLS/],
-      ["is a member of the control role", { member: true }, /member of the control role/],
-      ["is the admin login", { me: "stratum_admin" }, /same login/],
-    ])("fails when it %s", async (_name, facts, reason) => {
-      withLogin(facts);
+    it("fails for an object that the migrations did not create", async () => {
+      useDatabase(makeFakePool(STRATUM_TABLES));
+      (schemaIntegrityProblems as Mock).mockResolvedValueOnce(["rule r on tenants"]);
 
       await expect(doctor({})).rejects.toMatchObject({ code: 1 });
 
-      expect(line("Application login")).toContain("✗");
-      expect(output()).toMatch(reason);
-    });
-
-    it("passes for a login that row-level security limits", async () => {
-      withLogin({});
-
-      await doctor({});
-
-      expect(line("Application login")).toContain("✓");
+      expect(line("Stratum schema integrity")).toContain("✗");
     });
   });
 

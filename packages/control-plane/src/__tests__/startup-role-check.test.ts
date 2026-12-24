@@ -5,10 +5,17 @@ import { describe, it, expect, vi } from "vitest";
  * stops without DATABASE_ADMIN_URL.
  */
 
-const state = vi.hoisted(() => ({ initialize: 0, adminPool: undefined as unknown }));
+const state = vi.hoisted(() => ({
+  initialize: 0,
+  adminPool: undefined as unknown,
+  options: undefined as { enforceRls?: boolean } | undefined,
+}));
 
 vi.mock("@stratum-hq/lib", () => {
   class Stratum {
+    constructor(options: { enforceRls?: boolean }) {
+      state.options = options;
+    }
     async initialize(): Promise<void> {
       state.initialize += 1;
     }
@@ -39,5 +46,33 @@ describe("control-plane startup", () => {
     const app = await buildApp();
     await app.close();
     expect(state.initialize).toBe(1);
+  });
+});
+
+describe("RLS enforcement at startup", () => {
+  async function enforceRlsFor(nodeEnv: string | undefined): Promise<boolean | undefined> {
+    state.adminPool = {};
+    vi.stubEnv("NODE_ENV", nodeEnv);
+    vi.stubEnv("JWT_SECRET", "s".repeat(48));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.resetModules();
+    const { buildApp: build } = await import("../app.js");
+    const app = await build();
+    await app.close();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    return state.options?.enforceRls;
+  }
+
+  it("enforces RLS in any non-development, non-test environment", async () => {
+    for (const nodeEnv of ["production", "staging", "preview", "qa"]) {
+      expect(await enforceRlsFor(nodeEnv)).toBe(true);
+    }
+  });
+
+  it("does not enforce RLS in development, test, or when NODE_ENV is unset", async () => {
+    for (const nodeEnv of ["development", "test", undefined]) {
+      expect(await enforceRlsFor(nodeEnv)).toBe(false);
+    }
   });
 });

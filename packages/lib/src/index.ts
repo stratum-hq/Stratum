@@ -28,6 +28,7 @@ export {
   type RoleModelReport,
   type InspectRoleModelOptions,
 } from "./role-model.js";
+export { schemaIntegrityProblems } from "./readiness.js";
 export { MIGRATIONS_1X, RENAMED_MIGRATION_NAMES } from "./migration-names.js";
 export { withClient, withTransaction } from "./pool-helpers.js";
 export {
