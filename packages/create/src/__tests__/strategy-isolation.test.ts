@@ -73,6 +73,8 @@ describe("PostgreSQL schema and database presets", () => {
     const preset = isolated.find((p) => formatPresetString(p) === name)!;
     for (const [file, content] of generatedFiles(preset)) {
       for (const helper of SHARED_TABLE_HELPERS) {
+        // init.sql has one policy that reads the setting: the policy of provisioned_tenants.
+        if (file === "init.sql" && helper === "app.current_tenant_id") continue;
         expect(content.includes(helper), `${file} contains ${helper}`).toBe(false);
       }
       expect(content, file).not.toMatch(/filtered by RLS|RLS polic/i);
@@ -90,6 +92,7 @@ describe("PostgreSQL schema and database presets", () => {
       const lookup = files.get("src/stratum-tenant.ts")!;
       expect(lookup).toContain("stratum.getTenant(tenantId)");
       expect(lookup).toContain('"SELECT slug FROM provisioned_tenants WHERE tenant_id = $1"');
+      expect(lookup).toContain("await withTenantContext(appPool, tenantId,");
       expect(lookup).not.toContain("getTenant(tenantId)).slug");
     },
   );
@@ -102,6 +105,8 @@ describe("PostgreSQL schema and database presets", () => {
       const sql = files.get("init.sql")!;
       expect(sql).toContain("CREATE TABLE provisioned_tenants (\n  tenant_id uuid PRIMARY KEY,\n  slug text NOT NULL UNIQUE,");
       expect(sql).toContain('REVOKE ALL ON provisioned_tenants FROM "app_app";\nGRANT SELECT ON provisioned_tenants TO "app_app";');
+      expect(sql).toContain("ALTER TABLE provisioned_tenants ENABLE ROW LEVEL SECURITY;\nALTER TABLE provisioned_tenants FORCE ROW LEVEL SECURITY;");
+      expect(sql).toContain("CREATE POLICY tenant_isolation ON provisioned_tenants");
       const script = files.get("scripts/provision-tenant.mjs")!;
       expect(script).toContain("INSERT INTO public.provisioned_tenants (tenant_id, slug) VALUES ($1, $2)");
       expect(script).toContain("WHERE tenant_id = $1 OR slug = $2");
@@ -160,6 +165,34 @@ describe("PostgreSQL rls presets", () => {
       expect(all).toContain("USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)");
     }
   });
+
+  it.each(rls.map(formatPresetString))("%s creates Stratum's tables in a README step, with Stratum's login", (name) => {
+    const preset = rls.find((p) => formatPresetString(p) === name)!;
+    const files = generatedFiles(preset);
+    const script = files.get("scripts/stratum-migrate.mjs")!;
+    expect(script).toContain("process.env.STRATUM_ADMIN_DATABASE_URL");
+    expect(script).toContain("await migrate({ pool, applyControlRole: true });");
+    const pkg = JSON.parse(files.get("package.json")!) as { scripts: Record<string, string> };
+    expect(pkg.scripts["stratum:migrate"]).toBe("node --env-file=.env scripts/stratum-migrate.mjs");
+    expect(files.get("README.md")).toContain("npm run stratum:migrate");
+    // The library refuses to load in production without its key material.
+    expect(files.get(".env.example")).toMatch(/^STRATUM_ENCRYPTION_KEY=[0-9a-f]{64}$/m);
+  });
+
+  it.each(rls.filter((p) => p.orm === "drizzle").map(formatPresetString))(
+    "%s applies each drizzle policy with its expressions and FORCE after the push",
+    (name) => {
+      const preset = rls.find((p) => formatPresetString(p) === name)!;
+      const files = generatedFiles(preset);
+      expect(files.get("sql/rls.sql")).toContain("ALTER TABLE notes FORCE ROW LEVEL SECURITY;");
+      expect(files.get("sql/rls.sql")).toContain("WITH CHECK (tenant_id = NULLIF(");
+      expect(files.get("scripts/db-push.mjs")).toContain('["drizzle-kit", "push"]');
+      expect(files.get("scripts/db-push.mjs")).toContain('readFileSync("sql/rls.sql"');
+      const pkg = JSON.parse(files.get("package.json")!) as { scripts: Record<string, string> };
+      expect(pkg.scripts["db:push"]).toBe("node --env-file=.env scripts/db-push.mjs");
+      expect(files.get("README.md")).toContain("npm run db:push");
+    },
+  );
 
   it.each(rls.filter((p) => p.orm === "prisma").map(formatPresetString))(
     "%s pushes its tables and policies as the superuser",

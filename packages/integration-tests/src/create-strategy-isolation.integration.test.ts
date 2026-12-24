@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { migrate, Stratum } from "@stratum-hq/lib";
 import { scaffoldProject } from "./helpers/create-cli.js";
@@ -25,6 +26,8 @@ import { ROLE_PREFIX, dropTestRole } from "./helpers/role-model.js";
 const BASE_URL =
   process.env.DATABASE_URL ||
   "postgresql://stratum_test:stratum_test@localhost:5433/stratum_test";
+
+const CLI = fileURLToPath(new URL("../../cli/dist/index.js", import.meta.url));
 
 const PREFIX = ROLE_PREFIX.replace(/[^a-z0-9_]/g, "");
 
@@ -243,6 +246,8 @@ function isolationSuite(strategy: "rls" | "schema" | "database", orm: "prisma" |
         // table in prisma/rls.sql: add the same statements for the new table.
         // Stratum's tables are already there when the project pushes its own.
         stratumMigrated = true;
+        // The script takes the name of the control role from the connection.
+        run("npm", ["run", "stratum:migrate"], dir, { ...CHILD_ENV, PGOPTIONS: `-c stratum.control_role=${control}` });
         tenants = await createStratumTenants();
         const rlsPath = path.join(dir, "prisma/rls.sql");
         const statements = fs
@@ -320,6 +325,33 @@ function isolationSuite(strategy: "rls" | "schema" | "database", orm: "prisma" |
       if (orm === "prisma") {
         expect(fs.existsSync(path.join(dir, "src/generated/prisma/client.ts"))).toBe(true);
         expect(ignored("src/generated/prisma/client.ts")).toBe(true);
+      }
+    });
+
+    it("passes stratum doctor after the setup of its README", () => {
+      const res = spawnSync(
+        process.execPath,
+        [CLI, "doctor", "--database-url", urls.app, "--admin-database-url", urls.stratum, "--control-role", control],
+        { cwd: dir, encoding: "utf8", env: { ...CHILD_ENV, NO_COLOR: "1" } },
+      );
+      expect(res.status, res.stdout + res.stderr).toBe(0);
+    }, 120_000);
+
+    it("shows the app login only the provisioned row of the tenant in context", async () => {
+      if (strategy === "rls") return;
+      const c = new pg.Client({ connectionString: urls.app });
+      await c.connect();
+      const rows = async () => (await c.query<{ tenant_id: string }>("SELECT tenant_id FROM provisioned_tenants")).rows;
+      try {
+        expect(await rows()).toEqual([]);
+        await c.query("BEGIN");
+        await c.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenants[0]]);
+        expect(await rows()).toEqual([{ tenant_id: tenants[0] }]);
+        await c.query("COMMIT");
+        // The setting ends with the transaction.
+        expect(await rows()).toEqual([]);
+      } finally {
+        await c.end();
       }
     });
 

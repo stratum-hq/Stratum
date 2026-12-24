@@ -85,11 +85,9 @@ function nodeEngine(preset: StackPreset): string {
 function addDatabaseDeps(deps: Record<string, string>, devDeps: Record<string, string>, preset: StackPreset): void {
   switch (preset.database) {
     case "postgres":
-      // The generated code for these ORMs imports pg itself. The strict tsc
-      // build fails with TS7016 when the pg types are not installed.
-      if (preset.orm === "pg" || preset.orm === "prisma" || preset.orm === "drizzle") {
-        devDeps["@types/pg"] = "^8.11.0";
-      }
+      // The generated code imports pg itself. The strict tsc build fails with
+      // TS7016 when the pg types are not installed.
+      devDeps["@types/pg"] = "^8.11.0";
       if (preset.orm !== "prisma" && preset.orm !== "drizzle" && preset.orm !== "sequelize") {
         deps["pg"] = "^8.11.0";
       }
@@ -236,10 +234,10 @@ function getDatabaseScripts(preset: StackPreset): Record<string, string> {
   if (preset.strategy === "schema" || preset.strategy === "database") {
     return { "tenant:provision": "node --env-file=.env scripts/provision-tenant.mjs" };
   }
-  if (preset.orm === "prisma") {
-    return { "db:push": "node --env-file=.env scripts/db-push.mjs" };
-  }
-  return {};
+  return {
+    ...((preset.orm === "prisma" || preset.orm === "drizzle") && { "db:push": "node --env-file=.env scripts/db-push.mjs" }),
+    "stratum:migrate": "node --env-file=.env scripts/stratum-migrate.mjs",
+  };
 }
 
 function getAppScripts(preset: StackPreset): Record<string, string> {

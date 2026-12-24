@@ -12,7 +12,7 @@ import {
   POSTGRES_APP_PASSWORD,
   POSTGRES_STRATUM_PASSWORD,
 } from "./generators/init-sql.js";
-import { constructsStratum, generateDbSetup } from "./generators/db-setup.js";
+import { generateDbSetup, importsStratumLib } from "./generators/db-setup.js";
 import { generateGitignore } from "./generators/gitignore.js";
 import { generateMiddleware } from "./generators/middleware.js";
 import { generatePresetPackageJson } from "./generators/package-json.js";
@@ -80,7 +80,7 @@ export function generatePresetEnv(projectName: string, preset: StackPreset): str
       : "";
 
   // The library refuses to load in production without both values.
-  const keyLines = constructsStratum(preset)
+  const keyLines = importsStratumLib(preset)
     ? `
 # Key material of @stratum-hq/lib, which production requires. Use other values
 # for each environment. Do not lose the encryption key: the encrypted data

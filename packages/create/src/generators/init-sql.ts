@@ -123,7 +123,8 @@ function provisionedTenantsSql(role: string, strategy: string): string {
 -- as the superuser, with the slug that names its ${strategy} (${strategy === "schema" ? "tenant_{slug}" : "stratum_tenant_{slug}"}).
 -- The app looks the slug up here by the tenant ID of a verified token, so a
 -- tenant keeps its ${strategy} when its Stratum slug changes, and a tenant that
--- is not provisioned reaches none. The app role only reads it.
+-- is not provisioned reaches none. The app role only reads it, and only the row
+-- of the tenant in app.current_tenant_id, which the lookup sets.
 CREATE TABLE ${PROVISIONED_TENANTS} (
   tenant_id uuid PRIMARY KEY,
   slug text NOT NULL UNIQUE,
@@ -131,7 +132,7 @@ CREATE TABLE ${PROVISIONED_TENANTS} (
 );
 REVOKE ALL ON ${PROVISIONED_TENANTS} FROM "${role}";
 GRANT SELECT ON ${PROVISIONED_TENANTS} TO "${role}";
-`;
+${tenantIsolationPolicySql(PROVISIONED_TENANTS)}`;
 }
 
 const POLICY_USING = "tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid";
@@ -221,8 +222,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE "${dbName}" IN SCHEMA ${PRISMA_APP_SCHEMA} GRA
   }
   if (orm === "drizzle") {
     return `--
--- The tables are created by drizzle-kit (src/schema.ts), which also creates
--- the tenant_isolation policy that src/schema.ts declares for each table.
+-- The tables are created by drizzle-kit (src/schema.ts). npm run db:push
+-- creates them and then applies their policies from sql/rls.sql.
 `;
   }
   return `--

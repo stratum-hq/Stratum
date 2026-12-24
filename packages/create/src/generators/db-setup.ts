@@ -8,6 +8,10 @@ export interface DbSetupFile {
 
 export function generateDbSetup(preset: StackPreset): DbSetupFile[] {
   const files = ormSetup(preset);
+  // The schema and database presets create Stratum's tables with Stratum, before they provision a tenant.
+  if (preset.database === "postgres" && preset.strategy === "rls") {
+    files.push({ filename: "scripts/stratum-migrate.mjs", content: STRATUM_MIGRATE });
+  }
   if (preset.framework !== "nextjs") return files;
   // The bundler of Next.js does not resolve a `.js` specifier to a `.ts` file.
   // Node needs the `.js` in the other frameworks, so they keep it.
@@ -18,11 +22,12 @@ export function generateDbSetup(preset: StackPreset): DbSetupFile[] {
 }
 
 /**
- * Report whether the generated code constructs `Stratum` of @stratum-hq/lib.
- * Such a project needs the key material of the library in production.
+ * Report whether the generated code imports @stratum-hq/lib. The library
+ * refuses to load in production without its key material, so such a project
+ * needs it.
  */
-export function constructsStratum(preset: StackPreset): boolean {
-  return generateDbSetup(preset).some((file) => file.content.includes("new Stratum("));
+export function importsStratumLib(preset: StackPreset): boolean {
+  return generateDbSetup(preset).some((file) => file.content.includes('from "@stratum-hq/lib"'));
 }
 
 function ormSetup(preset: StackPreset): DbSetupFile[] {
@@ -198,6 +203,63 @@ const PRISMA_RLS_SQL = `-- Row-level security for the tenant-scoped tables of pr
 -- has no BYPASSRLS, so the policy applies to it.
 ${tenantIsolationPolicySql(`${PRISMA_APP_SCHEMA}.notes`)}`;
 
+const STRATUM_MIGRATE = `// Creates Stratum's tables, or updates them after an upgrade of
+// @stratum-hq/lib. Run it with: npm run stratum:migrate
+//
+// It connects with Stratum's own login, STRATUM_ADMIN_DATABASE_URL (see
+// init.sql), which then owns the tables. Never run it as the superuser: the
+// app role would get write access to them.
+import pg from "pg";
+import { migrate } from "@stratum-hq/lib";
+
+const url = process.env.STRATUM_ADMIN_DATABASE_URL;
+if (!url) throw new Error("STRATUM_ADMIN_DATABASE_URL must be set (see .env.example)");
+
+const pool = new pg.Pool({ connectionString: url });
+try {
+  await migrate({ pool, applyControlRole: true });
+} finally {
+  await pool.end();
+}
+console.log("Stratum's tables are up to date");
+`;
+
+const DRIZZLE_RLS_SQL = `-- Row-level security for the tenant-scoped tables of src/schema.ts.
+-- npm run db:push applies this file as the superuser after drizzle-kit push,
+-- which creates a policy without its expressions and does not force row-level
+-- security. Add the same statements for every tenant-scoped table you add:
+-- without them the app role reads and writes none of its rows.
+--
+-- FORCE makes the policy apply to the table owner too. The app role does not
+-- own the tables (the superuser creates them), and it is not a superuser and
+-- has no BYPASSRLS, so the policy applies to it.
+${tenantIsolationPolicySql("notes")}`;
+
+const DRIZZLE_DB_PUSH = `// Creates the tables of src/schema.ts and applies their row-level security
+// policies (sql/rls.sql). Run it with: npm run db:push
+//
+// Both steps run as the superuser in DATABASE_SUPERUSER_URL, which
+// drizzle.config.ts reads. The app role (DATABASE_URL) cannot create tables,
+// and must not own them.
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import pg from "pg";
+
+const superuserUrl = process.env.DATABASE_SUPERUSER_URL;
+if (!superuserUrl) throw new Error("DATABASE_SUPERUSER_URL must be set (see .env.example)");
+
+execFileSync("npx", ["drizzle-kit", "push"], { stdio: "inherit" });
+
+const client = new pg.Client({ connectionString: superuserUrl });
+await client.connect();
+try {
+  await client.query(readFileSync("sql/rls.sql", "utf8"));
+} finally {
+  await client.end();
+}
+console.log("Applied sql/rls.sql");
+`;
+
 const PRISMA_DB_PUSH = `// Creates the tables of prisma/schema.prisma and their row-level security
 // policies (prisma/rls.sql). Run it with: npm run db:push
 //
@@ -237,6 +299,7 @@ const TENANT_SLUG_LOOKUP = `// Maps a verified tenant ID to the slug that names 
 // (tenant_{slug}) or database (stratum_tenant_{slug}), as npm run
 // tenant:provision recorded it in ${PROVISIONED_TENANTS}.
 import { Pool } from "pg";
+import { withTenantContext } from "@stratum-hq/db-adapters";
 import { Stratum } from "@stratum-hq/lib";
 
 // The app role in DATABASE_URL, which reads ${PROVISIONED_TENANTS} (see init.sql).
@@ -260,9 +323,10 @@ export const stratum = new Stratum({
  */
 export async function tenantSlug(tenantId: string): Promise<string> {
   await stratum.getTenant(tenantId);
-  const { rows } = await appPool.query<{ slug: string }>(
-    "SELECT slug FROM ${PROVISIONED_TENANTS} WHERE tenant_id = $1",
-    [tenantId],
+  // The row-level security policy of ${PROVISIONED_TENANTS} shows only the row of
+  // the tenant that this transaction sets.
+  const { rows } = await withTenantContext(appPool, tenantId, (client) =>
+    client.query<{ slug: string }>("SELECT slug FROM ${PROVISIONED_TENANTS} WHERE tenant_id = $1", [tenantId]),
   );
   if (rows.length === 0) throw new Error(\`No provisioned tenant has the ID \${tenantId}\`);
   return rows[0].slug;
@@ -667,6 +731,11 @@ export default {
 `,
   });
 
+  if (preset.database === "postgres") {
+    files.push({ filename: "sql/rls.sql", content: DRIZZLE_RLS_SQL });
+    files.push({ filename: "scripts/db-push.mjs", content: DRIZZLE_DB_PUSH });
+  }
+
   return files;
 }
 
@@ -697,9 +766,9 @@ const currentTenant = sql\`NULLIF(current_setting('app.current_tenant_id', true)
 // An example tenant-scoped table: every row carries the tenant it belongs to,
 // and the tenant_isolation policy lets a query see and write only the rows of
 // its tenant. drizzle-kit turns on row-level security for a table with a
-// policy. Each tenant-scoped table needs the same policy: a table without one
-// is not filtered by tenant. The superuser that runs drizzle-kit owns the
-// table, so the policy applies to the app role.
+// policy. Each tenant-scoped table needs the same policy, here and in
+// sql/rls.sql: a table without one is not filtered by tenant. The superuser
+// that runs drizzle-kit owns the table, so the policy applies to the app role.
 // Stratum's own tables, such as tenants, are created by Stratum, not here.
 export const notes = pgTable(
   "notes",

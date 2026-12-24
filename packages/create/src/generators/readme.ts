@@ -1,9 +1,9 @@
 import type { StackPreset } from "../matrix.js";
-import { constructsStratum } from "./db-setup.js";
+import { importsStratumLib } from "./db-setup.js";
 
 export function generatePresetReadme(projectName: string, preset: StackPreset): string {
   const dbStartCmd = getDbStartInfo(preset);
-  const dbSetupNote = getDbSetupNote(preset);
+  const dbSetupNote = getDbSetupNote(preset) + getStratumTablesNote(preset);
 
   return `# ${projectName}
 
@@ -26,7 +26,7 @@ ${dbStartCmd}
 cp .env.example .env
 # Edit .env with your database credentials and Stratum API key
 \`\`\`
-${constructsStratum(preset) ? KEY_NOTE : ""}
+${importsStratumLib(preset) ? KEY_NOTE : ""}
 ### 3. Install dependencies
 
 \`\`\`bash
@@ -103,13 +103,12 @@ npx prisma db push
     return `
 ### 3b. Create the tables
 
-The tables are defined in \`src/schema.ts\`, which \`drizzle.config.ts\` points at.
-drizzle-kit does not read \`.env\`, so load it first:
-
 \`\`\`bash
-node --env-file=.env node_modules/drizzle-kit/bin.cjs push
+npm run db:push
 \`\`\`
-${preset.database === "postgres" ? "\nOn PostgreSQL drizzle-kit connects with `DATABASE_SUPERUSER_URL`, the superuser kept for migrations. It creates each table with the `tenant_isolation` policy that `src/schema.ts` declares for it. The app role still reads and writes the new tables, and because it does not own them, their row-level security policies apply to it.\n" : ""}`;
+
+The tables are defined in \`src/schema.ts\`, which \`drizzle.config.ts\` points at. \`npm run db:push\` runs \`drizzle-kit push\` as the superuser in \`DATABASE_SUPERUSER_URL\`, then applies \`sql/rls.sql\`, the row-level security policy of each tenant-scoped table. Run \`drizzle-kit push\` only through this script: by itself it creates a policy without its expressions, and the app role then reads and writes no rows. Add each tenant-scoped table that you add to \`sql/rls.sql\` too.
+`;
   }
   if (preset.database === "postgres") {
     return `
@@ -121,6 +120,21 @@ ${preset.database === "postgres" ? "\nOn PostgreSQL drizzle-kit connects with `D
 `;
   }
   return "";
+}
+
+/** The step of the PostgreSQL rls presets that creates Stratum's tables. */
+function getStratumTablesNote(preset: StackPreset): string {
+  if (preset.database !== "postgres" || preset.strategy !== "rls") return "";
+  const step = preset.orm === "prisma" || preset.orm === "drizzle" ? "3c" : "3b";
+  return `
+### ${step}. Create Stratum's tables
+
+\`\`\`bash
+npm run stratum:migrate
+\`\`\`
+
+Stratum keeps your tenants in its own tables. The script creates them with Stratum's own login, \`STRATUM_ADMIN_DATABASE_URL\`. Run it again after each upgrade of \`@stratum-hq/lib\`.
+`;
 }
 
 /** Setup steps of the PostgreSQL schema and database presets. */
@@ -153,11 +167,11 @@ Each tenant's tables are in its own ${place}. Tenants share no table, so the tab
    npm run tenant:provision -- <tenant-id> [slug]
    \`\`\`
 
-   The script runs as the superuser in \`DATABASE_SUPERUSER_URL\`, never as the app role. It creates the tenant's ${where}, ${tables}, gives the app role read and write access to the tables, and records the tenant in \`provisioned_tenants\`. The slug names the ${where} and defaults to the tenant's Stratum slug. If the script fails, it removes what it created, so you can run it again.
+   The script runs as the superuser in \`DATABASE_SUPERUSER_URL\`, never as the app role. It creates the tenant's ${where}, ${tables}, gives the app role read and write access to the tables, and records the tenant in \`provisioned_tenants\`. That table has row-level security: the app role sees only the row of the tenant that the helper looks up. The slug names the ${where} and defaults to the tenant's Stratum slug. If the script fails, it removes what it created, so you can run it again.
 
 ${changes}
 
-In the app, ${helper}. Pass only the tenant ID from the verified token: the helper looks up the slug recorded for the tenant in \`provisioned_tenants\`, which the app role can only read, and refuses a tenant that is not provisioned. Never take the slug from the hostname or a request header, which any caller can choose.
+In the app, ${helper}. Pass only the tenant ID from the verified token: the helper looks up the slug recorded for the tenant in \`provisioned_tenants\`, which the app role can only read, in a transaction that sets the tenant ID, and refuses a tenant that is not provisioned. Never take the slug from the hostname or a request header, which any caller can choose.
 
 The ${where} name is fixed when the tenant is provisioned: it does not follow a later change of the tenant's Stratum slug. The script refuses a slug that names a provisioned ${where}, also when another tenant now has that slug in Stratum: pass another slug for the new tenant.
 `;
