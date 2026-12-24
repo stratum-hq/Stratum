@@ -34,6 +34,14 @@ This page describes the coming 2.0 release. Do not use it on a production databa
 
 PGlite has no database URL for the CLI. If you use PGlite, follow [PGlite](#pglite).
 
+## Peer versions
+
+2.0 refuses the peer versions that this table lists. Upgrade each one together with the Stratum packages.
+
+| Peer | 1.x range | 2.0 range | Action |
+|---|---|---|---|
+| `@electric-sql/pglite` | `^0.4.2` | `^0.6.0` | A 0.4 data directory does not open in 0.6. Follow [PGlite](#pglite). |
+
 ## Run the migration
 
 Upgrade the Stratum packages to 2.0, and run `migrate()` on the admin login. With `autoMigrate` and `adminPool`, `initialize()` does it. For tenant schemas, also run `migrateAllSchemas()` on the admin login.
@@ -94,9 +102,23 @@ Do not add `CASCADE`. Without it, PostgreSQL refuses to drop an extension that a
 
 ## PGlite
 
-A PGlite data directory of 1.x contains the two extensions. Pass `ltree` and `uuid_ossp` to each PGlite instance that opens it, restores it or migrates it.
+2.0 needs PGlite 0.6. 1.x uses PGlite 0.4. A data directory of 0.4 does not open in 0.6, because the two versions contain different PostgreSQL major versions. `createPglitePool` and `PGlite.create` fail with this error:
 
-The steps below write a dump of the 1.x directory and restore it into a new directory. Your 1.x directory stays as a backup. Stop your application first.
+```text
+Error: PGlite failed to initialize properly
+```
+
+The failed attempt does not change the directory. The steps below move the data with a dump, as the [PGlite upgrade page](https://pglite.dev/docs/upgrade) describes. They write a new directory. An in-memory database has no data to move: only upgrade the packages.
+
+A PGlite data directory of 1.x also contains the extensions `ltree` and `uuid-ossp`. Pass `ltree` and `uuid_ossp` to each PGlite instance that opens it, restores it or migrates it.
+
+PGlite 0.5 moved some extensions to their own packages, for example `vector` to `@electric-sql/pglite-pgvector`. If your directory uses such an extension, pass it in the first script from `@electric-sql/pglite` and in the second script from its new package. The `contrib` extensions, such as `ltree`, did not move.
+
+PGlite 0.4 takes the time zone of a session from the computer. PGlite 0.6 uses `UTC`. The stored values do not change. If your SQL depends on the local time zone, for example a cast from `timestamptz` to `date`, set it with `SET TimeZone`.
+
+<Aside type="caution">
+Before you start, stop your application and make a copy of `./data`. The first script changes the directory. The copy is your way back to 1.x.
+</Aside>
 
 <Steps>
 
@@ -106,7 +128,7 @@ The steps below write a dump of the 1.x directory and restore it into a new dire
    npm install @electric-sql/pglite-tools@0.3.6
    ```
 
-2. Run this script. It runs the 1.11 migrations, applies the control role, turns off the legacy switch and writes the dump. PGlite has no database URL for `stratum db roles` and `stratum db lock`, so the script runs their SQL.
+2. Run this script. It runs the 1.11 migrations, applies the control role, turns off the legacy switch and writes the dump. PGlite has no database URL for `stratum db roles` and `stratum db lock`, so the script runs their SQL. A dump of one database has no roles, so the script writes each role and each role membership before the dump. It does not write role settings from `ALTER ROLE ... SET`.
 
    ```js title="dump-1x.mjs"
    import { writeFile } from "node:fs/promises";
@@ -121,14 +143,42 @@ The steps below write a dump of the 1.x directory and restore it into a new dire
    await migrate({ pool: await createPglitePool(db) });
    await db.exec(bootstrapRolesSql());
    await db.exec("UPDATE stratum_security SET legacy_guc_bypass = false");
+
+   const roles = await db.query(`
+     SELECT format('CREATE ROLE %I %s %s %s %s %s %s %s;', rolname,
+         CASE WHEN rolsuper THEN 'SUPERUSER' ELSE 'NOSUPERUSER' END,
+         CASE WHEN rolinherit THEN 'INHERIT' ELSE 'NOINHERIT' END,
+         CASE WHEN rolcreaterole THEN 'CREATEROLE' ELSE 'NOCREATEROLE' END,
+         CASE WHEN rolcreatedb THEN 'CREATEDB' ELSE 'NOCREATEDB' END,
+         CASE WHEN rolcanlogin THEN 'LOGIN' ELSE 'NOLOGIN' END,
+         CASE WHEN rolreplication THEN 'REPLICATION' ELSE 'NOREPLICATION' END,
+         CASE WHEN rolbypassrls THEN 'BYPASSRLS' ELSE 'NOBYPASSRLS' END) AS sql
+       FROM pg_roles
+      WHERE rolname <> 'postgres' AND rolname !~ '^pg_'`);
+   const members = await db.query(`
+     SELECT format('GRANT %I TO %I WITH ADMIN %s, INHERIT %s, SET %s;',
+         r.rolname, m.rolname,
+         CASE WHEN a.admin_option THEN 'TRUE' ELSE 'FALSE' END,
+         CASE WHEN a.inherit_option THEN 'TRUE' ELSE 'FALSE' END,
+         CASE WHEN a.set_option THEN 'TRUE' ELSE 'FALSE' END) AS sql
+       FROM pg_auth_members a
+       JOIN pg_roles r ON r.oid = a.roleid
+       JOIN pg_roles m ON m.oid = a.member
+      WHERE m.rolname !~ '^pg_'`);
    const dump = await pgDump({ pg: db });
-   await writeFile("stratum-1x.sql", await dump.text());
+   const statements = [...roles.rows, ...members.rows].map((row) => row.sql);
+   await writeFile("stratum-1x.sql", `${statements.join("\n")}\n${await dump.text()}`);
    await db.close();
    ```
 
-3. Upgrade `@stratum-hq/lib` and `@stratum-hq/db-adapters` to 2.0.
+3. Remove `pg_dump`, because its peer dependency refuses PGlite 0.6. Then upgrade PGlite and each Stratum package together:
 
-4. Run this script. A dump has no roles, so the script creates them before the restore. `stratum_app` is the default role of `createRestrictedPool`. If your database has other roles with grants, create them too.
+   ```bash
+   npm uninstall @electric-sql/pglite-tools
+   npm install @stratum-hq/lib@^2.0.0 @stratum-hq/db-adapters@^2.0.0 @electric-sql/pglite@^0.6.0
+   ```
+
+4. Run this script. It restores the dump into the new directory `./data-2.0` and runs the 2.0 migration. If it fails, delete `./data-2.0` before you run it again.
 
    ```js title="migrate-2.0.mjs"
    import { readFile } from "node:fs/promises";
@@ -139,8 +189,6 @@ The steps below write a dump of the 1.x directory and restore it into a new dire
    import { migrate } from "@stratum-hq/lib";
 
    const db = await PGlite.create({ dataDir: "./data-2.0", extensions: { ltree, uuid_ossp } });
-   await db.exec("CREATE ROLE stratum_control NOLOGIN NOSUPERUSER NOBYPASSRLS");
-   await db.exec("CREATE ROLE stratum_app NOLOGIN NOSUPERUSER NOBYPASSRLS");
    await db.exec(await readFile("stratum-1x.sql", "utf8"));
    // The dump empties the search path of the session.
    await db.exec("RESET search_path");
@@ -148,9 +196,11 @@ The steps below write a dump of the 1.x directory and restore it into a new dire
    await db.close();
    ```
 
-5. Point your application at `./data-2.0`.
+5. Point your application at `./data-2.0`. Keep your encryption key and your API key secret: the rows did not change.
 
 </Steps>
+
+To go back to 1.x, install the 1.11 packages and PGlite 0.4 again, and open your copy of `./data`.
 
 `createPglitePool` loads no extension in 2.0. The restored database still has the two, so keep passing them:
 

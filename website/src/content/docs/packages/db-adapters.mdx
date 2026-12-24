@@ -356,7 +356,7 @@ await withTenantContext(appPool, acme.id, (client) =>
 - **Only part of `pg.Pool`.** The pool supports `query`, `connect`, `end` and
   `on`. Callbacks, cursors, `totalCount` and the other pool counters do not
   exist.
-- PGlite `^0.4.2` is the supported version.
+- PGlite `^0.6.0` is the supported version. A data directory that PGlite 0.4 made does not open in 0.6: see [Migrate to 2.0](/guides/v2-migration/#pglite).
 
 <Aside type="caution">
   If you hold a client from `connect()` and call `pool.query()`, the call waits

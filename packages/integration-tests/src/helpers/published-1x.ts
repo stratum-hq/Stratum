@@ -13,14 +13,18 @@ import type pg from "pg";
 
 const LIB_VERSION = "1.11.0";
 const CLI_VERSION = "0.12.0";
+// PGlite 0.4 and its pg_dump build, which a 1.x PGlite application has.
+const PGLITE_VERSION = "0.4.6";
+const PGLITE_TOOLS_VERSION = "0.3.6";
 
-const CACHE = path.join(os.tmpdir(), `stratum-published-lib${LIB_VERSION}-cli${CLI_VERSION}`);
+const CACHE = path.join(os.tmpdir(), `stratum-published-lib${LIB_VERSION}-cli${CLI_VERSION}-pglite${PGLITE_VERSION}`);
 
 let installed: Promise<string> | undefined;
 
 /**
- * Return the folder that has `@stratum-hq/lib` 1.11 and `@stratum-hq/cli` 0.12
- * in its node_modules. The first call installs them there.
+ * Return the folder that has `@stratum-hq/lib` 1.11, `@stratum-hq/cli` 0.12,
+ * PGlite 0.4 and `pglite-tools` in its node_modules. The first call installs
+ * them there.
  *
  * The folder is outside the npm workspace, so the packages get their own
  * published dependencies and not the workspace ones. Many test processes can
@@ -37,7 +41,15 @@ export function installPublished1x(): Promise<string> {
       fs.writeFileSync(path.join(staging, "package.json"), JSON.stringify({ private: true }));
       await promisify(execFile)(
         process.platform === "win32" ? "npm.cmd" : "npm",
-        ["install", "--no-audit", "--no-fund", `@stratum-hq/lib@${LIB_VERSION}`, `@stratum-hq/cli@${CLI_VERSION}`],
+        [
+          "install",
+          "--no-audit",
+          "--no-fund",
+          `@stratum-hq/lib@${LIB_VERSION}`,
+          `@stratum-hq/cli@${CLI_VERSION}`,
+          `@electric-sql/pglite@${PGLITE_VERSION}`,
+          `@electric-sql/pglite-tools@${PGLITE_TOOLS_VERSION}`,
+        ],
         { cwd: staging },
       );
       fs.renameSync(staging, CACHE);
