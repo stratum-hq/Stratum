@@ -1,5 +1,6 @@
 import { DatabasePoolManager } from "../database/pool-manager.js";
 import { getDatabaseName } from "../database/manager.js";
+import { validateSchemaName } from "../schema/manager.js";
 import {
   assertClientClass,
   newPrismaClient,
@@ -19,8 +20,10 @@ interface PrismaClientLike {
  *
  * Creates a Prisma client instance scoped to the tenant's dedicated database
  * by replacing the database name in the connection URL. When the URL has a
- * `schema` parameter, each statement runs with `search_path` set to that schema
- * only, so raw SQL uses it.
+ * `schema` parameter, each statement runs with `search_path` set to that schema,
+ * and then the `extraSearchPath` schemas, so raw SQL uses it. Without the
+ * parameter, the adapter sets no `search_path` and `extraSearchPath` has no
+ * effect.
  *
  * Give the Prisma 7 client class and the driver adapter class. The adapter
  * passes the tenant database URL to the driver adapter:
@@ -46,9 +49,10 @@ export class DatabasePrismaAdapter<C extends PrismaClientLike = PrismaClientLike
     // A driver adapter ignores the `schema` URL parameter and takes the schema
     // as an option.
     const schema = new URL(baseDatasourceUrl).searchParams.get("schema") ?? undefined;
+    const extra = (options.extraSearchPath ?? []).map(validateSchemaName);
     this.createClient = (url) => {
       const adapter = new DriverAdapter({ connectionString: url }, { schema });
-      return newPrismaClient(PrismaClient, schema ? withSearchPath(adapter, schema) : adapter);
+      return newPrismaClient(PrismaClient, schema ? withSearchPath(adapter, schema, extra) : adapter);
     };
   }
 

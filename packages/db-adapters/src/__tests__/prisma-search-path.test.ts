@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { EventEmitter } from "node:events";
 import { withSearchPath } from "../adapters/prisma-driver-adapter.js";
 import { DatabasePrismaAdapter } from "../adapters/database-prisma.js";
+import { SchemaPrismaAdapter } from "../adapters/schema-prisma.js";
 import type { DatabasePoolManager } from "../database/pool-manager.js";
 
 const SET = 'SET LOCAL search_path TO "tenant_acme"';
@@ -184,6 +185,179 @@ describe("withSearchPath", () => {
   });
 });
 
+// Prisma ends its own transactions: it sends COMMIT or ROLLBACK and calls commit() or rollback().
+describe("a transaction that Prisma ends", () => {
+  const sql = (text: string) => ({ sql: text });
+  async function transaction(fail?: string | string[]) {
+    const fake = driver(fail, false, true);
+    const tx = await (await connect(fake.factory).connect()).startTransaction();
+    fake.log.length = 0;
+    return { ...fake, tx };
+  }
+
+  it.each([
+    ["COMMIT", "commit"],
+    ["ROLLBACK", "rollback"],
+  ] as const)("releases the connection after a %s that succeeds, and sends no other statement", async (text, end) => {
+    const { log, tx } = await transaction();
+    await tx.executeRaw(sql(text));
+    await tx[end]();
+    expect(log).toEqual([`tx: ${text}`, `release after ${end}`]);
+  });
+
+  // The order of the Prisma 6 query compiler preview.
+  it.each([
+    ["COMMIT", "commit"],
+    ["ROLLBACK", "rollback"],
+  ] as const)("sends %s itself when %s() comes first, and not a second time", async (text, end) => {
+    const { log, tx } = await transaction();
+    await tx[end]();
+    await tx.executeRaw(sql(text));
+    expect(log).toEqual([`tx: ${text}`, `release after ${end}`]);
+  });
+
+  it("closes the pg client when the ROLLBACK of Prisma fails and a second one fails", async () => {
+    const { log, failure, tx } = await transaction("ROLLBACK");
+    await expect(tx.executeRaw(sql("ROLLBACK"))).rejects.toBe(failure);
+    await tx.rollback();
+    expect(log).toEqual(["tx: ROLLBACK", "tx: ROLLBACK", "client released: true"]);
+  });
+
+  // The Prisma 6 query compiler calls neither commit() nor rollback() after a failed COMMIT.
+  it("ends the transaction at once after a failed COMMIT", async () => {
+    const { log, failure, tx } = await transaction("COMMIT");
+    await expect(tx.executeRaw(sql("COMMIT"))).rejects.toBe(failure);
+    expect(log).toEqual(["tx: COMMIT", "tx: ROLLBACK", "release after rollback"]);
+    await tx.executeRaw(sql("ROLLBACK"));
+    await tx.rollback();
+    await expect(tx.queryRaw(sql("SELECT 1"))).rejects.toThrow(/transaction has ended/);
+    expect(log).toHaveLength(3);
+  });
+
+  it("does not end the transaction for a savepoint statement", async () => {
+    const { log, tx } = await transaction();
+    await tx.executeRaw(sql("ROLLBACK TO SAVEPOINT prisma_sp_0"));
+    await tx.commit();
+    expect(log).toEqual(["tx: ROLLBACK TO SAVEPOINT prisma_sp_0", "tx: COMMIT", "release after commit"]);
+  });
+
+  it("leaves the transaction of a driver that sends COMMIT itself", async () => {
+    const { log, factory } = driver(undefined, true);
+    const tx = await (await connect(factory).connect()).startTransaction();
+    await tx.commit();
+    expect(log.slice(-2)).toEqual([`tx: ${SET}`, "release after commit"]);
+  });
+});
+
+// A transaction has one end. A query engine of Prisma 6 can send both ends of one transaction.
+describe("calls that arrive during or after the end of a transaction", () => {
+  const sql = (text: string) => ({ sql: text });
+
+  /** A transaction whose statements finish only when the test finishes them. */
+  async function held() {
+    const log: string[] = [];
+    const waiting = new Map<string, { done: () => void; fail: (err: Error) => void }>();
+    const tx = {
+      options: { usePhantomQuery: false },
+      client: { release: () => void log.push("client destroyed") },
+      executeRaw: (query: Query) => {
+        log.push(query.sql);
+        if (query.sql === SET) return Promise.resolve(0);
+        return new Promise<number>((resolve, reject) => waiting.set(query.sql, { done: () => resolve(1), fail: reject }));
+      },
+      queryRaw: async (query: Query) => void log.push(query.sql),
+      commit: async () => void log.push("commit()"),
+      rollback: async () => void log.push("rollback()"),
+    };
+    const factory = {
+      connect: async () => ({ queryRaw() {}, executeRaw() {}, startTransaction: async () => tx }),
+    };
+    const wrapped = await (await (withSearchPath(factory, "tenant_acme") as typeof factory).connect()).startTransaction();
+    log.length = 0;
+    // Lets each pending step of the wrapper run.
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    const finish = async (text: string, err?: Error) => {
+      await settle();
+      if (err) waiting.get(text)!.fail(err);
+      else waiting.get(text)!.done();
+      await settle();
+    };
+    return { log, tx: wrapped as unknown as typeof tx, finish, settle };
+  }
+
+  const ended = /transaction has ended/;
+
+  it.each([
+    ["COMMIT", "commit", "ROLLBACK", "rollback"],
+    ["ROLLBACK", "rollback", "COMMIT", "commit"],
+  ] as const)("ignores the other end after %s and %s()", async (first, end, late, lateEnd) => {
+    const { log, tx, finish } = await held();
+    const sent = tx.executeRaw(sql(first));
+    await finish(first);
+    await sent;
+    await tx[end]();
+    await expect(tx.executeRaw(sql(late))).resolves.toBe(0);
+    await tx[lateEnd]();
+    await tx[end]();
+    await expect(tx.executeRaw(sql("INSERT"))).rejects.toThrow(ended);
+    await expect(tx.queryRaw(sql("SELECT 1"))).rejects.toThrow(ended);
+    expect(log).toEqual([first, `${end}()`]);
+  });
+
+  it("sends no ROLLBACK while the COMMIT runs, and releases once after it", async () => {
+    const { log, tx, finish, settle } = await held();
+    const commit = tx.executeRaw(sql("COMMIT"));
+    await expect(tx.executeRaw(sql("ROLLBACK"))).resolves.toBe(0);
+    const rollback = tx.rollback();
+    await tx.commit();
+    await settle();
+    expect(log).toEqual(["COMMIT"]);
+    await finish("COMMIT");
+    await Promise.all([commit, rollback]);
+    expect(log).toEqual(["COMMIT", "rollback()"]);
+  });
+
+  it("releases once when commit() and rollback() overlap", async () => {
+    const { log, tx, finish } = await held();
+    const both = Promise.all([tx.commit(), tx.rollback()]);
+    await finish("COMMIT");
+    await both;
+    expect(log).toEqual(["COMMIT", "commit()"]);
+  });
+
+  it("sends the end after a statement that still runs, and refuses each later statement", async () => {
+    const { log, tx, finish } = await held();
+    const statement = tx.executeRaw(sql("INSERT"));
+    const rollback = tx.rollback();
+    await expect(tx.executeRaw(sql("UPDATE"))).rejects.toThrow(ended);
+    await finish("INSERT");
+    await finish("ROLLBACK");
+    await Promise.all([statement, rollback]);
+    expect(log).toEqual(["INSERT", "ROLLBACK", "rollback()"]);
+  });
+
+  it("refuses a statement after a ROLLBACK that rollback() did not follow yet", async () => {
+    const { log, tx, finish } = await held();
+    const sent = tx.executeRaw(sql("ROLLBACK"));
+    await expect(tx.executeRaw(sql("INSERT"))).rejects.toThrow(ended);
+    await finish("ROLLBACK");
+    await sent;
+    await expect(tx.queryRaw(sql("SELECT 1"))).rejects.toThrow(ended);
+    expect(log).toEqual(["ROLLBACK"]);
+  });
+
+  it("releases once when the COMMIT fails while rollback() waits for it", async () => {
+    const { log, tx, finish } = await held();
+    const failure = new Error("commit failed");
+    const commit = expect(tx.executeRaw(sql("COMMIT"))).rejects.toBe(failure);
+    const rollback = tx.rollback();
+    await finish("COMMIT", failure);
+    await finish("ROLLBACK");
+    await Promise.all([commit, rollback]);
+    expect(log).toEqual(["COMMIT", "ROLLBACK", "rollback()"]);
+  });
+});
+
 describe("the driver adapter of a database client", () => {
   class FakeDriverAdapter {
     constructor(readonly config: { connectionString: string }) {}
@@ -205,5 +379,66 @@ describe("the driver adapter of a database client", () => {
     expect(adapterOf(base)).toBeInstanceOf(FakeDriverAdapter);
     expect(adapterOf(base)).not.toHaveProperty("connect");
     expect((adapterOf(`${base}?schema=app`) as { connect?: unknown }).connect).toBeTypeOf("function");
+  });
+});
+
+describe("extraSearchPath of the Prisma adapters", () => {
+  const url = "postgresql://user:pass@db.internal:5432/app";
+  type Factory = ReturnType<typeof driver>["factory"];
+  class FakePrisma {
+    constructor(readonly options: { adapter: Factory }) {}
+    $extends() {
+      return this;
+    }
+    async $disconnect() {}
+  }
+  function fixture() {
+    const fake = driver();
+    class Adapter {
+      constructor() {
+        return fake.factory as unknown as Adapter;
+      }
+    }
+    const path = async (client: FakePrisma) => {
+      await (await client.options.adapter.connect()).startTransaction();
+      return fake.log.at(-1);
+    };
+    return { Adapter, path };
+  }
+
+  it("searches the extra schemas after the tenant schema", async () => {
+    const { Adapter, path } = fixture();
+    const adapter = new SchemaPrismaAdapter(FakePrisma, url, {
+      driverAdapter: Adapter,
+      extraSearchPath: ["public", "extensions"],
+    });
+    await expect(path(adapter.getClient("acme"))).resolves.toBe(`tx: ${SET}, public, extensions`);
+  });
+
+  it("searches the extra schemas after the schema of the database URL", async () => {
+    const { Adapter, path } = fixture();
+    const adapter = new DatabasePrismaAdapter({} as DatabasePoolManager, FakePrisma, `${url}?schema=app`, {
+      driverAdapter: Adapter,
+      extraSearchPath: ["public"],
+    });
+    await expect(path(adapter.getClient("acme"))).resolves.toBe('tx: SET LOCAL search_path TO "app", public');
+  });
+
+  it("sets no path for a database URL without a schema", () => {
+    const { Adapter } = fixture();
+    const adapter = new DatabasePrismaAdapter({} as DatabasePoolManager, FakePrisma, url, {
+      driverAdapter: Adapter,
+      extraSearchPath: ["public"],
+    });
+    // The driver adapter is not wrapped.
+    expect(adapter.getClient("acme").options.adapter).toBeInstanceOf(Object);
+    expect(adapter.getClient("acme").options.adapter).not.toHaveProperty("queryRaw");
+  });
+
+  it("refuses an entry that is not a plain identifier", () => {
+    const { Adapter } = fixture();
+    const options = { driverAdapter: Adapter, extraSearchPath: ["public, other"] };
+    expect(() => new SchemaPrismaAdapter(FakePrisma, url, options)).toThrow(/schema/i);
+    expect(() => new DatabasePrismaAdapter({} as DatabasePoolManager, FakePrisma, url, options)).toThrow(/schema/i);
   });
 });
