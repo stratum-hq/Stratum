@@ -194,6 +194,70 @@ describe("withSearchPath", () => {
   );
 });
 
+// Prisma ends its own transactions: it sends COMMIT or ROLLBACK and calls commit() or rollback().
+describe("a transaction that Prisma ends", () => {
+  const sql = (text: string) => ({ sql: text });
+  async function transaction(fail?: string | string[]) {
+    const fake = driver(fail, false, true);
+    const tx = await (await connect(fake.factory).connect()).startTransaction();
+    fake.log.length = 0;
+    return { ...fake, tx };
+  }
+
+  it.each([
+    ["COMMIT", "commit"],
+    ["ROLLBACK", "rollback"],
+  ] as const)("releases the connection after a %s that succeeds, and sends no other statement", async (text, end) => {
+    const { log, tx } = await transaction();
+    await tx.executeRaw(sql(text));
+    await tx[end]();
+    expect(log).toEqual([`tx: ${text}`, `release after ${end}`]);
+  });
+
+  // The order of the Prisma 6 query compiler preview.
+  it.each([
+    ["COMMIT", "commit"],
+    ["ROLLBACK", "rollback"],
+  ] as const)("sends %s itself when %s() comes first, and not a second time", async (text, end) => {
+    const { log, tx } = await transaction();
+    await tx[end]();
+    await tx.executeRaw(sql(text));
+    expect(log).toEqual([`tx: ${text}`, `release after ${end}`]);
+  });
+
+  it("closes the pg client when the ROLLBACK of Prisma fails and a second one fails", async () => {
+    const { log, failure, tx } = await transaction("ROLLBACK");
+    await expect(tx.executeRaw(sql("ROLLBACK"))).rejects.toBe(failure);
+    await tx.rollback();
+    expect(log).toEqual(["tx: ROLLBACK", "tx: ROLLBACK", "client released: true"]);
+  });
+
+  // The Prisma 6 query compiler calls neither commit() nor rollback() after a failed COMMIT.
+  it("ends the transaction at once after a failed COMMIT", async () => {
+    const { log, failure, tx } = await transaction("COMMIT");
+    await expect(tx.executeRaw(sql("COMMIT"))).rejects.toBe(failure);
+    expect(log).toEqual(["tx: COMMIT", "tx: ROLLBACK", "release after rollback"]);
+    await tx.executeRaw(sql("ROLLBACK"));
+    await tx.rollback();
+    await expect(tx.queryRaw(sql("SELECT 1"))).rejects.toThrow(/transaction has ended/);
+    expect(log).toHaveLength(3);
+  });
+
+  it("does not end the transaction for a savepoint statement", async () => {
+    const { log, tx } = await transaction();
+    await tx.executeRaw(sql("ROLLBACK TO SAVEPOINT prisma_sp_0"));
+    await tx.commit();
+    expect(log).toEqual(["tx: ROLLBACK TO SAVEPOINT prisma_sp_0", "tx: COMMIT", "release after commit"]);
+  });
+
+  it("leaves the transaction of a driver that sends COMMIT itself", async () => {
+    const { log, factory } = driver(undefined, true);
+    const tx = await (await connect(factory).connect()).startTransaction();
+    await tx.commit();
+    expect(log.slice(-2)).toEqual([`tx: ${SET}`, "release after commit"]);
+  });
+});
+
 describe("the driver adapter of a database client", () => {
   class FakeDriverAdapter {
     constructor(readonly config: { connectionString: string }) {}

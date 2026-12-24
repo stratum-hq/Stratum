@@ -74,10 +74,7 @@ interface DriverFactory {
 
 const noArgs = (sql: string) => ({ sql, args: [], argTypes: [] });
 
-/**
- * Commits or rolls back. The connection goes back to its pool only when the
- * transaction ended.
- */
+/** Commits or rolls back, and then releases the connection. */
 async function endTransaction(tx: DriverTransaction, sql: "COMMIT" | "ROLLBACK"): Promise<void> {
   // With a phantom query, the driver sends the statement itself.
   if (!tx.options?.usePhantomQuery) {
@@ -92,8 +89,9 @@ async function endTransaction(tx: DriverTransaction, sql: "COMMIT" | "ROLLBACK")
 }
 
 /**
- * Closes the connection of a transaction whose end failed. The transaction can
- * still be open, and the next statement on the connection would commit its work.
+ * Gives up the connection of a transaction whose COMMIT or ROLLBACK failed. The
+ * transaction can still be open, and the next statement on the connection would
+ * commit its work.
  */
 async function discard(tx: DriverTransaction): Promise<void> {
   // A transaction of PrismaPg holds its pg client, and release(true) closes it.
@@ -106,6 +104,56 @@ async function discard(tx: DriverTransaction): Promise<void> {
     .executeRaw(noArgs("ROLLBACK"))
     .then(() => tx.rollback())
     .catch(() => {});
+}
+
+/**
+ * Returns a transaction for the client of Prisma, which sends COMMIT or ROLLBACK
+ * and calls commit() or rollback(). The connection goes back to its pool only
+ * after a COMMIT or ROLLBACK that succeeds. When none succeeded before commit()
+ * or rollback(), or one failed, the transaction is ended here. Some query
+ * engines of Prisma call neither method after a failed COMMIT.
+ */
+function releaseWhenEnded(tx: DriverTransaction): DriverTransaction {
+  // With a phantom query, the driver sends the statement itself.
+  if (tx.options?.usePhantomQuery) return tx;
+  let ended = false; // a COMMIT or ROLLBACK of Prisma succeeded
+  let gone = false; // this function ended the transaction
+  const end = async (sql: "COMMIT" | "ROLLBACK") => {
+    gone = true;
+    await endTransaction(tx, sql);
+  };
+  const refuseWhenGone = () => {
+    // The connection can run the transaction of another caller now.
+    if (gone) throw new Error("The transaction has ended.");
+  };
+  return replaceMembers(tx, {
+    queryRaw: async (query: unknown) => {
+      refuseWhenGone();
+      return tx.queryRaw(query);
+    },
+    executeRaw: async (query: unknown) => {
+      const { sql } = query as { sql?: string };
+      if (sql !== "COMMIT" && sql !== "ROLLBACK") {
+        refuseWhenGone();
+        return tx.executeRaw(query);
+      }
+      if (gone) return 0;
+      try {
+        const result = await tx.executeRaw(query);
+        ended = true;
+        return result;
+      } catch (err) {
+        await end("ROLLBACK").catch(() => {});
+        throw err;
+      }
+    },
+    commit: async () => {
+      if (!gone) await (ended ? tx.commit() : end("COMMIT"));
+    },
+    rollback: async () => {
+      if (!gone) await (ended ? tx.rollback() : end("ROLLBACK"));
+    },
+  }) as DriverTransaction;
 }
 
 const ignoreError = () => {};
@@ -226,7 +274,7 @@ export function withSearchPath<A>(driverAdapter: A, schema: string): A {
     return replaceMembers(connection, {
       queryRaw: (query: unknown) => inTransaction((tx) => tx.queryRaw(query)),
       executeRaw: (query: unknown) => inTransaction((tx) => tx.executeRaw(query)),
-      startTransaction: begin,
+      startTransaction: async (isolationLevel?: unknown) => releaseWhenEnded(await begin(isolationLevel)),
     }) as DriverConnection;
   }
 
