@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { tablePolicyIssues, tablePolicyWarnings, type PolicyRow } from "../rls/policy-check.js";
+import { permissivePolicyIssue, tablePolicyIssues, tablePolicyWarnings, type PolicyRow } from "../rls/policy-check.js";
 
 // Expressions below are in the deparsed form PostgreSQL 16 stores in pg_policies.
 const GENERATED =
@@ -32,7 +32,6 @@ describe("tablePolicyIssues", () => {
       ["no policies", []],
       ["the policy createPolicy generates", [policy({})]],
       ["without NULLIF", [policy({ qual: "(tenant_id = (current_setting('app.current_tenant_id'::text))::uuid)" })]],
-      ["with Stratum's administrative bypass OR the tenant match", [policy({ qual: WITH_BYPASS })]],
       [
         "with the operands reversed",
         [policy({ qual: "((NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid = tenant_id)" })],
@@ -90,7 +89,17 @@ describe("tablePolicyIssues", () => {
       [
         "the bypass alone",
         [policy({ qual: "(current_setting('app.bypass_rls'::text, true) = 'on'::text)" })],
-        /does not filter by tenant/,
+        /reads app\.bypass_rls/,
+      ],
+      ["the 1.x bypass ORed with the tenant match", [policy({ qual: WITH_BYPASS })], /reads app\.bypass_rls/],
+      ["the 1.x bypass in WITH CHECK only", [policy({ with_check: WITH_BYPASS })], /reads app\.bypass_rls/],
+      [
+        "a restrictive policy that reads the setting in another case",
+        [
+          policy({}),
+          policy({ policyname: "r", permissive: "RESTRICTIVE", qual: "(current_setting('App.Bypass_RLS'::text) <> 'x'::text)" }),
+        ],
+        /"r" reads app\.bypass_rls/,
       ],
       ["a WITH CHECK of true", [policy({ with_check: "true" })], /WITH CHECK \(true\) does not filter by tenant/],
       ["a restrictive tenant_isolation", [policy({ permissive: "RESTRICTIVE" })], /restrictive, not permissive/],
@@ -208,27 +217,23 @@ describe("the control role model of migration 032", () => {
   const control = (overrides: Partial<PolicyRow>) =>
     policy({ policyname: "stratum_control_plane", qual: "true", with_check: "true", roles: ["stratum_control"], ...overrides });
 
-  it("accepts tenant_isolation in the legacy form of migration 032", () => {
-    expect(tablePolicyIssues([policy({ qual: LEGACY(), with_check: LEGACY() })], "public")).toEqual([]);
-  });
-
-  it("accepts the legacy function qualified with the schema of the tenants table", () => {
-    expect(tablePolicyIssues([policy({ qual: LEGACY("tenancy.stratum_legacy_bypass") })], "tenancy")).toEqual([]);
-  });
-
-  it("rejects the legacy function qualified with another schema", () => {
-    expect(tablePolicyIssues([policy({ qual: LEGACY("public.stratum_legacy_bypass") })], "tenancy").join("; ")).toMatch(
-      /USING/,
+  it("refuses tenant_isolation in the legacy form of migration 032", () => {
+    expect(tablePolicyIssues([policy({ qual: LEGACY(), with_check: LEGACY() })], "public").join("; ")).toMatch(
+      /"tenant_isolation".*calls stratum_legacy_bypass\(\)/,
     );
   });
 
-  it("rejects the legacy function without a tenant match", () => {
-    const qual = "( SELECT stratum_legacy_bypass() AS stratum_legacy_bypass)";
-    expect(tablePolicyIssues([policy({ qual })], "public").join("; ")).toMatch(/USING/);
+  // The CLI reads 1.x databases with permissivePolicyIssue.
+  it("accepts the legacy form in permissivePolicyIssue, with the function in the schema of tenants only", () => {
+    expect(permissivePolicyIssue(policy({ qual: LEGACY() }), "public")).toBeNull();
+    expect(permissivePolicyIssue(policy({ qual: LEGACY("tenancy.stratum_legacy_bypass") }), "tenancy")).toBeNull();
+    expect(permissivePolicyIssue(policy({ qual: LEGACY("public.stratum_legacy_bypass") }), "tenancy")).toMatch(/USING/);
+    const alone = "( SELECT stratum_legacy_bypass() AS stratum_legacy_bypass)";
+    expect(permissivePolicyIssue(policy({ qual: alone }), "public")).toMatch(/USING/);
   });
 
   it("accepts stratum_control_plane for exactly the control role", () => {
-    expect(tablePolicyIssues([policy({ qual: LEGACY() }), control({})], "public")).toEqual([]);
+    expect(tablePolicyIssues([policy({}), control({})], "public")).toEqual([]);
   });
 
   it("accepts stratum_control_plane for a configured control role", () => {

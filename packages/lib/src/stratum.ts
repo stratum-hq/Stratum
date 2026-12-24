@@ -75,32 +75,28 @@ import type {
 } from "@stratum-hq/core";
 import { StratumError, TenantEvent, warnDeprecated } from "@stratum-hq/core";
 import { assertRoleSubjectToRls, migrate } from "./migrate.js";
-import { markAdminPool } from "./pool-helpers.js";
 import { assertRoleName } from "./migration-sql.js";
 import {
   checkRoleModel,
   currentLogin,
   warnLegacyKeyHash,
   warnLegacyKeyHashesDefault,
-  warnNoAdminPool,
 } from "./role-model.js";
 import { redactUrlForAudit } from "./url-redaction.js";
 
 export interface StratumOptions {
   /**
-   * The application's pool. With `adminPool`, the library runs no query of
-   * its own on it; initialize() only checks its role. Without `adminPool`,
-   * the library runs every query on it. A 2.0 schema has no legacy
-   * app.bypass_rls path, so a login that row-level security limits then has no
-   * access across tenants.
+   * The application's pool, on a login that row-level security limits. The
+   * library runs none of its own work on it. initialize() reads it to check
+   * that login: that it is not the login of `adminPool` (with autoMigrate),
+   * and that it fits the role model.
    */
   pool: pg.Pool;
   /**
    * The library's own pool: a login that is a member of the control
-   * role. Every library query and autoMigrate run on it. Optional
-   * in 1.x, with a deprecation warning when absent; required in 2.0.
+   * role. Every library query and autoMigrate run on it. Required.
    */
-  adminPool?: pg.Pool;
+  adminPool: pg.Pool;
   /**
    * The control role. Default: the role the database's policies name, else
    * `stratum_control`. autoMigrate passes it to migrate().
@@ -122,17 +118,21 @@ export interface StratumOptions {
   /**
    * When true, initialize() (and migrations) hard-fail if the PG role has
    * BYPASSRLS. Checked on every initialize, whether or not a migration runs.
-   * With adminPool, initialize() also fails when the login of pool does not
-   * fit the role model, including when it can create objects in the schema
-   * of the Stratum tables. Use in production.
+   * initialize() also fails when the login of pool does not fit the role
+   * model, including when it can create objects in the schema of the Stratum
+   * tables. Use in production.
    */
   enforceRls?: boolean;
 }
 
+/** The error of new Stratum() without an adminPool. */
+const ADMIN_POOL_REQUIRED =
+  "[stratum] adminPool is required since 2.0: a pool whose login is a member of the control role.\n" +
+  "See https://docs.stratum-hq.org/guides/hardening-roles/";
+
 export class Stratum {
   private readonly pool: pg.Pool;
   private readonly appPool: pg.Pool;
-  private readonly hasAdminPool: boolean;
   private readonly controlRole: string | undefined;
   private readonly allowLegacyKeyHashes: boolean;
   private readonly keyPrefix: string;
@@ -142,10 +142,11 @@ export class Stratum {
   private initPromise: Promise<void> | null = null;
 
   constructor(options: StratumOptions) {
-    // Every library query runs on this.pool: the admin pool when there is one.
-    this.pool = options.adminPool ?? options.pool;
+    // A JavaScript caller has no type check.
+    if (!options.adminPool) throw new Error(ADMIN_POOL_REQUIRED);
+    // Every library query runs on this.pool.
+    this.pool = options.adminPool;
     this.appPool = options.pool;
-    this.hasAdminPool = options.adminPool !== undefined;
     if (options.controlRole !== undefined) assertRoleName(options.controlRole, "control role");
     this.controlRole = options.controlRole;
     this.allowLegacyKeyHashes = options.allowLegacyKeyHashes ?? true;
@@ -153,8 +154,6 @@ export class Stratum {
     this.logger = options.logger ?? defaultLogger;
     this.autoMigrate = options.autoMigrate ?? false;
     this.enforceRls = options.enforceRls ?? false;
-    if (options.adminPool) markAdminPool(options.adminPool);
-    else warnNoAdminPool();
     // Read the option before its default applies: only an unset option changes in 2.0.
     if (options.allowLegacyKeyHashes === undefined && process.env.STRATUM_API_KEY_HMAC_SECRET) {
       warnLegacyKeyHashesDefault();
@@ -188,33 +187,28 @@ export class Stratum {
           "Set enforceRls: true for every deployment other than development and test.",
         );
       }
-      if (this.hasAdminPool) {
-        // autoMigrate grants the control role to the login of adminPool, so
-        // that login must not be the application's.
-        const admin = await currentLogin(this.pool);
-        if (admin === (await currentLogin(this.appPool))) {
-          throw new Error(
-            `[stratum] adminPool and pool log in as the same role "${admin}". adminPool must be a separate ` +
-              "login: autoMigrate makes it a member of the control role, which passes every Stratum policy.",
-          );
-        }
+      // autoMigrate grants the control role to the login of adminPool, so
+      // that login must not be the application's.
+      const admin = await currentLogin(this.pool);
+      if (admin === (await currentLogin(this.appPool))) {
+        throw new Error(
+          `[stratum] adminPool and pool log in as the same role "${admin}". adminPool must be a separate ` +
+            "login: autoMigrate makes it a member of the control role, which passes every Stratum policy.",
+        );
       }
       this.logger.info("running auto-migration");
-      // With adminPool, enforceRls is about the application login, which
-      // checkRoleModel checks below; the admin login may have BYPASSRLS.
+      // No enforceRls here: it is about the application login, which is checked
+      // below. The admin login may have BYPASSRLS.
       await migrate({
         pool: this.pool,
-        enforceRls: this.enforceRls && !this.hasAdminPool,
         controlRole: this.controlRole,
-        // Only the admin login may be granted the control role.
-        applyControlRole: this.hasAdminPool,
+        applyControlRole: true,
       });
       this.logger.info("auto-migration complete");
-    } else if (this.enforceRls) {
-      await assertRoleSubjectToRls(this.appPool);
     }
+    if (this.enforceRls) await assertRoleSubjectToRls(this.appPool);
     await checkRoleModel({
-      adminPool: this.hasAdminPool ? this.pool : undefined,
+      adminPool: this.pool,
       appPool: this.appPool,
       controlRole: this.controlRole,
       strict: this.enforceRls,

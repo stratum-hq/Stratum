@@ -45,7 +45,8 @@ declare const tenantId: string;
 export async function guideSharedTable() {
   // Control plane: always PostgreSQL
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-  const stratum = new Stratum({ pool, autoMigrate: true });
+  const adminPool = new Pool({ connectionString: process.env.DATABASE_ADMIN_URL });
+  const stratum = new Stratum({ pool, adminPool, autoMigrate: true });
   await stratum.initialize();
 
   // MySQL adapter for application data

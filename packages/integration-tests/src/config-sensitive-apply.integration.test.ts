@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { Stratum } from "@stratum-hq/lib";
-import { getPool, closePool, runMigrations, cleanTestData, getAdminPool } from "./helpers/db.js";
+import { getPool, closePool, runMigrations, cleanTestData, getAdminPool, getAppPool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 /**
@@ -15,7 +15,7 @@ describe("sensitive flag applied to descendant overrides (integration)", () => {
   beforeAll(async () => {
     process.env.STRATUM_ENCRYPTION_KEY = KEY;
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   });
 
   afterEach(async () => {

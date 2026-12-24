@@ -24,7 +24,10 @@ const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL ?? "postgres://localhost:5432/stratum_dev",
 });
 
-const stratum = new Stratum({ pool, autoMigrate: true });
+// The library runs on the admin login, a member of the Stratum control role.
+const adminPool = new pg.Pool({ connectionString: process.env.DATABASE_ADMIN_URL });
+
+const stratum = new Stratum({ pool, adminPool, autoMigrate: true });
 await stratum.initialize();
 
 // The tenant binding comes from a signed token, so the server refuses to start

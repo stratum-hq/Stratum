@@ -8,6 +8,7 @@ import {
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
 } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
@@ -38,7 +39,7 @@ describe("Encryption & Key Rotation (integration)", () => {
   beforeAll(async () => {
     process.env.STRATUM_ENCRYPTION_KEY = "test-encryption-key-32chars-long!";
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   });
 
   afterEach(async () => {
@@ -143,7 +144,7 @@ describe("Key rotation resume after a partial failure (integration)", () => {
   beforeAll(async () => {
     delete process.env.STRATUM_ENCRYPTION_KEY_PREVIOUS;
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   });
 
   afterEach(async () => {
@@ -194,7 +195,7 @@ describe("Key rotation resume after a partial failure (integration)", () => {
     process.env.STRATUM_ENCRYPTION_KEY = OLD_KEY;
 
     // First run: the first batch commits, then the second batch cannot connect.
-    const interrupted = new Stratum({ pool: poolFailingOnConnect(getPool(), 2) });
+    const interrupted = new Stratum({ pool: getAppPool(), adminPool: poolFailingOnConnect(getAdminPool(), 2) });
     await expect(interrupted.rotateEncryptionKey(OLD_KEY, NEW_KEY)).rejects.toThrow(
       "injected connection failure",
     );
@@ -284,7 +285,7 @@ describe("Key rotation with an old key that opens no value (integration)", () =>
 
   it("rejects the rotation, leaves every row unchanged, and logs no success", async () => {
     const { warnings, logger } = recordingLogger();
-    const stratum = new Stratum({ pool, logger });
+    const stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool(), logger });
     const tenant = await stratum.createTenant({ name: "Rotation Wrong Key", slug: uniqueSlug("rot_wrong") });
 
     process.env.STRATUM_ENCRYPTION_KEY = OLD_KEY;
@@ -319,7 +320,7 @@ describe("Key rotation with an old key that opens no value (integration)", () =>
 
   it("logs a distinct warning when some rows decrypt with neither key", async () => {
     const { warnings, logger } = recordingLogger();
-    const stratum = new Stratum({ pool, logger });
+    const stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool(), logger });
     const tenant = await stratum.createTenant({ name: "Rotation Partial", slug: uniqueSlug("rot_partial") });
 
     process.env.STRATUM_ENCRYPTION_KEY = OLD_KEY;

@@ -7,6 +7,7 @@ import {
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
 } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
@@ -24,7 +25,7 @@ describe("config audit redaction + archived-ancestor locks (integration)", () =>
   beforeAll(async () => {
     process.env.STRATUM_ENCRYPTION_KEY = "test-encryption-key-32chars-long!";
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   });
 
   afterEach(async () => {

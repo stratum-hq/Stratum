@@ -5,7 +5,6 @@ import {
   drizzleWithTenant,
   drizzleWithTenantScope,
   sequelizeWithTenantScope,
-  withRlsBypass,
   type DrizzleLike,
 } from "../index.js";
 
@@ -29,12 +28,6 @@ beforeEach(() => {
 afterEach(() => emitWarning.mockRestore());
 
 describe("deprecation warnings", () => {
-  it("warns one time for two calls of withRlsBypass", async () => {
-    await withRlsBypass(pool, async () => 1);
-    await withRlsBypass(pool, async () => 2);
-    expect(codes()).toEqual(["STRATUM_WITH_RLS_BYPASS"]);
-  });
-
   it("warns one time for two calls of drizzleWithTenantScope", () => {
     drizzleWithTenantScope(drizzle, () => "t", pool);
     drizzleWithTenantScope(drizzle, () => "t", pool);

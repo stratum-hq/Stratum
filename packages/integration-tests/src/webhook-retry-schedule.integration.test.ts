@@ -1,6 +1,14 @@
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
 import { Stratum } from "@stratum-hq/lib";
-import { getPool, closePool, runMigrations, cleanTestData, getAdminPool } from "./helpers/db.js";
+import {
+  getPool,
+  closePool,
+  runMigrations,
+  cleanTestData,
+  getAdminPool,
+  getAppPool,
+  useControlPlaneLogins,
+} from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 // A failed delivery must be retried when it is due, with no other event to
@@ -57,7 +65,7 @@ describe("webhook retry schedule (integration)", () => {
   });
 
   it("makes the second attempt when it is due, with no other trigger", async () => {
-    const stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    const stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
     const id = await pendingDelivery(0);
 
     await stratum.processWebhookDeliveries();
@@ -74,6 +82,7 @@ describe("webhook retry schedule (integration)", () => {
     const id = await pendingDelivery(4);
     const { buildApp } = await import("../../control-plane/dist/app.js");
     const cpDb = await import("../../control-plane/dist/db/connection.js");
+    const restoreLogins = useControlPlaneLogins();
     const app = await buildApp();
     app.log.level = "silent";
     try {
@@ -86,6 +95,7 @@ describe("webhook retry schedule (integration)", () => {
     } finally {
       await app.close();
       await cpDb.closePool();
+      restoreLogins();
     }
   });
 });

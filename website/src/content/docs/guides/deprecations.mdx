@@ -25,6 +25,13 @@ The files that `stratum init`, `stratum scaffold docker` and `stratum scaffold e
 
 `@stratum-hq/sdk` emits no warning where `process.emitWarning` does not exist, as in a browser.
 
+## What 2.0 does instead
+
+2.0 does not emit two of these warnings, because the change is made:
+
+- `new Stratum()` without `adminPool` throws an error.
+- `@stratum-hq/db-adapters` has no `withRlsBypass`.
+
 ## APIs that emit no warning
 
 A constant or a type cannot emit a warning. 2.0 removes these names:

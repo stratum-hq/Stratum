@@ -6,6 +6,8 @@ import {
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
+  useControlPlaneLogins,
 } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
@@ -23,15 +25,18 @@ let app: Awaited<ReturnType<ControlPlaneApp["buildApp"]>>;
 let cpDb: ControlPlaneDb;
 let stratum: Stratum;
 
+let restoreLogins: () => void;
+
 describe("control-plane API key lifecycle against real Postgres (integration)", () => {
   let tenantId: string;
   let operatorKey: string;
 
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
     const cpApp: ControlPlaneApp = await import("../../control-plane/dist/app.js");
     cpDb = await import("../../control-plane/dist/db/connection.js");
+    restoreLogins = useControlPlaneLogins();
     app = await cpApp.buildApp();
     app.log.level = "silent";
     await app.ready();
@@ -42,6 +47,7 @@ describe("control-plane API key lifecycle against real Postgres (integration)", 
     await cpDb.closePool();
     await cleanTestData();
     await closePool();
+    restoreLogins();
   });
 
   beforeEach(async () => {

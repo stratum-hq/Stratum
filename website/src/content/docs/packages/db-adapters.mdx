@@ -321,13 +321,14 @@ import { createPglitePool, createRestrictedPool } from "@stratum-hq/db-adapters/
 
 // In-memory database. Pass PGlite options, such as { dataDir: "idb://my-db" }, to keep data.
 const pool = await createPglitePool();
-const stratum = new Stratum({ pool, autoMigrate: true });
+// Row-level security applies only to a role that is not a superuser.
+const appPool = await createRestrictedPool(pool);
+
+// The library runs on the superuser pool, and appPool is the application login.
+const stratum = new Stratum({ adminPool: pool, pool: appPool, autoMigrate: true });
 await stratum.initialize();
 
 const acme = await stratum.createTenant({ name: "Acme", slug: "acme" });
-
-// Row-level security applies only to a role that is not a superuser.
-const appPool = await createRestrictedPool(pool);
 await withTenantContext(appPool, acme.id, (client) =>
   client.query("SELECT * FROM config_entries"),
 );

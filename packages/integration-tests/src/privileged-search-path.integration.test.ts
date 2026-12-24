@@ -173,7 +173,7 @@ beforeAll(async () => {
   await su.query(`GRANT "${control}" TO "${ADMIN}"`);
 
   // Two tenants, one under the other, so the tree checks walk a parent.
-  const lib = new Stratum({ pool: suPool, logger: noopLogger });
+  const lib = new Stratum({ pool: suPool, adminPool: suPool, logger: noopLogger });
   const root = await lib.createTenant({ name: "SP Root", slug: "sp_root" });
   await lib.createTenant({ name: "SP Child", slug: "sp_child", parent_id: root.id });
   // A schema-per-tenant tenant whose schema is migrated before the planting.

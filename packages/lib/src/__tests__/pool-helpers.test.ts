@@ -57,6 +57,13 @@ describe.each(helpers)("%s", (_name, helper) => {
     expect(release.mock.calls[0][0]).toBeUndefined();
   });
 
+  it("sends only the transaction statements around the work", async () => {
+    const { pool, query } = makeFakePool({});
+
+    await helper(pool, (client) => client.query("SELECT work"));
+    expect(query.mock.calls.map((call) => call[0])).toEqual(["BEGIN", "SELECT work", "COMMIT"]);
+  });
+
   it("commits and returns the connection to the pool when the work succeeds", async () => {
     const { pool, query, release } = makeFakePool({});
 

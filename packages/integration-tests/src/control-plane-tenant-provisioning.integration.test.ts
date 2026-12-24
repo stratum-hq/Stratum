@@ -9,7 +9,15 @@ import {
   databaseExists,
   dropDatabase,
 } from "@stratum-hq/db-adapters";
-import { getPool, closePool, runMigrations, cleanTestData, getAdminPool } from "./helpers/db.js";
+import {
+  getPool,
+  closePool,
+  runMigrations,
+  cleanTestData,
+  getAdminPool,
+  getAppPool,
+  useControlPlaneLogins,
+} from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 // POST /tenants for isolated strategies drives the real control-plane app
@@ -60,12 +68,15 @@ async function statusOf(id: string): Promise<string | undefined> {
   return res.rows[0]?.status;
 }
 
+let restoreLogins: () => void;
+
 describe("control-plane tenant provisioning (integration)", () => {
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
     const cpApp: ControlPlaneApp = await import("../../control-plane/dist/app.js");
     cpDb = await import("../../control-plane/dist/db/connection.js");
+    restoreLogins = useControlPlaneLogins();
     app = await cpApp.buildApp();
     app.log.level = "silent";
     await app.ready();
@@ -83,6 +94,7 @@ describe("control-plane tenant provisioning (integration)", () => {
       for (const slug of databaseSlugs) await dropDatabase(c, slug).catch(() => {});
     });
     await closePool();
+    restoreLogins();
   });
 
   it("creates a SCHEMA_PER_TENANT tenant active with its schema, and purge drops the schema", async () => {

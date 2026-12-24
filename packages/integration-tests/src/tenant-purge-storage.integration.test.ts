@@ -11,7 +11,7 @@ import {
   dropDatabase,
   getDatabaseName,
 } from "@stratum-hq/db-adapters";
-import { getPool, closePool, runMigrations, cleanTestData, getAdminPool } from "./helpers/db.js";
+import { getPool, closePool, runMigrations, cleanTestData, getAdminPool, getAppPool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 /**
@@ -31,7 +31,7 @@ const databaseSlugs: string[] = [];
 
 beforeAll(async () => {
   await runMigrations();
-  stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+  stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
 });
 
 afterEach(async () => {
@@ -60,10 +60,10 @@ async function withConn<T>(fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
 
 /**
  * Provisioning runs on the library's pool, so the role that later purges the
- * storage owns it. In admin mode (helpers/db.ts) that is the admin login.
+ * storage owns it. That is the admin login of helpers/db.ts.
  */
 async function withProvisioningConn<T>(fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
-  const c = await (getAdminPool() ?? getPool()).connect();
+  const c = await (getAdminPool()).connect();
   try {
     return await fn(c);
   } finally {

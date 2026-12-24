@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { Stratum, noopLogger } from "@stratum-hq/lib";
 import { ValidationError } from "@stratum-hq/core";
-import { getPool, closePool, runMigrations, cleanTestData, getAdminPool } from "./helpers/db.js";
+import { getPool, closePool, runMigrations, cleanTestData, getAdminPool, getAppPool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 const BASE = { baseDomains: ["example.app"] };
@@ -14,7 +14,7 @@ describe("tenant by host (integration)", () => {
 
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool(), logger: noopLogger });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool(), logger: noopLogger });
   });
 
   afterEach(async () => {

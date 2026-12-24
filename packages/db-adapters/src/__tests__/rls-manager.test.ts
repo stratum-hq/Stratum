@@ -6,6 +6,7 @@ import {
   disableRLS,
   isRLSEnabled,
 } from "../rls/manager.js";
+import { createIsolationPolicy, migrateTable } from "../migration-helpers.js";
 
 // ---------------------------------------------------------------------------
 // Mock pg.PoolClient
@@ -283,5 +284,18 @@ describe("RLS Manager", () => {
       const result = await isRLSEnabled(client, "nonexistent");
       expect(result).toBe(false);
     });
+  });
+
+  describe("a table with a policy of the 1.x legacy path", () => {
+    const BYPASS = `((current_setting('app.bypass_rls'::text, true) = 'on'::text) OR ${GENERATED})`;
+    const FUNCTION = `(( SELECT stratum_legacy_bypass() AS stratum_legacy_bypass) OR ${GENERATED})`;
+
+    for (const [name, run] of Object.entries({ createPolicy, createIsolationPolicy, migrateTable })) {
+      it.each([BYPASS, FUNCTION])(`${name} throws and changes nothing for %s`, async (qual) => {
+        vi.mocked(client.query).mockResolvedValue({ rows: [existingPolicy(qual)] } as never);
+        await expect(run(client, "orders")).rejects.toThrow(/legacy path/);
+        expect(client.query).toHaveBeenCalledTimes(1);
+      });
+    }
   });
 });

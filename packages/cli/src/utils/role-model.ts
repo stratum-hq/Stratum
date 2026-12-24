@@ -108,23 +108,5 @@ export function roleModelChecks(report: RoleModelReport): RoleModelCheck[] {
     });
   }
 
-  if (report.legacyBypass === false) {
-    checks.push({ status: "pass", label: "Legacy switch", summary: "Off: app.bypass_rls admits nothing" });
-  } else if (report.legacyBypass === true) {
-    checks.push({
-      status: "warn",
-      label: "Legacy switch",
-      summary: "On: a session that sets app.bypass_rls passes the tenant policies",
-      details: ["Once every client uses adminPool, run: stratum db lock"],
-    });
-  } else {
-    checks.push({
-      status: "warn",
-      label: "Legacy switch",
-      summary: "Not checked",
-      details: ["Pass --admin-database-url (or DATABASE_ADMIN_URL), a member of the control role, to read it."],
-    });
-  }
-
   return checks;
 }

@@ -69,7 +69,7 @@ export async function startPlayground(onStatus: (message: string) => void): Prom
   const pool = await createPglitePool();
   const migrations = await applySchema(pool, onStatus);
   const appPool = await createRestrictedPool(pool);
-  const stratum = new Stratum({ pool });
+  const stratum = new Stratum({ adminPool: pool, pool: appPool });
   await stratum.initialize();
 
   return {

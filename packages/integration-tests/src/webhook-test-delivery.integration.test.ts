@@ -6,11 +6,11 @@ import { EventEmitter } from "node:events";
 import type { AddressInfo } from "node:net";
 import { Stratum, verifyWebhookSignature } from "@stratum-hq/lib";
 import {
-  getPool,
   closePool,
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
 } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
@@ -37,7 +37,7 @@ describe("Stratum.testWebhook (integration)", () => {
 
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   });
 
   beforeEach(async () => {

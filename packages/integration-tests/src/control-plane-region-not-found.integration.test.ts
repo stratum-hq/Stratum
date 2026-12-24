@@ -1,6 +1,14 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { Stratum } from "@stratum-hq/lib";
-import { getPool, closePool, runMigrations, cleanTestData, getAdminPool } from "./helpers/db.js";
+import {
+  getPool,
+  closePool,
+  runMigrations,
+  cleanTestData,
+  getAdminPool,
+  getAppPool,
+  useControlPlaneLogins,
+} from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 // A caller must be able to tell a missing region from a server fault, so the
@@ -34,12 +42,15 @@ function send(method: "GET" | "PATCH" | "DELETE" | "POST", url: string, payload?
   return app.inject({ method, url, headers: { "x-api-key": operatorKey }, ...(payload ? { payload } : {}) });
 }
 
+let restoreLogins: () => void;
+
 describe("control-plane region not found (integration)", () => {
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
     const cpApp: ControlPlaneApp = await import("../../control-plane/dist/app.js");
     cpDb = await import("../../control-plane/dist/db/connection.js");
+    restoreLogins = useControlPlaneLogins();
     app = await cpApp.buildApp();
     app.log.level = "silent";
     await app.ready();
@@ -53,6 +64,7 @@ describe("control-plane region not found (integration)", () => {
     await app.close();
     await cpDb.closePool();
     await closePool();
+    restoreLogins();
   });
 
   it.each([

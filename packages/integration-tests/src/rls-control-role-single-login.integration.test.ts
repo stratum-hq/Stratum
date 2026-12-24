@@ -89,9 +89,7 @@ describe("a new database for a login with CREATEROLE", () => {
   };
 
   it("does not make the login a member of the control role without the opt-in", async () => {
-    await expect(new Stratum({ pool, autoMigrate: true, logger: capture() }).initialize()).rejects.toThrow(
-      CONTROL,
-    );
+    await expect(migrate({ pool })).rejects.toThrow(CONTROL);
     expect(await isMember()).toBe(false);
     expect((await suDb.query("SELECT to_regclass('tenants') IS NULL AS absent")).rows[0].absent).toBe(true);
   });
@@ -125,19 +123,18 @@ describe("a new database for a login with CREATEROLE", () => {
 
 describe("a pool login that is a member of the control role", () => {
   beforeAll(async () => {
-    // A DBA grants the control role to the application login by mistake, and
-    // the application uses that login alone.
+    // A DBA grants the control role to the application login by mistake.
     await suDb.query(`GRANT "${CONTROL}" TO "${APP}"`);
   });
 
-  it("makes initialize() warn in single-pool mode", async () => {
+  it("makes initialize() warn", async () => {
     const logger = capture();
-    await new Stratum({ pool: appPool, logger }).initialize();
+    await new Stratum({ pool: appPool, adminPool: pool, logger }).initialize();
     expect(logger.warnings.join("\n")).toMatch(/member of the control role/);
   });
 
   it("makes initialize() throw with enforceRls", async () => {
-    await expect(new Stratum({ pool: appPool, enforceRls: true, logger: capture() }).initialize()).rejects.toThrow(
+    await expect(new Stratum({ pool: appPool, adminPool: pool, enforceRls: true, logger: capture() }).initialize()).rejects.toThrow(
       /member of the control role/,
     );
   });
