@@ -88,7 +88,6 @@ for (const name of row.follows ?? []) {
       : newest(name, view(`${peer}@${targets.get(peer)}`, `dependencies.${name}`)[0]),
   );
 }
-const checked = [...new Set([...row.peers, ...(row.follows ?? [])])];
 
 run("npm", [
   "install",
@@ -102,7 +101,7 @@ run("npm", [
 // npm can keep the old copy of a peer inside a workspace and put the new one at
 // the root. Remove the old copy, so that the workspace resolves the new one.
 for (const directory of directories) {
-  for (const name of checked) {
+  for (const name of targets.keys()) {
     const own = join(ROOT, directory, "node_modules", name);
     if (existsSync(own) && installedManifest(name, directory).version !== targets.get(name)) {
       rmSync(own, { recursive: true });
@@ -112,7 +111,7 @@ for (const directory of directories) {
 
 // A test of the wrong copy proves nothing.
 for (const directory of directories) {
-  for (const name of checked) {
+  for (const name of targets.keys()) {
     const found = installedManifest(name, directory).version;
     console.log(`${directory} resolves ${name} ${found}`);
     if (found !== targets.get(name)) {
