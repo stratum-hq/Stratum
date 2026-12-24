@@ -60,6 +60,18 @@ jobs:
           docker run -d --name mysql -p 3306:3306 -e MYSQL_ALLOW_EMPTY_PASSWORD=yes mysql:8.4
           timeout 120 sh -c 'until docker exec mysql mysqladmin ping -h 127.0.0.1 --silent; do sleep 2; done'
           echo "MYSQL_URL=mysql://root@localhost:3306" >> "$GITHUB_ENV"
+      - name: Start MongoDB 8
+        if: matrix.database == 'mongodb'
+        # Change streams need a replica set, so one single-node set serves all tests.
+        # The member is localhost:27017, so MONGODB_URL needs no query string:
+        # the tests append a database name to it.
+        run: |
+          docker run -d --name mongo -p 27017:27017 mongo:8 --replSet rs0 --bind_ip_all
+          timeout 60 sh -c 'until docker exec mongo mongosh --quiet --eval "db.hello()" >/dev/null 2>&1; do sleep 1; done'
+          docker exec mongo mongosh --quiet --eval 'rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "localhost:27017" }] })'
+          timeout 60 sh -c 'until docker exec mongo mongosh --quiet --eval "db.hello().isWritablePrimary" | grep -q true; do sleep 1; done'
+          echo "MONGODB_URL=mongodb://localhost:27017" >> "$GITHUB_ENV"
+          echo "MONGODB_RS_URL=mongodb://localhost:27017/?directConnection=true" >> "$GITHUB_ENV"
       - name: Test with the peer version
         env:
           PACKAGE: ${{ matrix.package }}

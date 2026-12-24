@@ -49,7 +49,7 @@ version: "3.8"
 
 services:
   db:
-    image: mongo:7
+    image: mongo:8
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${dbName}
       MONGO_INITDB_ROOT_PASSWORD: dev_password

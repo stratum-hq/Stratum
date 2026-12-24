@@ -42,5 +42,15 @@
     "integration": "pglite-range"
   },
   { "package": "mysql", "version": "3.0.1", "peers": ["knex"], "database": "mysql" },
-  { "package": "mysql", "version": "3", "peers": ["knex"], "database": "mysql" }
+  { "package": "mysql", "version": "3", "peers": ["knex"], "database": "mysql" },
+  { "package": "mongodb", "version": "7.0.0", "peers": ["mongodb"], "with": ["mongoose@9.0.0"], "database": "mongodb" },
+  {
+    "package": "mongodb",
+    "version": "7",
+    "peers": ["mongodb"],
+    "database": "mongodb",
+    "skip": ["mongoose-plugin", "scope-boundaries-mongoose", "test-utils-assertion-mongoose", "watch-deletes"]
+  },
+  { "package": "mongodb", "version": "9.0.0", "peers": ["mongoose"], "follows": ["mongodb"], "database": "mongodb" },
+  { "package": "mongodb", "version": "9", "peers": ["mongoose"], "follows": ["mongodb"], "database": "mongodb" }
 ]
