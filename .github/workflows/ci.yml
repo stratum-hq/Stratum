@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: ["20", "22", "24", "26"]
+        node-version: ["22.12.0", "24", "26"]
     services:
       postgres:
         image: postgres:16
@@ -49,18 +49,18 @@ jobs:
       # The Node.js version does not change the result of the secret scan, lint
       # or typecheck, so one job of the matrix runs them.
       - name: Secret scan
-        if: matrix.node-version == '20'
+        if: matrix.node-version == '24'
         run: npm run lint:secrets
 
       # Lint and typecheck run here too, not only in the pre-push hook, so a
       # `--no-verify` push or a fork PR cannot skip them. This mirrors what
       # `npm run verify` does locally, keeping CI and the hook in agreement.
       - name: Lint
-        if: matrix.node-version == '20'
+        if: matrix.node-version == '24'
         run: npm run lint
 
       - name: Typecheck
-        if: matrix.node-version == '20'
+        if: matrix.node-version == '24'
         run: npm run typecheck
 
       - name: Build packages

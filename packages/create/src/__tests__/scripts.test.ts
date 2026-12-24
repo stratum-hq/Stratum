@@ -46,7 +46,7 @@ function expectScriptsResolve(projectDir: string, entry: string, runner: DevRunn
   const emitted = path.posix.relative(compilerOptions.rootDir, `src/${entry}`);
   expect(start).toBe(`node dist/${emitted}.js`);
 
-  // Node 20 cannot run a .ts file, so dev needs a TypeScript runner.
+  // Node.js 22.12 cannot run a .ts file without a flag, so dev needs a TypeScript runner.
   if (runner === "tsx") {
     expect(dev).toBe(`tsx watch --env-file=.env src/${entry}.ts`);
   } else {

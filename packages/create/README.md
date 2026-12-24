@@ -36,7 +36,7 @@ npx @stratum-hq/create my-app [options]
 
 - **express** (default): Express server in `src/index.ts` with tenant middleware that resolves the tenant from a verified JWT, a tenant-aware `/tenants` route, and TypeScript config.
 - **fastify**: Fastify server in `src/index.ts` with an `onRequest` hook that resolves the tenant from a verified JWT, a tenant-aware `/tenants` route, and TypeScript config.
-- **nextjs**: Next.js 16 project with a proxy (`src/proxy.ts`, Node.js runtime) that resolves the tenant from a verified JWT. It needs Node.js 20.9 or later.
+- **nextjs**: Next.js 16 project with a proxy (`src/proxy.ts`, Node.js runtime) that resolves the tenant from a verified JWT. It needs Node.js 22.12 or later.
 
 ## Presets
 
@@ -60,7 +60,7 @@ npx @stratum-hq/create my-app --preset mysql-shared-knex-express
 
 Every combination in the table works with every framework: `express`, `fastify`, `nextjs`, `hono`, `nestjs`, or `none`. An invalid preset exits with an error before anything is written. The Drizzle presets write their table definitions to `src/schema.ts`, which `drizzle.config.ts` points at.
 
-The Prisma presets use Prisma 7, which needs Node.js 20.19, 22.12, or 24 and later. `npx prisma generate` writes the client to `src/generated/prisma`. `prisma.config.ts` reads the connection URL from `DATABASE_URL`. Each client connects through `PrismaPg` from `@prisma/adapter-pg`, and the schema and database presets pass `{ driverAdapter: PrismaPg }` to their adapter. A project that an earlier release generated keeps its Prisma version: see the [Prisma 7 upgrade guide](https://www.prisma.io/docs/orm/more/upgrade-guides/upgrading-versions/upgrading-to-prisma-7).
+The Prisma presets use Prisma 7, which needs Node.js 22.12 or a later 22 release, or Node.js 24 or later. `npx prisma generate` writes the client to `src/generated/prisma`. `prisma.config.ts` reads the connection URL from `DATABASE_URL`. Each client connects through `PrismaPg` from `@prisma/adapter-pg`, and the schema and database presets pass `{ driverAdapter: PrismaPg }` to their adapter. A project that an earlier release generated keeps its Prisma version: see the [Prisma 7 upgrade guide](https://www.prisma.io/docs/orm/more/upgrade-guides/upgrading-versions/upgrading-to-prisma-7).
 
 ### Tenant isolation on PostgreSQL
 

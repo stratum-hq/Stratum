@@ -50,7 +50,7 @@ function nextProject(name: string, nextRange: string): string {
         private: true,
         scripts: { build: "next build", start: "next start" },
         dependencies: { next: nextRange, react: "^19.2.0", "react-dom": "^19.2.0", jose: "^6.2.12" },
-        devDependencies: { typescript: "^5.3.0", "@types/node": "^20.11.0", "@types/react": "^19.0.0" },
+        devDependencies: { typescript: "^5.3.0", "@types/node": "^22.12.0", "@types/react": "^19.0.0" },
       },
       null,
       2,
