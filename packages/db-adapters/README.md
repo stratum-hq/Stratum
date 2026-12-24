@@ -1,6 +1,6 @@
 # @stratum-hq/db-adapters
 
-PostgreSQL adapters for [Stratum](https://github.com/stratum-hq/Stratum) that automatically scope queries to the current tenant using Row-Level Security. Supports raw `pg`, Prisma, Drizzle, and Sequelize, plus helpers for enabling RLS on your tables.
+PostgreSQL adapters for [Stratum](https://github.com/stratum-hq/Stratum) that automatically scope queries to the current tenant using Row-Level Security. Supports raw `pg`, Prisma, and Drizzle, plus helpers for enabling RLS on your tables.
 
 Read the documentation at [docs.stratum-hq.org/packages/db-adapters](https://docs.stratum-hq.org/packages/db-adapters/).
 
@@ -35,7 +35,6 @@ Every query is wrapped in a transaction that sets `app.current_tenant_id` via a 
 ```typescript
 import { prismaWithTenant } from "@stratum-hq/db-adapters";        // Prisma
 import { drizzleWithTenant } from "@stratum-hq/db-adapters";  // Drizzle
-import { SequelizeAdapter, sequelizeWithTenantScope } from "@stratum-hq/db-adapters"; // Sequelize
 
 // Prisma: all queries scoped to the current tenant
 const tenantPrisma = prismaWithTenant(prisma, () => getTenantContext().tenant_id, pool);
@@ -51,9 +50,7 @@ const schemas = new SchemaPrismaAdapter(PrismaClient, datasourceUrl, { driverAda
 const databases = new DatabasePrismaAdapter(poolManager, PrismaClient, datasourceUrl, { driverAdapter: PrismaPg });
 ```
 
-`SequelizeAdapter` and `sequelizeWithTenantScope` are deprecated, and 2.0 removes them. In new code, use a Sequelize transaction that first calls `set_config('app.current_tenant_id', ..., true)`.
-
-The Sequelize wrapper scopes its `query()` method only. Model methods such as `Order.findAll()` do not go through it and run without a tenant.
+This package has no Sequelize adapter. For Sequelize, use the [transaction pattern](https://docs.stratum-hq.org/guides/v2-migration/#replace-the-sequelize-adapter): a transaction sets the tenant, and you pass the transaction to each query.
 
 ## RLS & Migration Helpers
 

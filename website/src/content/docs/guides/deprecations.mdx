@@ -31,7 +31,7 @@ The files that `stratum init`, `stratum scaffold docker` and `stratum scaffold e
 
 - `new Stratum()` without `adminPool` throws an error.
 - `@stratum-hq/db-adapters` has no `withRlsBypass`.
-- `deleteTenant`, `dropTenantView` and `setTenantSession` do not exist. See [Removed names](/guides/v2-migration/#removed-names).
+- `deleteTenant`, `dropTenantView`, `setTenantSession`, `drizzleWithTenantScope`, `SequelizeAdapter` and `sequelizeWithTenantScope` do not exist. See [Removed names](/guides/v2-migration/#removed-names).
 - `allowLegacyKeyHashes` defaults to `false`. While `STRATUM_API_KEY_HMAC_SECRET` is set, a key that has a legacy hash does not authenticate. A process logs one warning for the first such key.
 
 ## APIs that emit no warning
@@ -41,7 +41,7 @@ A constant or a type cannot emit a warning. 2.0 removes these names:
 - `SUPPORTED_ISOLATION_STRATEGIES_V1`
 - `TENANT_PURGED`, the removed webhook event `tenant.purged`, which never fired
 
-`withSchemaTenant` and `createTenantView` always throw, so they also emit no warning. 2.0 removes them.
+In 1.11, `withSchemaTenant` and `createTenantView` always throw, so they also emit no warning. 2.0 does not have them.
 
 ## Find the source of a warning
 

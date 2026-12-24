@@ -51,7 +51,7 @@ const SHARED_TABLE_HELPERS = [
   "prismaWithTenant",
   "createTenantPool",
   "drizzleWithTenant",
-  "sequelizeWithTenantScope",
+  "withTenantScope",
   "set_config",
   "app.current_tenant_id",
 ];

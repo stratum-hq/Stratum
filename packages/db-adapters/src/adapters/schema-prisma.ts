@@ -77,18 +77,3 @@ export class SchemaPrismaAdapter<C extends PrismaClientLike = PrismaClientLike, 
     await Promise.all(clients.map((client) => client.$disconnect()));
   }
 }
-
-/**
- * @deprecated Cannot isolate tenants: Prisma ignores `search_path` and the
- * wrapped query does not run on the transaction that would set it. Always
- * throws. Use `new SchemaPrismaAdapter(PrismaClient, url).getClient(slug)`.
- */
-export function withSchemaTenant(
-  _prisma: unknown,
-  _contextFn: () => string,
-): never {
-  throw new Error(
-    "withSchemaTenant cannot isolate Prisma queries by schema. " +
-      "Use new SchemaPrismaAdapter(PrismaClient, datasourceUrl).getClient(tenantSlug) instead.",
-  );
-}
