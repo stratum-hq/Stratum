@@ -259,6 +259,115 @@ describe("a transaction that Prisma ends", () => {
   });
 });
 
+// A transaction has one end. A query engine of Prisma 6 can send both ends of one transaction.
+describe("calls that arrive during or after the end of a transaction", () => {
+  const sql = (text: string) => ({ sql: text });
+
+  /** A transaction whose statements finish only when the test finishes them. */
+  async function held() {
+    const log: string[] = [];
+    const waiting = new Map<string, { done: () => void; fail: (err: Error) => void }>();
+    const tx = {
+      options: { usePhantomQuery: false },
+      client: { release: () => void log.push("client destroyed") },
+      executeRaw: (query: Query) => {
+        log.push(query.sql);
+        if (query.sql === SET) return Promise.resolve(0);
+        return new Promise<number>((resolve, reject) => waiting.set(query.sql, { done: () => resolve(1), fail: reject }));
+      },
+      queryRaw: async (query: Query) => void log.push(query.sql),
+      commit: async () => void log.push("commit()"),
+      rollback: async () => void log.push("rollback()"),
+    };
+    const factory = {
+      connect: async () => ({ queryRaw() {}, executeRaw() {}, startTransaction: async () => tx }),
+    };
+    const wrapped = await (await (withSearchPath(factory, "tenant_acme") as typeof factory).connect()).startTransaction();
+    log.length = 0;
+    // Lets each pending step of the wrapper run.
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    const finish = async (text: string, err?: Error) => {
+      await settle();
+      if (err) waiting.get(text)!.fail(err);
+      else waiting.get(text)!.done();
+      await settle();
+    };
+    return { log, tx: wrapped as unknown as typeof tx, finish, settle };
+  }
+
+  const ended = /transaction has ended/;
+
+  it.each([
+    ["COMMIT", "commit", "ROLLBACK", "rollback"],
+    ["ROLLBACK", "rollback", "COMMIT", "commit"],
+  ] as const)("ignores the other end after %s and %s()", async (first, end, late, lateEnd) => {
+    const { log, tx, finish } = await held();
+    const sent = tx.executeRaw(sql(first));
+    await finish(first);
+    await sent;
+    await tx[end]();
+    await expect(tx.executeRaw(sql(late))).resolves.toBe(0);
+    await tx[lateEnd]();
+    await tx[end]();
+    await expect(tx.executeRaw(sql("INSERT"))).rejects.toThrow(ended);
+    await expect(tx.queryRaw(sql("SELECT 1"))).rejects.toThrow(ended);
+    expect(log).toEqual([first, `${end}()`]);
+  });
+
+  it("sends no ROLLBACK while the COMMIT runs, and releases once after it", async () => {
+    const { log, tx, finish, settle } = await held();
+    const commit = tx.executeRaw(sql("COMMIT"));
+    await expect(tx.executeRaw(sql("ROLLBACK"))).resolves.toBe(0);
+    const rollback = tx.rollback();
+    await tx.commit();
+    await settle();
+    expect(log).toEqual(["COMMIT"]);
+    await finish("COMMIT");
+    await Promise.all([commit, rollback]);
+    expect(log).toEqual(["COMMIT", "rollback()"]);
+  });
+
+  it("releases once when commit() and rollback() overlap", async () => {
+    const { log, tx, finish } = await held();
+    const both = Promise.all([tx.commit(), tx.rollback()]);
+    await finish("COMMIT");
+    await both;
+    expect(log).toEqual(["COMMIT", "commit()"]);
+  });
+
+  it("sends the end after a statement that still runs, and refuses each later statement", async () => {
+    const { log, tx, finish } = await held();
+    const statement = tx.executeRaw(sql("INSERT"));
+    const rollback = tx.rollback();
+    await expect(tx.executeRaw(sql("UPDATE"))).rejects.toThrow(ended);
+    await finish("INSERT");
+    await finish("ROLLBACK");
+    await Promise.all([statement, rollback]);
+    expect(log).toEqual(["INSERT", "ROLLBACK", "rollback()"]);
+  });
+
+  it("refuses a statement after a ROLLBACK that rollback() did not follow yet", async () => {
+    const { log, tx, finish } = await held();
+    const sent = tx.executeRaw(sql("ROLLBACK"));
+    await expect(tx.executeRaw(sql("INSERT"))).rejects.toThrow(ended);
+    await finish("ROLLBACK");
+    await sent;
+    await expect(tx.queryRaw(sql("SELECT 1"))).rejects.toThrow(ended);
+    expect(log).toEqual(["ROLLBACK"]);
+  });
+
+  it("releases once when the COMMIT fails while rollback() waits for it", async () => {
+    const { log, tx, finish } = await held();
+    const failure = new Error("commit failed");
+    const commit = expect(tx.executeRaw(sql("COMMIT"))).rejects.toBe(failure);
+    const rollback = tx.rollback();
+    await finish("COMMIT", failure);
+    await finish("ROLLBACK");
+    await Promise.all([commit, rollback]);
+    expect(log).toEqual(["COMMIT", "ROLLBACK", "rollback()"]);
+  });
+});
+
 describe("the driver adapter of a database client", () => {
   class FakeDriverAdapter {
     constructor(readonly config: { connectionString: string }) {}

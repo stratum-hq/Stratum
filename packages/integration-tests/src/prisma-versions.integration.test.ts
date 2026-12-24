@@ -440,6 +440,53 @@ async function normalEnds(url, a) {
   return seen;
 }
 
+/**
+ * Lets the time limit of callback transactions expire at about the time the
+ * callback ends, while other callers use the same small pool. Returns the
+ * writes that reported success.
+ */
+async function lateEnds(url, a, b) {
+  class SmallPool extends PrismaPg {
+    constructor(config, options) {
+      super({ ...config, max: 2 }, options);
+    }
+  }
+  const adapter = new SchemaPrismaAdapter(PrismaClient, url, { driverAdapter: SmallPool });
+  const [db, victims] = [adapter.getClient(a), adapter.getClient(b)];
+  const insert = (on, id, slug) => on.$executeRawUnsafe(\`INSERT INTO orders (id, tenant_id) VALUES ('\${id}', '\${slug}')\`);
+  const end = Date.now() + 4000;
+  const seen = { written: [], wrongSchema: 0, expired: 0 };
+  let n = 0;
+  const victim = async () => {
+    while (Date.now() < end) {
+      await victims.$transaction(async (tx) => {
+        await insert(tx, "victim" + n++, b);
+        await sleep(149 + Math.random() * 3);
+        await insert(tx, "victim" + n++, b);
+      }, { maxWait: 8000, timeout: 150 }).catch(() => seen.expired++);
+    }
+  };
+  const bystander = async (i) => {
+    // Half of the bystanders share the pool of the victims.
+    const [on, slug] = i % 2 ? [db, a] : [victims, b];
+    while (Date.now() < end) {
+      const id = "bystander" + n++;
+      try {
+        const [row] = await on.$queryRaw\`SELECT current_schema()::text AS schema FROM pg_sleep(0.01)\`;
+        if (row.schema !== "tenant_" + slug) seen.wrongSchema++;
+        await insert(on, id, slug);
+        seen.written.push(id);
+      } catch {}
+    }
+  };
+  await Promise.all([
+    ...Array.from({ length: 6 }, victim),
+    ...Array.from({ length: 12 }, (_, i) => bystander(i)),
+  ]);
+  await adapter.disconnectAll();
+  return seen;
+}
+
 /** Runs a model query on a citext column, and a public function that names no schema. */
 async function extensions(url, a, extra) {
   const options = { driverAdapter: PrismaPg, ...(extra && { extraSearchPath: ["public"] }) };
@@ -493,6 +540,8 @@ async function main() {
     await adapter.disconnectAll();
   } else if (mode === "ended") {
     seen = await ended(url, a, process.env.DIRECT === "true");
+  } else if (mode === "late-ends") {
+    seen = await lateEnds(url, a, b);
   } else if (mode === "normal-ends") {
     seen = await normalEnds(url, a);
   } else if (mode === "extensions") {
@@ -880,6 +929,26 @@ for (const { id, major, version, driverAdapter, packages } of VERSIONS) {
     it.skipIf(!POOLER_URL || !driverAdapter)("commits none of those writes through PgBouncer", async () => {
       await expectNoCommitOfAFailedTransaction(POOLER_URL!, false);
     }, 120_000);
+
+    it.runIf(driverAdapter)("keeps the writes of other callers when a transaction reaches its time limit", async () => {
+      const [a, b] = schemaSlugs;
+      for (const slug of schemaSlugs) await admin.query(`TRUNCATE "${tenantSchemaName(slug)}".orders`);
+      const seen = check("late-ends", tenantUrl, a, b) as unknown as {
+        written: string[];
+        wrongSchema: number;
+        expired: number;
+      };
+      const stored = new Set<string>();
+      for (const slug of schemaSlugs) {
+        const r = await admin.query<{ id: string }>(`SELECT id FROM "${tenantSchemaName(slug)}".orders`);
+        for (const row of r.rows) stored.add(row.id);
+      }
+      expect(seen.expired).toBeGreaterThan(0);
+      expect(seen.written.length).toBeGreaterThan(0);
+      expect(seen.written.filter((id) => !stored.has(id))).toEqual([]);
+      expect(seen.wrongSchema).toBe(0);
+      expect((await admin.query("SELECT id FROM public.orders")).rows).toEqual([{ id: "public-seed" }]);
+    }, 60_000);
 
     it.runIf(driverAdapter)("keeps its server connection when a transaction ends in a normal way", async () => {
       const [a, b] = schemaSlugs;

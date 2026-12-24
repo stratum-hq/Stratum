@@ -116,50 +116,69 @@ async function discard(tx: DriverTransaction): Promise<void> {
 
 /**
  * Returns a transaction for the client of Prisma, which sends COMMIT or ROLLBACK
- * and calls commit() or rollback(). The connection goes back to its pool only
- * after a COMMIT or ROLLBACK that succeeds. When none succeeded before commit()
- * or rollback(), or one failed, the transaction is ended here. Some query
- * engines of Prisma call neither method after a failed COMMIT.
+ * and calls commit() or rollback().
+ *
+ *   - The connection goes back to its pool only after a COMMIT or ROLLBACK that
+ *     succeeds. When none succeeded before commit() or rollback(), or one failed,
+ *     the transaction is ended here. Some query engines of Prisma call neither
+ *     method after a failed COMMIT.
+ *   - A transaction has one end. Some query engines send a second one, for
+ *     example when the time limit of a transaction expires while it commits. The
+ *     connection can run the transaction of another caller by then, so no later
+ *     call reaches it.
  */
 function releaseWhenEnded(tx: DriverTransaction): DriverTransaction {
   // With a phantom query, the driver sends the statement itself.
   if (tx.options?.usePhantomQuery) return tx;
-  let ended = false; // a COMMIT or ROLLBACK of Prisma succeeded
-  let gone = false; // this function ended the transaction
-  const end = async (sql: "COMMIT" | "ROLLBACK") => {
-    gone = true;
-    await endTransaction(tx, sql);
+  /** Whether the last COMMIT or ROLLBACK of Prisma succeeded. */
+  let outcome: Promise<boolean> | undefined;
+  let running = false; // that statement has no result yet
+  let closed = false; // the release of the connection started
+
+  const release = async (sql: "COMMIT" | "ROLLBACK") => {
+    closed = true;
+    const succeeded = await outcome;
+    if (succeeded) await (sql === "COMMIT" ? tx.commit() : tx.rollback());
+    else await endTransaction(tx, succeeded === false ? "ROLLBACK" : sql);
   };
-  const refuseWhenGone = () => {
-    // The connection can run the transaction of another caller now.
-    if (gone) throw new Error("The transaction has ended.");
+  // After COMMIT or ROLLBACK, a statement would run outside the transaction and its search_path.
+  const refuseAfterEnd = () => {
+    if (closed || outcome) throw new Error("The transaction has ended.");
   };
+
   return replaceMembers(tx, {
     queryRaw: async (query: unknown) => {
-      refuseWhenGone();
+      refuseAfterEnd();
       return tx.queryRaw(query);
     },
     executeRaw: async (query: unknown) => {
       const { sql } = query as { sql?: string };
       if (sql !== "COMMIT" && sql !== "ROLLBACK") {
-        refuseWhenGone();
+        refuseAfterEnd();
         return tx.executeRaw(query);
       }
-      if (gone) return 0;
+      // A success, so that a late end does not change what the caller sees.
+      if (closed || running) return 0;
+      running = true;
+      const sent = tx.executeRaw(query);
+      outcome = sent.then(
+        () => true,
+        () => false,
+      );
       try {
-        const result = await tx.executeRaw(query);
-        ended = true;
-        return result;
+        return await sent;
       } catch (err) {
-        await end("ROLLBACK").catch(() => {});
+        if (!closed) await release("ROLLBACK").catch(() => {});
         throw err;
+      } finally {
+        running = false;
       }
     },
     commit: async () => {
-      if (!gone) await (ended ? tx.commit() : end("COMMIT"));
+      if (!closed) await release("COMMIT");
     },
     rollback: async () => {
-      if (!gone) await (ended ? tx.rollback() : end("ROLLBACK"));
+      if (!closed) await release("ROLLBACK");
     },
   }) as DriverTransaction;
 }

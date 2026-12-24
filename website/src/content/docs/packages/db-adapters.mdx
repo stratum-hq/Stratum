@@ -143,7 +143,7 @@ The rest of this section is about the `driverAdapter` form:
 - A `SET search_path` of your own inside `$transaction` applies until that transaction ends. Outside `$transaction`, it does not change the path of a later statement.
 - Your client extensions, the error codes and `prismaWithTenant` work as on a client without the adapter. The time limits of Prisma transactions do not apply to a statement outside `$transaction`.
 - A statement outside `$transaction`, model query or raw, takes four round trips to PostgreSQL instead of one.
-- A statement that PostgreSQL does not run in a transaction, such as `VACUUM`, fails. Run it with `pg`.
+- A statement that PostgreSQL does not run in a transaction, such as `VACUUM`, or a `CALL` or `DO` block that contains `COMMIT` or `ROLLBACK`, fails. Run it with `pg`.
 - A statement runs with the client that made it, also inside `$transaction` of the client of another tenant.
 - A connection of a Prisma transaction goes back to its pool only after a `COMMIT` or `ROLLBACK` that succeeds.
 - With Prisma 6, use `@prisma/adapter-pg` 6.6.0 or later.
