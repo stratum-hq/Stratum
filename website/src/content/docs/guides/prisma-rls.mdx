@@ -402,6 +402,209 @@ await tenantPrisma.$transaction(async (tx) => {
 | Bypass risk | Application bug = data leak | Database enforces isolation |
 | Performance | Extra JS processing | Native PostgreSQL filtering |
 
+## Prisma 8
+
+Prisma 8 does not have `$extends`, so `prismaWithTenant()` cannot wrap it. Stratum has no adapter for Prisma 8. Use this recipe: one transaction for each unit of work, which sets the tenant first and then runs your queries. The code needs no Stratum package.
+
+A test of this repository runs the code of this section on PostgreSQL with row-level security, with Prisma 8.0.1.
+
+<Aside type="caution" title="Node.js version">
+  Prisma 8 needs Node.js 22.18 or later on the 22 line, 24.11 or later on the 24 line, or 26 or later. This is newer than the Node.js 22.12 that Stratum needs.
+</Aside>
+
+### Tables and logins
+
+Run `schema.sql` with an administrator login, for example `psql -v ON_ERROR_STOP=1 -f schema.sql "$ADMIN_DATABASE_URL"`. The application connects as `app_user`. This login does not own the tables, is not a superuser and does not have `BYPASSRLS`, so row-level security applies to it. See [Hardening: separate admin and app roles](/guides/hardening-roles/). Use your own password.
+
+```sql title="schema.sql"
+CREATE TABLE orders (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL,
+  product text NOT NULL,
+  UNIQUE (tenant_id, id)
+);
+
+-- The foreign key includes tenant_id. A foreign key check does not use
+-- row-level security, so a key on order_id alone accepts another tenant's order.
+CREATE TABLE order_lines (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL,
+  order_id uuid NOT NULL,
+  sku text NOT NULL,
+  FOREIGN KEY (tenant_id, order_id) REFERENCES orders (tenant_id, id)
+);
+
+ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE orders FORCE ROW LEVEL SECURITY;
+ALTER TABLE order_lines ENABLE ROW LEVEL SECURITY;
+ALTER TABLE order_lines FORCE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON orders
+  USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+CREATE POLICY tenant_isolation ON order_lines
+  USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+CREATE ROLE app_user LOGIN PASSWORD 'app_user_pw' NOSUPERUSER NOBYPASSRLS;
+GRANT USAGE ON SCHEMA public TO app_user;
+GRANT SELECT, INSERT, UPDATE, DELETE ON orders, order_lines TO app_user;
+```
+
+### Project setup
+
+In an empty folder, run `npm init -y` and `npm pkg set type=module`. Then install. Keep all Prisma packages on the same version.
+
+```bash title="Install"
+npm install @prisma/orm-postgres@8.0.1 @prisma/orm-framework@8.0.1 @prisma/orm-family-sql@8.0.1 @prisma/orm-target-postgres@8.0.1 @prisma/orm-toolchain@8.0.1 pg@^8.22.0
+npm install -D prisma@8.0.1 typescript@5.9 @types/pg @types/node
+```
+
+```typescript title="prisma.config.ts"
+import { defineConfig as ormConfig } from "@prisma/orm-postgres/config";
+import { definePrismaConfig } from "prisma/config";
+
+export default definePrismaConfig({
+  orm: ormConfig({ contract: "./src/prisma/contract.prisma" }),
+});
+```
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "nodenext",
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["src"]
+}
+```
+
+The contract describes the tables to Prisma. It replaces `schema.prisma`. If your tables exist already, `npx prisma contract infer` can write it from the database.
+
+```prisma title="src/prisma/contract.prisma"
+// use prisma-8
+
+capabilities {
+  +postgres16
+  +postgresDriver
+}
+
+model Order {
+  id       Uuid        @id @default(sql`gen_random_uuid()`)
+  tenantId Uuid        @map("tenant_id")
+  product  String
+  lines    OrderLine[]
+
+  @@unique([tenantId, id])
+  @@map("orders")
+}
+
+model OrderLine {
+  id       Uuid   @id @default(sql`gen_random_uuid()`)
+  tenantId Uuid   @map("tenant_id")
+  orderId  Uuid   @map("order_id")
+  sku      String
+  order    Order  @relation(fields: [tenantId, orderId], references: [tenantId, id])
+
+  @@map("order_lines")
+}
+```
+
+Generate the files that the code imports. Run this command again after each change of the contract.
+
+```bash
+npx prisma contract emit
+```
+
+### The client and the tenant transaction
+
+```typescript title="src/prisma/db.ts"
+import postgres from "@prisma/orm-postgres/runtime";
+import { contractFromJson } from "@prisma/orm-postgres/static";
+import type { Contract } from "./contract.d.ts";
+import contractJson from "./contract.json" with { type: "json" };
+
+export const db = postgres({
+  contract: contractFromJson<Contract>(contractJson),
+  // The application login, never an owner or a superuser.
+  url: process.env.DATABASE_URL!,
+  poolOptions: { max: 10 },
+  // schema.sql made the tables, so the database has no Prisma contract
+  // signature to check.
+  verifyContractSignature: false,
+});
+```
+
+```typescript title="src/tenant.ts"
+import { db } from "./prisma/db.ts";
+
+/** The transaction that `withTenant` gives to your code. */
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Run `work` in one transaction that is scoped to the tenant `tenantId`. */
+export async function withTenant<T>(tenantId: string, work: (tx: Tx) => PromiseLike<T>): Promise<T> {
+  if (!UUID.test(tenantId)) throw new Error("The tenant ID is not a UUID.");
+
+  return db.transaction(async (tx) => {
+    // The ID is a bound parameter. With `true`, the setting ends with the
+    // transaction, so the pooled connection keeps no tenant.
+    await tx.query(
+      tx.raw.sql`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`
+        .returnsRow({ set_config: "pg/text@1" })
+        .build(),
+    );
+    return await work(tx);
+  });
+}
+```
+
+```typescript title="src/main.ts"
+import { db } from "./prisma/db.ts";
+import { withTenant } from "./tenant.ts";
+
+// In a server, take the tenant ID from a verified token, not from the client.
+const tenantId = process.argv[2];
+
+await withTenant(tenantId, (tx) =>
+  tx.orm.public.Order.create({
+    tenantId,
+    product: "Widget",
+    lines: (line) => line.create([{ sku: "W-1" }]),
+  }),
+);
+const orders = await withTenant(tenantId, (tx) => tx.orm.public.Order.include("lines").all());
+console.log(JSON.stringify(orders, null, 2));
+
+await db.close();
+```
+
+```bash
+export DATABASE_URL=postgres://app_user:app_user_pw@localhost:5432/your_database
+npx tsc
+node src/main.ts 0a0a0a0a-0000-4000-8000-00000000000a
+```
+
+Node.js 22.18 and later run these TypeScript files directly.
+
+### What the recipe does not do
+
+- **It does not scope a query on `db`.** Only the queries on `tx` run in the tenant transaction. With the policies above, a read on `db` returns no rows and an insert on `db` fails.
+- **It does not add the tenant ID to your data.** Set `tenantId` in each row that you create. The policy refuses a row of another tenant.
+- **It does not protect a table without a policy.** Nested writes and `include` run inside the same transaction, and the policy of each table applies. Each related table needs its own policy, and its foreign key needs `tenant_id`.
+- **It does not run queries in parallel in one transaction.** Await the queries on `tx` one at a time. A helper function takes `tx` as a parameter. A second `withTenant` call inside the first starts a separate transaction on another connection.
+- **It does not release the connection early.** A transaction holds one pooled connection until your function returns. Do slow work, such as an HTTP call, outside `withTenant`.
+- **It does not retry.** Prisma does not retry a failed transaction.
+
+`@stratum-hq/db-adapters` has no helper for this recipe. `setTenantContext()` and `withTenantContext()` take a `pg` client, and the Prisma 8 transaction is not one.
+
+Vendor documentation: [transactions](https://www.prisma.io/docs/orm/fundamentals/transactions), [raw queries](https://www.prisma.io/docs/orm/v8/reference/raw-queries), [capabilities](https://www.prisma.io/docs/orm/contract-authoring/capabilities).
+
 ## Generate a ready-to-run project
 
 Skip the manual setup. The [Stack Wizard](/start/) configures your database, ORM, and framework, then gives you a single command to scaffold the whole project.
