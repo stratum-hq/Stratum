@@ -10,6 +10,7 @@
 //   with         other packages that move together with the peers
 //   database     "postgres" or "mysql" when the tests need a server
 //   integration  test filter for packages/integration-tests
+//   packages     other packages below packages/ whose unit tests use the peer
 //
 // The install uses --no-save, so package.json and the lockfile do not change.
 // It changes node_modules: run `npm ci` before the next row.
@@ -25,7 +26,8 @@ const rows = JSON.parse(readFileSync(join(ROOT, "scripts/peer-rows.json"), "utf8
 const row = rows.find((r) => r.package === pkg && r.version === version);
 if (!row) throw new Error(`scripts/peer-rows.json has no row for "${pkg}" "${version}"`);
 
-const directories = [`packages/${pkg}`, ...(row.integration ? ["packages/integration-tests"] : [])];
+const packages = [pkg, ...(row.packages ?? [])].map((name) => `packages/${name}`);
+const directories = [...packages, ...(row.integration ? ["packages/integration-tests"] : [])];
 const installed = [...row.peers, ...(row.with ?? [])];
 
 function run(command, args, directory = ".") {
@@ -80,13 +82,15 @@ for (const directory of directories) {
   }
 }
 
-const directory = `packages/${pkg}`;
-run("npm", ["run", "build"], directory);
-// Vitest transforms the sources. Plain Node.js must also load the built package.
-run("node", ["--input-type=module", "-e", `await import("@stratum-hq/${pkg}")`], directory);
-run("npm", ["run", "typecheck"], directory);
-run("npm", ["test"], directory);
-if (row.database === "mysql") run("npm", ["run", "test:integration"], directory);
+for (const directory of packages) {
+  const name = directory.slice("packages/".length);
+  run("npm", ["run", "build"], directory);
+  // Vitest transforms the sources. Plain Node.js must also load the built package.
+  run("node", ["--input-type=module", "-e", `await import("@stratum-hq/${name}")`], directory);
+  run("npm", ["run", "typecheck"], directory);
+  run("npm", ["test"], directory);
+}
+if (row.database === "mysql") run("npm", ["run", "test:integration"], packages[0]);
 if (row.integration) {
   run("npx", ["vitest", "run", "--config", "vitest.config.ts", row.integration], "packages/integration-tests");
 }

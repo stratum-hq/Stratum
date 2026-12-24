@@ -39,11 +39,14 @@ async function connect(database: string, user?: string): Promise<pg.Client> {
 async function withPool<T>(
   database: string,
   fn: (pool: pg.Pool) => Promise<T>,
-  opts: { user?: string; searchPath?: string } = {},
+  opts: { user?: string; searchPath?: string; lockTimeout?: string } = {},
 ): Promise<T> {
   const pool = new pg.Pool({
     connectionString: urlFor({ database, user: opts.user, password: opts.user === undefined ? undefined : PASSWORD }),
-    options: opts.searchPath === undefined ? undefined : `-c search_path=${opts.searchPath}`,
+    options: [
+      opts.searchPath === undefined ? "" : `-c search_path=${opts.searchPath}`,
+      opts.lockTimeout === undefined ? "" : `-c lock_timeout=${opts.lockTimeout}`,
+    ].join(" "),
   });
   try {
     return await fn(pool);
@@ -281,10 +284,7 @@ describe("a 1.x database", () => {
       const before = await snapshot();
 
       await expect(
-        withPool(database, async (pool) => {
-          pool.on("connect", (client) => void client.query("SET lock_timeout = '200ms'"));
-          await migrate({ pool });
-        }),
+        withPool(database, (pool) => migrate({ pool }), { lockTimeout: "200ms" }),
       ).rejects.toMatchObject({ code: "55P03" });
 
       await holder.query("ROLLBACK");

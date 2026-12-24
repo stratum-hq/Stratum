@@ -89,13 +89,9 @@ export class PrismaStandIn {
       connectionString: parsed.toString(),
       max: options.connectionLimit ?? 5,
       connectionTimeoutMillis: options.poolTimeoutMs ?? 10_000,
+      // The connection starts with the role, so no query runs before the caller's.
+      options: options.role ? `-c role=${options.role}` : undefined,
     });
-    if (options.role) {
-      const role = options.role;
-      this.pool.on("connect", (c) => {
-        c.query(`SET ROLE ${role}`).catch(() => {});
-      });
-    }
   }
 
   private table(): string {

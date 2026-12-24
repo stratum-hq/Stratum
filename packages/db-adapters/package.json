@@ -59,7 +59,7 @@
     "pg-connection-string": "^2.6.0"
   },
   "peerDependencies": {
-    "@electric-sql/pglite": "^0.4.2",
+    "@electric-sql/pglite": "^0.6.0",
     "drizzle-orm": ">=0.45.2 <1.0.0"
   },
   "peerDependenciesMeta": {
@@ -71,7 +71,7 @@
     }
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.4.6",
+    "@electric-sql/pglite": "^0.6.0",
     "@prisma/client": "^5.10.0",
     "@types/pg": "^8.11.0",
     "drizzle-orm": "^0.45.3",

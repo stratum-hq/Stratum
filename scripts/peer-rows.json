@@ -27,6 +27,20 @@
     "database": "postgres",
     "integration": "drizzle-rls-adapter"
   },
+  {
+    "package": "db-adapters",
+    "version": "0.6.0",
+    "peers": ["@electric-sql/pglite"],
+    "packages": ["lib"],
+    "integration": "pglite-range"
+  },
+  {
+    "package": "db-adapters",
+    "version": "0.6",
+    "peers": ["@electric-sql/pglite"],
+    "packages": ["lib"],
+    "integration": "pglite-range"
+  },
   { "package": "mysql", "version": "3.0.1", "peers": ["knex"], "database": "mysql" },
   { "package": "mysql", "version": "3", "peers": ["knex"], "database": "mysql" }
 ]

@@ -13,6 +13,7 @@ import {
   scanTables,
 } from "../utils/db.js";
 import { setupChecks } from "./doctor.js";
+import { serverVersionFailure } from "../utils/server-version.js";
 import * as log from "../utils/log.js";
 
 /**
@@ -53,11 +54,11 @@ export async function health(flags: Record<string, string | boolean>): Promise<v
     // 2. PostgreSQL version
     const versionResult = await pool.query("SHOW server_version;");
     const version = versionResult.rows[0].server_version;
-    const major = parseInt(version.split(".")[0], 10);
-    if (major >= 16) {
-      log.success(`PostgreSQL ${version}`);
+    const oldServer = serverVersionFailure(version);
+    if (oldServer) {
+      fail(oldServer);
     } else {
-      fail(`PostgreSQL ${version} (16+ required)`);
+      log.success(`PostgreSQL ${version}`);
     }
 
     // 3. BYPASSRLS check
