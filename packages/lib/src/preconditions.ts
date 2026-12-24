@@ -11,6 +11,7 @@ import {
   controlRoleBlockers,
   controlRoleProblems,
   droppedObjectDependents,
+  dropSwitchPolicyStatements,
   functionOwnerStatements,
   integrityProblems,
   legacyBypassReferences,
@@ -44,6 +45,7 @@ const SEPARATE_LOGIN_ADVICE =
  * `db lock` needs the control role and the membership.
  */
 const STEP = {
+  hidden: -1,
   integrity: 0,
   superuser: 1,
   owner: 2,
@@ -59,10 +61,12 @@ interface Failure {
   check: string;
   action: string;
   items?: string[];
+  /** Set when a check cannot run yet, so that the list can be incomplete. */
+  blocked?: "comparison" | "switch";
 }
 
-function refusal(text: string): Error {
-  return new Error(`${REFUSED_20} ${text}\nWith PGlite, see ${PGLITE_GUIDE}`);
+function refusal(text: string, options?: ErrorOptions): Error {
+  return new Error(`${REFUSED_20} ${text}\nWith PGlite, see ${PGLITE_GUIDE}`, options);
 }
 
 /** A refusal that lists each failure with its action. */
@@ -70,7 +74,8 @@ function refusalList(what: string, failures: readonly Failure[]): Error {
   const list = [...failures]
     .sort((a, b) => a.step - b.step)
     .map(({ check, action, items = [] }) => `- ${check}: ${action}${items.map((i) => `\n    ${i}`).join("")}`);
-  return refusal(`${what} Do the actions in this order:\n${list.join("\n")}`);
+  const again = failures.some((f) => f.blocked) ? "\nThen run migrate() again: it cannot check everything yet." : "";
+  return refusal(`${what} Do the actions in this order:\n${list.join("\n")}${again}`);
 }
 
 /**
@@ -87,6 +92,23 @@ export async function assertServerVersion(client: pg.ClientBase): Promise<void> 
   throw refusal(
     `the server is PostgreSQL ${Math.floor(num / 10000)}.${num % 10000}. ` +
       "Upgrade the server to PostgreSQL 16 or later.",
+  );
+}
+
+/**
+ * Return the refusal for an error of the 2.0 migration itself, when an object
+ * that no precondition names depends on what the migration drops. The detail
+ * of PostgreSQL names the objects.
+ *
+ * @returns The error unchanged when it is another one.
+ */
+export function dependentsRefusal(err: unknown): unknown {
+  const { code, detail } = err as { code?: string; detail?: string };
+  if (code !== "2BP01") return err;
+  return refusal(
+    "objects outside Stratum depend on what 2.0 removes. Change or drop them, then run migrate() again:" +
+      `\n${detail}`,
+    { cause: err },
   );
 }
 
@@ -283,6 +305,7 @@ async function controlRoleFailures(client: pg.ClientBase, schema: string, logins
     failures.push({
       step: STEP.superuser,
       check: "Control role",
+      blocked: "comparison",
       action: "The comparison of the policies needs the TEMPORARY privilege. Run as a superuser:",
       items: [`GRANT TEMPORARY ON DATABASE ${quoteIdentifier(database)} TO ${quoteIdentifier(logins.me)};`],
     });
@@ -302,12 +325,22 @@ async function controlRoleFailures(client: pg.ClientBase, schema: string, logins
 async function legacySwitchFailures(client: pg.ClientBase, schema: string): Promise<Failure[]> {
   // A row that the login cannot see reads as a switch that is off.
   if (!(await readsEveryRow(client, schema, "stratum_security"))) {
+    const drops = await dropSwitchPolicyStatements(client, schema);
     return [
-      {
-        step: STEP.lock,
-        check: "Legacy switch",
-        action: "Row-level security hides the switch from this login. Repair the control role, then run migrate() again",
-      },
+      drops.length > 0
+        ? {
+            step: STEP.hidden,
+            check: "Legacy switch",
+            blocked: "switch",
+            action: "Row-level security hides the switch from this login. Run as a superuser:",
+            items: drops,
+          }
+        : {
+            step: STEP.lock,
+            check: "Legacy switch",
+            blocked: "switch",
+            action: "Row-level security hides the switch from this login. Repair the control role",
+          },
     ];
   }
   return (await legacySwitchOn(client, schema)) ? [lockCommand(schema)] : [];
@@ -418,6 +451,10 @@ export async function assertPreconditions20(
     () => droppedObjectDependents(client, schema),
   );
 
-  if (failures.length > 0) throw refusalList(`schema "${schema}" does not meet the preconditions.`, failures);
+  // Without the comparison of the policies, `db roles` is not in the list, so a later action can fail.
+  const listed = failures.some((f) => f.blocked === "comparison")
+    ? failures.filter((f) => f.step <= STEP.owner)
+    : failures;
+  if (listed.length > 0) throw refusalList(`schema "${schema}" does not meet the preconditions.`, listed);
   await client.query(`SET LOCAL search_path = ${quoteIdentifier(schema)}, pg_temp`);
 }

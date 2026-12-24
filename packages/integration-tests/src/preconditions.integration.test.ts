@@ -687,6 +687,95 @@ describe("an object of the application that depends on what the migration remove
   }, 60_000);
 });
 
+describe("other objects and states that need their own action", () => {
+  it.each(["FUNCTION", "PROCEDURE"])(
+    "names a %s with stratum_legacy_bypass() as a default, which the 1.11 doctor does not report",
+    async (kind) => {
+      const database = await copy();
+      const body = kind === "FUNCTION" ? "RETURNS int LANGUAGE sql AS 'SELECT 1'" : "LANGUAGE sql AS 'SELECT 1'";
+      await sql(database, `CREATE ${kind} public.dep(x boolean DEFAULT public.stratum_legacy_bypass()) ${body}`);
+      // An accepted difference from the 1.11 doctor, as for the dependent objects.
+      expect(doctor(database).failed).toEqual([]);
+
+      const message = await refusal(database);
+
+      expect(listed(message)).toEqual(["Policies"]);
+      expect(message).toContain("    function public.dep(boolean)");
+      await sql(database, `DROP ${kind} public.dep(boolean)`);
+      await migrate20(database);
+    },
+    60_000,
+  );
+
+  it("names the dependents that PostgreSQL finds only when the migration drops", async () => {
+    const database = await copy();
+    await sql(
+      database,
+      `CREATE TABLE public.kid () INHERITS (tenants); ALTER TABLE public.kid OWNER TO ${q(ADMIN)};
+       CREATE VIEW public.kid_paths AS SELECT ancestry_ltree FROM public.kid`,
+    );
+    let cause: unknown;
+
+    const message = await refusal(database, () =>
+      migrate20(database).catch((err: Error) => {
+        cause = err.cause;
+        throw err;
+      }),
+    );
+
+    expect(message).toContain("objects outside Stratum depend on what 2.0 removes");
+    expect(message).toContain("view kid_paths");
+    expect(cause).toMatchObject({ code: "2BP01" });
+    await sql(database, "DROP VIEW public.kid_paths");
+    await migrate20(database);
+  }, 60_000);
+
+  it("names a policy that hides the switch, with the statement that drops it", async () => {
+    const database = await copy();
+    await sql(
+      database,
+      `UPDATE stratum_security SET legacy_guc_bypass = true;
+       CREATE POLICY "Hide ""it""" ON stratum_security AS RESTRICTIVE USING (false);
+       CREATE RULE pre_rule AS ON INSERT TO regions DO ALSO NOTIFY pre`,
+    );
+    const manual = { "rule pre_rule on regions": "DROP RULE pre_rule ON regions" };
+
+    const message = await refusal(database);
+
+    expect(message).toContain(`DROP POLICY "Hide ""it""" ON public.stratum_security;`);
+    expect(message.indexOf("DROP POLICY")).toBeLessThan(message.indexOf("pre_rule"));
+    expect(message).toContain("run migrate() again");
+    await doPrinted(database, message, { manual });
+    const next = await refusal(database);
+    expect(next).toContain("db lock --schema public");
+    await doPrinted(database, next);
+    await migrate20(database);
+  }, 120_000);
+
+  it("prints only the actions that work without the comparison of the policies", async () => {
+    const database = await copy();
+    await sql(
+      database,
+      `DO $$ BEGIN EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC, ${q(ADMIN)}', current_database()); END $$;
+       DROP POLICY stratum_control_plane ON tenants;
+       UPDATE stratum_security SET legacy_guc_bypass = true;
+       ALTER TABLE webhooks OWNER TO CURRENT_USER`,
+    );
+
+    const message = await refusal(database);
+
+    expect(listed(message)).toEqual(["Control role", "Owner"]);
+    expect(message).not.toContain("db lock");
+    expect(message).not.toContain("db roles");
+    expect(message).toContain("run migrate() again");
+    await doPrinted(database, message);
+    const next = await refusal(database);
+    expect(listed(next)).toEqual(["Control role", "Legacy switch"]);
+    await doPrinted(database, next);
+    await migrate20(database);
+  }, 120_000);
+});
+
 describe("tenant schemas that are still on 1.x", () => {
   const schemas = ["tenant_one", "tenant_two", "tenant_three", "tenant_four"];
 

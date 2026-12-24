@@ -244,16 +244,22 @@ export async function legacyBypassReferences(db: pg.ClientBase, schemas: readonl
       ORDER BY 4`,
     [LEGACY_BYPASS_PATTERN],
   );
-  // A function with a SQL-standard body has an empty prosrc.
+  // A function with a SQL-standard body has an empty prosrc. A function can
+  // also call the legacy function in the default of a parameter, which only
+  // pg_depend shows.
   const functions = await db.query<{ schema: string; name: string; args: string; what: string }>(
     `SELECT n.nspname::text AS schema, p.proname::text AS name, oidvectortypes(p.proargtypes) AS args,
             'function ' || p.oid::regprocedure::text AS what
        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_temp\\_%'
         AND p.prokind IN ('f', 'p')
-        AND concat_ws(' ', COALESCE(pg_get_function_sqlbody(p.oid), p.prosrc), array_to_string(p.proconfig, ' ')) ~* $1
+        AND (concat_ws(' ', COALESCE(pg_get_function_sqlbody(p.oid), p.prosrc), array_to_string(p.proconfig, ' ')) ~* $1
+             OR EXISTS (SELECT 1 FROM pg_depend d JOIN pg_proc l ON l.oid = d.refobjid
+                          JOIN pg_namespace ln ON ln.oid = l.pronamespace
+                         WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.refclassid = 'pg_proc'::regclass
+                           AND ln.nspname = ANY ($2::text[]) AND l.proname = 'stratum_legacy_bypass' AND l.pronargs = 0))
       ORDER BY 3`,
-    [LEGACY_BYPASS_PATTERN],
+    [LEGACY_BYPASS_PATTERN, [...schemas]],
   );
   const dependents = await db.query<{ what: string }>(
     `SELECT DISTINCT CASE
@@ -370,6 +376,21 @@ export async function functionOwnerStatements(db: pg.ClientBase, schema: string)
       WHERE n.nspname = $1::text AND p.proname = ANY ($2::text[])
       ORDER BY 1`,
     [schema, Object.keys(FUNCTION_BODY_MD5_1X)],
+  );
+  return res.rows.map((r) => r.statement);
+}
+
+/**
+ * Return one DROP statement for each policy on stratum_security of `schema`
+ * that is not from Stratum. Such a policy can hide the legacy switch.
+ */
+export async function dropSwitchPolicyStatements(db: pg.ClientBase, schema: string): Promise<string[]> {
+  const res = await db.query<{ statement: string }>(
+    `SELECT format('DROP POLICY %I ON %I.%I;', p.polname, n.nspname, c.relname) AS statement
+       FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = $1::text AND c.relname = 'stratum_security' AND p.polname <> 'stratum_control_plane'
+      ORDER BY 1`,
+    [schema],
   );
   return res.rows.map((r) => r.statement);
 }

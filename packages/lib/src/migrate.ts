@@ -3,7 +3,7 @@ import path from "node:path";
 import pg from "pg";
 import { assertRoleName, setApplyControlRole, setControlRole } from "./migration-sql.js";
 import { MIGRATIONS_1X, SCHEMA_20_MIGRATION } from "./migration-names.js";
-import { assertPreconditions20, assertReadsMigrations, assertServerVersion } from "./preconditions.js";
+import { assertPreconditions20, assertReadsMigrations, assertServerVersion, dependentsRefusal } from "./preconditions.js";
 import { defaultLogger } from "./logger.js";
 import { quoteIdentifier } from "./pinned-query.js";
 
@@ -213,7 +213,11 @@ export async function migrateSchema(
   for (const file of files) {
     // A schema on 2.0 never runs the 1.x to 2.0 step again.
     if (applied.has(file) || (on20 && file === SCHEMA_20_MIGRATION)) continue;
-    await client.query(packageSql("migrations", file));
+    try {
+      await client.query(packageSql("migrations", file));
+    } catch (err) {
+      throw file === SCHEMA_20_MIGRATION ? dependentsRefusal(err) : err;
+    }
     await record(file);
   }
   return !on20;
