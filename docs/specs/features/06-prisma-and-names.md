@@ -53,6 +53,7 @@ None.
 
 - `PrismaAdapter`, `SchemaPrismaAdapter` and `DatabasePrismaAdapter` accept a Prisma 7 client. A client without `$extends` gets an error that names Prisma 7 and links the recipe. `PrismaAdapter` cannot tell a Prisma 5 or 6 client from a Prisma 7 client, so the migration guide says to upgrade first.
 - `SchemaPrismaAdapter` and `DatabasePrismaAdapter` need the option `driverAdapter`.
+- Each statement of a tenant client of `SchemaPrismaAdapter` runs with `search_path` set to the tenant schema, also raw SQL. `DatabasePrismaAdapter` does the same when the URL has a `schema` parameter. A statement outside a transaction takes four round trips.
 - `@stratum-hq/db-adapters` declares no peer range for Prisma, because the adapters do not import it. CI runs the isolation tests with Prisma 7.0.0 and the latest 7.
 - The recipe for Prisma 8 sets the tenant in a transaction and runs the queries on this transaction. It uses only the documented API: <https://www.prisma.io/docs/orm>. A test in CI runs the code of the recipe against a real PostgreSQL with row-level security. Prisma 8 needs Node.js 22.18, 24.11 or 26, which is more than the minimum of Stratum.
 - `@stratum-hq/create` generates Prisma 7 projects.
