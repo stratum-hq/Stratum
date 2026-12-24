@@ -158,7 +158,7 @@ function generatePackageJson(projectName: string, template: Template): string {
       scripts:
         template === "nextjs"
           ? { dev: "next dev", build: "next build", start: "next start" }
-          : // Node.js 22.12 cannot run a .ts file without a flag, so dev runs the source through tsx.
+          : // Node.js 22.12 cannot run a .ts file without a flag, so dev uses tsx.
             { dev: "tsx watch --env-file=.env src/index.ts", build: "tsc", start: "node dist/index.js" },
       dependencies: deps,
       devDependencies: {

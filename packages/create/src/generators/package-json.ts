@@ -249,8 +249,9 @@ function getAppScripts(preset: StackPreset): Record<string, string> {
   const entry = preset.framework === "nestjs" ? "main" : "index";
   // When tsc compiles from the project root, src/ is emitted to dist/src/.
   const emittedDir = rootSources(preset).length > 0 ? "dist/src" : "dist";
-  // Node.js 22.12 cannot run a .ts file without a flag. NestJS compiles with tsc, which keeps the
-  // decorator metadata its injection needs; the other frameworks run through tsx.
+  // Node.js 22.12 cannot run a .ts file without a flag. NestJS compiles with
+  // tsc, which keeps the decorator metadata its injection needs; the other
+  // frameworks run through tsx.
   const dev =
     preset.framework === "nestjs"
       ? `tsc-watch --onSuccess "node --env-file=.env ${emittedDir}/${entry}.js"`
