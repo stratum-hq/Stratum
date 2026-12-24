@@ -45,7 +45,7 @@ If you use PGlite, read [PGlite](#pglite) first. PGlite has no database URL for 
    |---|---|
    | Legacy switch | `npx @stratum-hq/cli@0.12 db lock --schema public --admin-database-url "$DATABASE_ADMIN_URL"`. Do this only when every client has `adminPool`. |
    | Legacy key hashes | Rotate the keys. See [API key hashes](/guides/hardening-roles/#api-key-hashes), which has the query that lists them. `rotateApiKey` of the library makes a new key and revokes the old one. In 2.0 a legacy hash does not authenticate by default while `STRATUM_API_KEY_HMAC_SECRET` is set. |
-   | Webhooks | No action is necessary. 2.0 removed the event `tenant.purged`, and the migration takes it out of each stored webhook, and a webhook with no other event becomes inactive. To keep such a webhook active, give it another event with `updateWebhook`. This check stays failed until then, and it does not stop `migrate()`. |
+   | Webhooks | No action is necessary. 2.0 removed the event `tenant.purged`. The migration takes this event out of each stored webhook. A webhook with no other event becomes inactive. To keep such a webhook active, give it another event with `updateWebhook`. This check stays failed until then. It does not stop `migrate()`. |
    | Any other check | Do the action that the output prints. |
 
 </Steps>

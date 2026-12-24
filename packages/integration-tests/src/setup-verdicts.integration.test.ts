@@ -306,6 +306,46 @@ describe("an unsafe application login is refused by all four checks", () => {
   }, 120_000);
 });
 
+/** Makes each session of the application login run as OTHER. */
+const runAsOther = () => `GRANT "${OTHER}" TO "${APP}"; ALTER ROLE "${APP}" IN DATABASE "${DB}" SET role = "${OTHER}";`;
+
+describe("a connection that runs as another role than its login", () => {
+  it.each<[string, () => string, () => string]>([
+    ["a superuser login that sets a safe role", () => `ALTER ROLE "${APP}" SUPERUSER; ${runAsOther()}`, () => APP],
+    ["a member of the control role that sets a safe role", () => `GRANT "${control}" TO "${APP}"; ${runAsOther()}`, () => APP],
+    ["a safe login that sets an unsafe role", () => `ALTER ROLE "${OTHER}" BYPASSRLS; ${runAsOther()}`, () => OTHER],
+  ])("doctor and health refuse %s and name it", async (_name, change, named) => {
+    await setUp(change());
+
+    for (const command of ["doctor", "health"]) {
+      const verdict = cli(command, appUrl);
+      expect(verdict.ok, verdict.output).toBe(false);
+      expect(verdict.output, command).toMatch(new RegExp(`the app role "${named()}" (is|has|can use)`));
+    }
+  }, 120_000);
+
+  it("doctor and health refuse a superuser login when the connection string sets the role", async () => {
+    await setUp(`ALTER ROLE "${APP}" SUPERUSER`);
+    const url = `${appUrl}?options=${encodeURIComponent(`-c role=${OTHER}`)}`;
+
+    for (const command of ["doctor", "health"]) {
+      const verdict = cli(command, url);
+      expect(verdict.ok, verdict.output).toBe(false);
+      expect(verdict.output, command).toContain(`the app role "${APP}" is a superuser`);
+    }
+  }, 120_000);
+
+  it("doctor and health accept a safe login that sets a safe role", async () => {
+    await setUp(runAsOther());
+
+    for (const command of ["doctor", "health"]) {
+      const verdict = cli(command, appUrl);
+      expect(verdict.ok, verdict.output).toBe(true);
+      expect(verdict.output, command).toMatch(/Not a member or owner; no writes or credential reads/);
+    }
+  }, 120_000);
+});
+
 /** One layout in which the search path of the application login does not find the Stratum tables. */
 interface Layout {
   name: string;
