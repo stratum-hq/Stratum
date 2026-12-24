@@ -236,6 +236,95 @@ async function behavior(url, a, b, concurrency) {
   return seen;
 }
 
+const withName = (url, name) => {
+  const parsed = new URL(url);
+  parsed.searchParams.set("application_name", name);
+  return parsed.toString();
+};
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Runs statements that reach the client time limit, then more statements. */
+async function timeouts(url, a) {
+  const limited = new URL(url);
+  limited.searchParams.set("query_timeout", "500");
+  const adapter = new SchemaPrismaAdapter(PrismaClient, limited.toString(), { driverAdapter: PrismaPg });
+  const db = adapter.getClient(a);
+  const insert = (id, seconds) => db.$executeRawUnsafe(
+    \`INSERT INTO orders (id, tenant_id) SELECT '\${id}', '\${a}' FROM pg_sleep(\${seconds})\`);
+  const seen = { errors: [] };
+  // The ROLLBACK reaches the time limit too after 1.5 seconds, and not after 0.8.
+  for (const [id, seconds] of [["slow", 1.5], ["late", 0.8]]) {
+    await insert(id, seconds).catch((err) => seen.errors.push(err.message));
+    await insert(id + "-next", 0);
+    await sleep(1500);
+  }
+  const [sessions] = await db.$queryRaw\`SELECT count(*) FILTER (WHERE state LIKE 'idle in%')::int AS stuck
+    FROM pg_stat_activity WHERE usename = current_user AND pid <> pg_backend_pid()\`;
+  seen.stuck = [String(sessions.stuck)];
+  await adapter.disconnectAll();
+  return seen;
+}
+
+/** Runs a driver adapter whose classes hold their state in #private members. */
+async function privateMembers(url, a) {
+  class Connection {
+    #inner;
+    provider = "postgres";
+    adapterName = "private";
+    constructor(inner) { this.#inner = inner; }
+    queryRaw(query) { return this.#inner.queryRaw(query); }
+    executeRaw(query) { return this.#inner.executeRaw(query); }
+    startTransaction(level) { return this.#inner.startTransaction(level); }
+    executeScript(script) { return this.#inner.executeScript(script); }
+    getConnectionInfo() { return this.#inner.getConnectionInfo(); }
+    dispose() { return this.#inner.dispose(); }
+  }
+  class Factory {
+    #factory;
+    provider = "postgres";
+    adapterName = "private";
+    constructor(config, options) { this.#factory = new PrismaPg(config, options); }
+    async connect() { return new Connection(await this.#factory.connect()); }
+  }
+  const adapter = new SchemaPrismaAdapter(PrismaClient, withName(url, "stratum_private"), { driverAdapter: Factory });
+  const db = adapter.getClient(a);
+  const [row] = await db.$queryRaw\`SELECT current_schema() AS schema\`;
+  await db.$disconnect();
+  await sleep(500);
+  const other = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+  const [open] = await other.$queryRaw\`SELECT count(*)::int AS n FROM pg_stat_activity
+    WHERE application_name = 'stratum_private'\`;
+  await other.$disconnect();
+  return { schema: [row.schema], open: [String(open.n)] };
+}
+
+/** Ends the server connections of a tenant client while it runs statements. */
+async function lostConnections(url, a) {
+  const { Client } = require("pg");
+  const admin = new Client({ connectionString: process.env.DATABASE_URL });
+  await admin.connect();
+  const adapter = new SchemaPrismaAdapter(PrismaClient, withName(url, "stratum_lost"), { driverAdapter: PrismaPg });
+  const db = adapter.getClient(a);
+  let done = false;
+  const terminate = (async () => {
+    while (!done) {
+      await sleep(7);
+      await admin.query(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'stratum_lost'");
+    }
+  })();
+  let failed = 0;
+  for (let round = 0; round < 100; round++) {
+    await Promise.all(Array.from({ length: 10 }, () => db.$queryRaw\`SELECT 1\`.catch(() => failed++)));
+  }
+  done = true;
+  await terminate;
+  const [row] = await db.$queryRaw\`SELECT current_schema() AS schema\`;
+  await adapter.disconnectAll();
+  await admin.end();
+  return { schema: [row.schema], someFailed: [String(failed > 0)] };
+}
+
 async function main() {
   const options = { driverAdapter: PrismaPg };
   let seen;
@@ -273,6 +362,12 @@ async function main() {
       (await adapter.getClient(s).$queryRaw\`SELECT DISTINCT tenant_id FROM orders\`).map((r) => r.tenant_id).join()));
     seen = { [a]: seenA, [b]: seenB, mixed: owners.filter((owner, i) => owner !== slugs[i]) };
     await adapter.disconnectAll();
+  } else if (mode === "timeouts") {
+    seen = await timeouts(url, a);
+  } else if (mode === "private") {
+    seen = await privateMembers(url, a);
+  } else if (mode === "lost") {
+    seen = await lostConnections(url, a);
   } else if (mode === "behavior") {
     seen = await behavior(url, a, b, Number(process.env.CONCURRENCY));
   } else if (mode === "database") {
@@ -602,6 +697,28 @@ for (const { id, version, packages } of VERSIONS) {
       // One server connection runs the statements in turn, so fewer of them wait.
       await expectUnchangedClientBehavior(POOLER_URL!, 8);
     }, 120_000);
+
+    it("commits no work of a statement that reached the client time limit", async () => {
+      const [a, b] = schemaSlugs;
+      const orders = `"${tenantSchemaName(a)}".orders`;
+      await admin.query(`TRUNCATE ${orders}`);
+      expect(check("timeouts", tenantUrl, a, b)).toEqual({
+        errors: ["Query read timeout", "Query read timeout"],
+        stuck: ["0"],
+      });
+      const rows = await admin.query(`SELECT id FROM ${orders} ORDER BY id`);
+      expect(rows.rows.map((r) => r.id)).toEqual(["late-next", "slow-next"]);
+    });
+
+    it("runs a driver adapter that has #private members", () => {
+      const [a, b] = schemaSlugs;
+      expect(check("private", tenantUrl, a, b)).toEqual({ schema: [tenantSchemaName(a)], open: ["0"] });
+    });
+
+    it("keeps the process when the server ends a connection", () => {
+      const [a, b] = schemaSlugs;
+      expect(check("lost", tenantUrl, a, b)).toEqual({ schema: [tenantSchemaName(a)], someFailed: ["true"] });
+    });
 
     it("refuses the datasource URL form with an error that names the driverAdapter option", async () => {
       const countRows = async () => {

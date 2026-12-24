@@ -89,14 +89,77 @@ interface DriverFactory {
   connect?(): Promise<DriverConnection>;
 }
 
-/** Commits or rolls back, and gives the connection back to its pool in each case. */
+const noArgs = (sql: string) => ({ sql, args: [], argTypes: [] });
+
+/**
+ * Commits or rolls back. The connection goes back to its pool only when the
+ * transaction ended.
+ */
 async function endTransaction(tx: DriverTransaction, sql: "COMMIT" | "ROLLBACK"): Promise<void> {
-  try {
-    // With a phantom query, the driver sends the statement itself.
-    if (!tx.options?.usePhantomQuery) await tx.executeRaw({ sql, args: [], argTypes: [] });
-  } finally {
-    await (sql === "COMMIT" ? tx.commit() : tx.rollback());
+  // With a phantom query, the driver sends the statement itself.
+  if (!tx.options?.usePhantomQuery) {
+    try {
+      await tx.executeRaw(noArgs(sql));
+    } catch (err) {
+      await discard(tx);
+      throw err;
+    }
   }
+  await (sql === "COMMIT" ? tx.commit() : tx.rollback());
+}
+
+/**
+ * Closes the connection of a transaction whose end failed. The transaction can
+ * still be open, and the next statement on the connection would commit its work.
+ */
+async function discard(tx: DriverTransaction): Promise<void> {
+  // A transaction of PrismaPg holds its pg client, and release(true) closes it.
+  const { client } = tx as { client?: { release?(destroy: boolean): void } };
+  if (typeof client?.release === "function") return client.release(true);
+  // No other driver adapter has a way to close the connection here. So it goes
+  // back only after a ROLLBACK that succeeds. Without one, it stays out of its
+  // pool, and the pool has one connection fewer.
+  await tx
+    .executeRaw(noArgs("ROLLBACK"))
+    .then(() => tx.rollback())
+    .catch(() => {});
+}
+
+const ignoreError = () => {};
+const ignoreErrorsOf = (client: { on(event: "error", listener: () => void): void }) => {
+  client.on("error", ignoreError);
+};
+
+/**
+ * Keeps a lost connection from stopping the process. PrismaPg listens for the
+ * errors of a new pg client only after some time. The statement on a lost
+ * connection still fails with its error.
+ */
+function listenToNewClients(connection: object): void {
+  // A connection of PrismaPg holds its pg pool.
+  const { client: pool } = connection as {
+    client?: {
+      on?(event: "connect", listener: typeof ignoreErrorsOf): void;
+      listeners?(event: "connect"): unknown[];
+    };
+  };
+  if (pool?.on && pool.listeners && !pool.listeners("connect").includes(ignoreErrorsOf)) {
+    pool.on("connect", ignoreErrorsOf);
+  }
+}
+
+/**
+ * Returns the object with some members replaced. Each other member runs with
+ * the original object as `this`, so it can read its #private fields.
+ */
+function replaceMembers(original: object, members: Record<string, unknown>): object {
+  return new Proxy(original, {
+    get(target, key) {
+      if (Object.hasOwn(members, key)) return members[key as string];
+      const value: unknown = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }
 
 /**
@@ -121,7 +184,7 @@ async function endTransaction(tx: DriverTransaction, sql: "COMMIT" | "ROLLBACK")
  */
 export function withSearchPath<A>(driverAdapter: A, schema: string): A {
   const factory = driverAdapter as unknown as DriverFactory;
-  const setSearchPath = { sql: `SET LOCAL search_path TO "${schema.replace(/"/g, '""')}"`, args: [], argTypes: [] };
+  const setSearchPath = noArgs(`SET LOCAL search_path TO "${schema.replace(/"/g, '""')}"`);
 
   async function connect(): Promise<DriverConnection> {
     const connection = await factory.connect?.();
@@ -136,6 +199,7 @@ export function withSearchPath<A>(driverAdapter: A, schema: string): A {
           "queryRaw, executeRaw and startTransaction, as PrismaPg from @prisma/adapter-pg does.",
       );
     }
+    listenToNewClients(connection);
 
     const begin = async (isolationLevel?: unknown): Promise<DriverTransaction> => {
       const tx = await connection.startTransaction(isolationLevel);
@@ -162,13 +226,12 @@ export function withSearchPath<A>(driverAdapter: A, schema: string): A {
       return result;
     };
 
-    // A derived object keeps each other member of the connection.
-    return Object.create(connection, {
-      queryRaw: { value: (query: unknown) => inTransaction((tx) => tx.queryRaw(query)) },
-      executeRaw: { value: (query: unknown) => inTransaction((tx) => tx.executeRaw(query)) },
-      startTransaction: { value: begin },
+    return replaceMembers(connection, {
+      queryRaw: (query: unknown) => inTransaction((tx) => tx.queryRaw(query)),
+      executeRaw: (query: unknown) => inTransaction((tx) => tx.executeRaw(query)),
+      startTransaction: begin,
     }) as DriverConnection;
   }
 
-  return Object.create(factory as object, { connect: { value: connect } }) as A;
+  return replaceMembers(factory as object, { connect }) as A;
 }
