@@ -34,6 +34,18 @@ This page describes the coming 2.0 release. Do not use it on a production databa
 
 PGlite has no database URL for the CLI. If you use PGlite, follow [PGlite](#pglite).
 
+## Change the peer versions
+
+2.0 accepts fewer versions of some peer dependencies. `npm install` reports each version outside the range. Change the version before you upgrade the Stratum packages.
+
+| Package | Peer | Refused in 2.0 | Use | Vendor page |
+|---|---|---|---|---|
+| `@stratum-hq/nestjs` | `@nestjs/common`, `@nestjs/core` | 10 | 11 or 12 | [NestJS migration guide](https://docs.nestjs.com/migration-guide) |
+| `@stratum-hq/db-adapters` | `drizzle-orm` | 0.29.0 to 0.45.1 | 0.45.2 or later 0.x | [Drizzle security advisory](https://github.com/advisories/GHSA-gpj5-g38j-94v9) |
+| `@stratum-hq/mysql` | `knex` | 3.0.0 | 3.0.1 or later 3.x | [Knex changelog](https://github.com/knex/knex/blob/master/CHANGELOG.md) |
+
+Hono 4 and Hono 5 both work with `@stratum-hq/hono`. Hono 5 and NestJS 12 are ESM only. Read their vendor pages before you move to them: [Hono](https://github.com/honojs/hono/blob/main/docs/MIGRATION.md), [NestJS](https://docs.nestjs.com/migration-guide).
+
 ## Run the migration
 
 Upgrade the Stratum packages to 2.0, and run `migrate()` on the admin login. With `autoMigrate` and `adminPool`, `initialize()` does it. For tenant schemas, also run `migrateAllSchemas()` on the admin login.

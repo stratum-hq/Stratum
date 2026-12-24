@@ -178,13 +178,13 @@ function addFrameworkDeps(deps: Record<string, string>, devDeps: Record<string, 
       devDeps["@types/react-dom"] = "^19.0.0";
       break;
     case "hono":
-      deps["hono"] = "^4.13.26";
+      deps["hono"] = "^5.0.5";
       deps["@hono/node-server"] = "^2.1.6";
       break;
     case "nestjs":
-      deps["@nestjs/core"] = "^11.1.18";
-      deps["@nestjs/common"] = "^11.1.18";
-      deps["@nestjs/platform-express"] = "^11.1.18";
+      deps["@nestjs/core"] = "^12.7.6";
+      deps["@nestjs/common"] = "^12.7.6";
+      deps["@nestjs/platform-express"] = "^12.7.6";
       deps["reflect-metadata"] = "^0.2.0";
       deps["rxjs"] = "^7.8.0";
       break;
