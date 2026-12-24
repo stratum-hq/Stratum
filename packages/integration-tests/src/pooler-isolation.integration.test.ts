@@ -9,13 +9,13 @@ import {
   SchemaRawAdapter,
   drizzleWithTenant,
   prismaWithTenant,
-  sequelizeWithTenantScope,
   setSchemaSearchPath,
   withTenantContext,
 } from "@stratum-hq/db-adapters";
 import { getPool, closePool, runMigrations, cleanTestData } from "./helpers/db.js";
 import { APP_READ_TABLES, BASE_URL, ROLE_PREFIX } from "./helpers/role-model.js";
 import { PrismaStandIn, StandInDriverAdapter } from "./helpers/prisma-standin.js";
+import { loadSequelizeGuide } from "./helpers/sequelize-guide.js";
 
 /**
  * Tenant isolation through PgBouncer with pool_mode = transaction and a pool of
@@ -297,13 +297,14 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
     await expectNoContextDuringAndAfter("pooler_item", () => read(TENANT_A));
   });
 
-  it("sequelizeWithTenantScope keeps each tenant to its own rows", async () => {
+  it("the Sequelize pattern of the migration guide keeps each tenant to its own rows", async () => {
     const sequelize = new Sequelize(poolerUrl(APP_ROLE), { dialect: "postgres", logging: false, pool: { max: 3 } });
     try {
-      const read = async (tenantId: string) => {
-        const scoped = sequelizeWithTenantScope(sequelize as never, () => tenantId, appPool);
-        return names((await scoped.query("SELECT name FROM pooler_item", { type: QueryTypes.SELECT })) as unknown[]);
-      };
+      const { withTenantScope } = await loadSequelizeGuide();
+      const read = (tenantId: string) =>
+        withTenantScope(sequelize, tenantId, async (transaction) =>
+          names(await sequelize.query("SELECT name FROM pooler_item", { type: QueryTypes.SELECT, transaction })),
+        );
       await expectEachTenantSeesOwnRows(read);
       await expectNoContextDuringAndAfter("pooler_item", () => read(TENANT_A));
     } finally {

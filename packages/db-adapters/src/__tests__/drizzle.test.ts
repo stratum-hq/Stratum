@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { DrizzleAdapter, withTenant, withTenantScope } from "../adapters/drizzle.js";
+import { DrizzleAdapter, withTenant } from "../adapters/drizzle.js";
 import type { DrizzleLike } from "../adapters/drizzle.js";
 import { BaseAdapter } from "../base-adapter.js";
 import type { Pool } from "pg";
@@ -238,19 +238,5 @@ describe("withTenant (convenience function)", () => {
     await expect(wrapped.execute({ sql: "SELECT 1" })).rejects.toThrow(
       "Tenant context is required for database operations.",
     );
-  });
-});
-
-describe("withTenantScope (deprecated alias)", () => {
-  it("scopes a query to the tenant as withTenant does", async () => {
-    const pool = new MockPool() as unknown as Pool;
-    const run = async (helper: typeof withTenant) => {
-      const mock = createMockDrizzle();
-      await helper(mock, () => "tenant-a", pool).execute({ sql: "SELECT 1" });
-      return mock;
-    };
-    const [deprecated, current] = [await run(withTenantScope), await run(withTenant)];
-    expect(deprecated.executions).toHaveLength(2);
-    expect(deprecated.executions).toEqual(current.executions);
   });
 });

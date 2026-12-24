@@ -103,10 +103,77 @@ Tree queries use `ancestry_path`, a text column with a prefix index. It does not
 | `createTenantView` | `@stratum-hq/mysql` | The scoped methods of `MysqlSharedAdapter`. |
 | `dropTenantView` | `@stratum-hq/mysql` | A `DROP VIEW` statement for an old view. |
 | `setTenantSession` | `@stratum-hq/mysql` | The scoped methods of `MysqlSharedAdapter`. |
+| `drizzleWithTenantScope` | `@stratum-hq/db-adapters` | `drizzleWithTenant` |
+| `withSchemaTenant` | `@stratum-hq/db-adapters` | `SchemaPrismaAdapter` |
+| `SequelizeAdapter`, `sequelizeWithTenantScope` | `@stratum-hq/db-adapters` | [The transaction pattern](#replace-the-sequelize-adapter) |
 
 `DELETE /api/v1/tenants/:id` does not change. It archives the tenant, returns 204, and records `tenant.deleted`, so a 1.11 SDK that calls `deleteTenant` continues to work. `archiveTenant` of the library emits `tenant.archived` and records that action. If a webhook or an audit query of yours reads `tenant.deleted`, change it when you replace `deleteTenant`.
 
 The API answers 400 to a webhook that names `tenant.purged`. The audit action `tenant.purged`, which `purgeTenant` writes, stays.
+
+## Replace the Sequelize adapter
+
+2.0 has no Sequelize adapter. Run the queries of a tenant in a Sequelize transaction that first sets `app.current_tenant_id`. The row-level security policies read this setting, and it ends with the transaction. `@stratum-hq/create` generates the same pattern.
+
+Add this helper to your application:
+
+```ts title="tenant-scope.ts"
+import type { Sequelize, Transaction } from "sequelize";
+
+export async function withTenantScope<T>(
+  sequelize: Sequelize,
+  tenantId: string,
+  fn: (transaction: Transaction) => Promise<T>,
+): Promise<T> {
+  if (!tenantId) throw new Error("A tenant ID is required.");
+  return sequelize.transaction(async (transaction) => {
+    await sequelize.query("SELECT set_config('app.current_tenant_id', $1, true)", {
+      bind: [tenantId],
+      transaction,
+    });
+    return fn(transaction);
+  });
+}
+```
+
+Pass the transaction to each raw query and to each model method. This example uses a `Note` model of a `notes` table that has a row-level security policy:
+
+```ts title="notes.ts"
+import { QueryTypes, type Model, type ModelStatic, type Sequelize } from "sequelize";
+import { withTenantScope } from "./tenant-scope.js";
+
+export async function addNote(sequelize: Sequelize, Note: ModelStatic<Model>, tenantId: string, body: string) {
+  return withTenantScope(sequelize, tenantId, async (transaction) => {
+    await Note.create({ tenantId, body }, { transaction });
+    const notes = await Note.findAll({ transaction });
+    const [{ count }] = await sequelize.query<{ count: number }>("SELECT count(*)::int AS count FROM notes", {
+      transaction,
+      type: QueryTypes.SELECT,
+    });
+    return { notes, count };
+  });
+}
+```
+
+To replace `executeWithTenantContext` of a `SequelizeAdapter`, use `RawAdapter`, which has the same method.
+
+### What the pattern does not scope
+
+A query has the tenant only if it runs on the transaction. These calls do not get the tenant from the helper, also inside the callback:
+
+- A raw query without the `transaction` option.
+- A model method without the `transaction` option, such as `Note.findAll()`, `Note.count()` or `Note.create()`.
+- An instance method without the `transaction` option, such as `note.save()` or `note.destroy()`.
+
+If your application calls `Sequelize.useCLS`, Sequelize gives the transaction of the callback to each of these calls.
+
+Row-level security limits the reads and the writes of a call that has no tenant. On a table that has a tenant policy, a read returns no row, an update or a delete changes no row, and an insert fails. An instance method can report no error when it changes no row.
+
+PostgreSQL does not apply row-level security to `TRUNCATE` (see [Row Security Policies](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)). `Note.truncate()` and `Note.destroy({ truncate: true })` empty the table for all tenants if the login can truncate it. The transaction and `FORCE ROW LEVEL SECURITY` do not change this. Thus the application login must not own the tenant tables, and must not have the `TRUNCATE` privilege. Grant it only `SELECT`, `INSERT`, `UPDATE` and `DELETE`.
+
+<Aside type="caution">
+The application login must not be a superuser and must not have `BYPASSRLS`. It must not own a tenant table or be a member of the role that owns one. It must not have the `TRUNCATE` privilege on a tenant table. Each tenant table must have row-level security. If one of these is not true, a call can read, change or remove the rows of all tenants.
+</Aside>
 
 ## Search your own SQL for `ancestry_ltree`
 

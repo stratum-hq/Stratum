@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import type pg from "pg";
-import { withSchemaTenant, SchemaPrismaAdapter, tenantSchemaName } from "@stratum-hq/db-adapters";
+import { SchemaPrismaAdapter, tenantSchemaName } from "@stratum-hq/db-adapters";
 import { getPool, closePool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 import { PrismaStandIn, StandInDriverAdapter } from "./helpers/prisma-standin.js";
@@ -47,26 +47,6 @@ afterAll(async () => {
 });
 
 describe("schema-per-tenant Prisma routing against real Postgres", () => {
-  it("withSchemaTenant never lets tenants share the default-schema tables", async () => {
-    const prisma = new PrismaStandIn({ adapter: new StandInDriverAdapter({ connectionString: URL }) });
-    clients.push(prisma);
-    const as = (slug: string) => withSchemaTenant(prisma as never, () => slug) as unknown as PrismaStandIn;
-    // Failing closed (throwing) is acceptable; sharing rows is not.
-    const attempt = async <T>(fn: () => PromiseLike<T>): Promise<T | undefined> => {
-      try {
-        return await fn();
-      } catch {
-        return undefined;
-      }
-    };
-
-    await attempt(() => as(slugA).widget.create({ data: { name: "a-only" } }));
-    const seenByB = (await attempt(() => as(slugB).widget.findMany())) ?? [];
-
-    expect(await count("public")).toBe(0);
-    expect(seenByB).toEqual([]);
-  });
-
   it("SchemaPrismaAdapter gives each tenant a client bound to its own schema", async () => {
     const adapter = new SchemaPrismaAdapter(PrismaStandIn as never, URL, {
       driverAdapter: StandInDriverAdapter,

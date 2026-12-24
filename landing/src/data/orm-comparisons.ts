@@ -118,15 +118,15 @@ export const drizzle: ORMComparison = {
 
 export const sequelize: ORMComparison = {
   slug: "sequelize",
-  docsGuide: { label: "PostgreSQL adapters for Sequelize", href: "https://docs.stratum-hq.org/packages/db-adapters/" },
+  docsGuide: { label: "Sequelize transaction pattern", href: "https://docs.stratum-hq.org/guides/v2-migration/#replace-the-sequelize-adapter" },
   name: "Sequelize",
   tagline: "Established Node.js ORM with Active Record pattern",
   description: `Sequelize is one of the oldest and most established Node.js ORMs, used in thousands of production applications. Stratum works alongside Sequelize, handling the multi-tenancy infrastructure that Sequelize does not provide. Sequelize manages your models and queries. Stratum manages tenant hierarchy, config, isolation, and compliance.`,
   features: [
     { capability: "Schema management", orm: "Sequelize CLI migrations", stratum: "Stratum manages tenant tables only", verdict: "good" },
     { capability: "RLS isolation", orm: "Manual: raw queries only", stratum: "Automatic policy generation", verdict: "good" },
-    { capability: "Schema-per-tenant", orm: "Manual schema option per model", stratum: "Automatic search_path switching", verdict: "good" },
-    { capability: "Default scopes", orm: "defaultScope for tenant filtering", stratum: "Database-level enforcement via RLS", verdict: "good" },
+    { capability: "Schema-per-tenant", orm: "Manual schema option per model", stratum: "No Sequelize adapter: keep the schema option", verdict: "neutral" },
+    { capability: "Default scopes", orm: "defaultScope for tenant filtering", stratum: "RLS, in a transaction that sets the tenant", verdict: "good" },
     { capability: "Config inheritance", orm: "Not available", stratum: "Built-in, root-to-leaf resolution", verdict: "good" },
     { capability: "Audit logging", orm: "Hooks (afterCreate, etc.)", stratum: "Every mutation, actor-attributed", verdict: "good" },
     { capability: "GDPR export/purge", orm: "Build it yourself", stratum: "Built-in per-tenant operations", verdict: "good" },
@@ -159,11 +159,21 @@ export const sequelize: ORMComparison = {
 });
 <span class="kw">await</span> stratum.<span class="fn">setConfig</span>(root.id, <span class="str">"max_seats"</span>, {
   value: <span class="num">500</span>, locked: <span class="num">true</span>
+});
+
+<span class="cm">// Tenant queries: the transaction sets the tenant for the RLS policies</span>
+<span class="kw">await</span> sequelize.<span class="fn">transaction</span>(<span class="kw">async</span> (transaction) => {
+  <span class="kw">await</span> sequelize.<span class="fn">query</span>(<span class="str">"SELECT set_config('app.current_tenant_id', $1, true)"</span>, {
+    bind: [root.id], transaction,
+  });
+  <span class="cm">// Pass the transaction to each query and model method</span>
+  <span class="kw">await</span> sequelize.<span class="fn">query</span>(<span class="str">"SELECT * FROM orders"</span>, { transaction });
 });`,
   },
   gotchas: [
     "Sequelize manages its own connection pool separate from Stratum's pg Pool.",
     "Sequelize's defaultScope tenant filtering is application-level only. Stratum's RLS enforces at the database level.",
+    "A query or model method without the transaction has no tenant. Use a login that row-level security limits.",
     "When using schema-per-tenant, set Sequelize's schema option per model to match Stratum's tenant schema.",
   ],
 };

@@ -1,11 +1,11 @@
 ---
 title: "@stratum-hq/db-adapters"
-description: PostgreSQL adapters for tenant-scoped query isolation using Row-Level Security. Supports raw pg, Prisma, and Sequelize.
+description: PostgreSQL adapters for tenant-scoped query isolation using Row-Level Security. Supports raw pg, Prisma, and Drizzle.
 ---
 
 import { Aside } from "@astrojs/starlight/components";
 
-`@stratum-hq/db-adapters` provides PostgreSQL adapters that automatically scope queries to the current tenant using Row-Level Security. It supports raw `pg`, Prisma, and Sequelize, plus helpers for enabling RLS on your tables.
+`@stratum-hq/db-adapters` provides PostgreSQL adapters that automatically scope queries to the current tenant using Row-Level Security. It supports raw `pg`, Prisma, and Drizzle, plus helpers for enabling RLS on your tables.
 
 ## Installation
 
@@ -235,62 +235,9 @@ const tenantDb = drizzleWithTenant(
 const result = await tenantDb.execute(db.select().from(orders));
 ```
 
-## Sequelize adapter
+## Sequelize
 
-`SequelizeAdapter` and `sequelizeWithTenantScope` are deprecated, and 2.0 removes them. Each emits a [deprecation warning](/guides/deprecations/). In new code, use a Sequelize transaction that first calls `set_config('app.current_tenant_id', ..., true)`, as `@stratum-hq/create` generates it.
-
-For applications that use the adapter in 1.x:
-
-```typescript
-import { Pool } from "pg";
-import { SequelizeAdapter, sequelizeWithTenantScope } from "@stratum-hq/db-adapters";
-import { getTenantContext } from "@stratum-hq/sdk";
-
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-
-// Option 1: Convenience function, wraps every query in a tenant-scoped transaction
-const tenantSequelize = sequelizeWithTenantScope(
-  sequelize,
-  () => getTenantContext().tenant_id,
-  pool,
-);
-
-const orders = await tenantSequelize.query("SELECT * FROM orders");
-
-// Option 2: Manual adapter usage
-const adapter = new SequelizeAdapter(pool);
-const result = await adapter.executeWithTenantContext("tenant-id", async (client) => {
-  return client.query("SELECT * FROM orders");
-});
-```
-
-### How it works
-
-The wrapper scopes `query()` only. It wraps every `query()` call without a transaction of yours in a Sequelize transaction that:
-
-1. Calls `sequelize.transaction()`
-2. Sets `app.current_tenant_id` via parameterized `set_config()` inside the transaction
-3. Executes your query on the same connection (guaranteed by the transaction)
-4. Commits the transaction
-
-This ensures the `set_config` and your query always execute on the same database connection, preventing tenant context leaks in connection-pooled environments.
-
-To run several queries in one transaction, pass it as `options.transaction`. The wrapper then sets the tenant on your transaction and runs the query on it, so a rollback also removes the query's writes. The tenant stays set until the transaction ends.
-
-```typescript
-await sequelize.transaction(async (transaction) => {
-  await tenantSequelize.query("UPDATE orders SET status = 'paid' WHERE id = 1", { transaction });
-  await tenantSequelize.query("INSERT INTO payments (order_id) VALUES (1)", { transaction });
-});
-```
-
-Nothing else is scoped. Model methods such as `Order.findAll()` run on your original Sequelize instance, and the wrapper's `transaction()` and `addHook()` pass straight through to it, so none of them set the tenant. Run tenant queries through the wrapper's `query()`, or set the tenant yourself inside the transaction. When the tenant function returns an empty string, `query()` throws instead of running the query.
-
-<Aside type="note">
-  The Sequelize adapter uses a `SequelizeLike` structural interface, it does not
-  import from `sequelize` directly. Install `sequelize` as a peer dependency in
-  your project.
-</Aside>
+This package has no Sequelize adapter. For Sequelize, use the [transaction pattern](/guides/v2-migration/#replace-the-sequelize-adapter): a transaction sets the tenant, and you pass the transaction to each query and each model method.
 
 ## PGlite adapter
 
