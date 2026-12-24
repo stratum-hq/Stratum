@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import type pg from "pg";
 
-vi.mock("../migrate.js", () => ({ migrate: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("../migrate.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../migrate.js")>()),
+  migrate: vi.fn().mockResolvedValue(undefined),
+}));
 
 import { Stratum } from "../stratum.js";
 

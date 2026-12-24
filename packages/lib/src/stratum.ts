@@ -197,17 +197,16 @@ export class Stratum {
         );
       }
       this.logger.info("running auto-migration");
-      // enforceRls is about the application login, which checkRoleModel checks
-      // below; the admin login may have BYPASSRLS.
+      // No enforceRls here: it is about the application login, which is checked
+      // below. The admin login may have BYPASSRLS.
       await migrate({
         pool: this.pool,
         controlRole: this.controlRole,
         applyControlRole: true,
       });
       this.logger.info("auto-migration complete");
-    } else if (this.enforceRls) {
-      await assertRoleSubjectToRls(this.appPool);
     }
+    if (this.enforceRls) await assertRoleSubjectToRls(this.appPool);
     await checkRoleModel({
       adminPool: this.pool,
       appPool: this.appPool,

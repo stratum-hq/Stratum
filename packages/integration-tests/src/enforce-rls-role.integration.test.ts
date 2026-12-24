@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import pg from "pg";
 import { Stratum, migrate, migrateAllSchemas } from "@stratum-hq/lib";
 import { getPool, closePool, runMigrations, getAdminPool } from "./helpers/db.js";
+import { ROLE_PREFIX, scratchDatabase, urlFor } from "./helpers/role-model.js";
 
 /**
  * enforceRls checks the connecting role every time, not only while migration
@@ -71,5 +72,57 @@ describe("enforceRls on an already-migrated database", () => {
   it("initialize() without enforceRls does not check the role", async () => {
     const stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool(), logger: quiet });
     await expect(stratum.initialize()).resolves.toBeUndefined();
+  });
+});
+
+describe("enforceRls with autoMigrate where the control-role policies are not applied", () => {
+  const DB = scratchDatabase("enforce_rls_no_policies");
+  const BYPASS = `${ROLE_PREFIX}enforce_bypass`;
+  const LIMITED = `${ROLE_PREFIX}enforce_limited`;
+  let admin: pg.Pool;
+
+  const controlPolicies = async (): Promise<number> =>
+    (await admin.query("SELECT 1 FROM pg_policies WHERE policyname = 'stratum_control_plane'")).rows.length;
+
+  async function initialize(login: string): Promise<void> {
+    const pool = new pg.Pool({ connectionString: urlFor({ user: login, password: login, database: DB }), max: 1 });
+    try {
+      await new Stratum({ pool, adminPool: admin, logger: quiet, autoMigrate: true, enforceRls: true }).initialize();
+    } finally {
+      await pool.end();
+    }
+  }
+
+  beforeAll(async () => {
+    const su = getPool();
+    await su.query(`DROP DATABASE IF EXISTS "${DB}"`);
+    for (const [role, attribute] of [[BYPASS, "BYPASSRLS"], [LIMITED, "NOBYPASSRLS"]]) {
+      await su.query(`DROP ROLE IF EXISTS "${role}"`);
+      await su.query(`CREATE ROLE "${role}" LOGIN PASSWORD '${role}' NOSUPERUSER ${attribute}`);
+    }
+    await su.query(`CREATE DATABASE "${DB}"`);
+    admin = new pg.Pool({ connectionString: urlFor({ database: DB }), max: 2 });
+    await migrate({ pool: admin });
+    const { rows } = await admin.query<{ tablename: string }>(
+      "SELECT tablename FROM pg_policies WHERE policyname = 'stratum_control_plane'",
+    );
+    for (const row of rows) await admin.query(`DROP POLICY stratum_control_plane ON "${row.tablename}"`);
+  });
+
+  afterAll(async () => {
+    await admin.end();
+    const su = getPool();
+    await su.query(`DROP DATABASE IF EXISTS "${DB}"`);
+    for (const role of [BYPASS, LIMITED]) await su.query(`DROP ROLE IF EXISTS "${role}"`);
+  });
+
+  it("refuses an application login with BYPASSRLS", async () => {
+    await expect(initialize(BYPASS)).rejects.toThrow(/has BYPASSRLS/);
+    expect(await controlPolicies()).toBe(0);
+  });
+
+  it("starts with an application login without BYPASSRLS", async () => {
+    await expect(initialize(LIMITED)).resolves.toBeUndefined();
+    expect(await controlPolicies()).toBe(0);
   });
 });
