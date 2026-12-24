@@ -15,6 +15,6 @@
 "@stratum-hq/test-utils": minor
 ---
 
-The package requires Node.js 22.12 or later. Node.js 20 and earlier releases
+The package requires Node.js 22.12 or later. Releases before 22.12
 are not supported. Upgrade Node.js before you upgrade the package. Projects that
 `@stratum-hq/create` generates require Node.js 22.12 or later too.
