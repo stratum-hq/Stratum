@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
+import { AsyncLocalStorage } from "node:async_hooks";
 import pg from "pg";
 import { DataTypes, QueryTypes, Sequelize, type Model, type ModelStatic, type Transaction } from "sequelize";
 import { ROLE_PREFIX, dropTestRole, urlFor } from "./helpers/role-model.js";
@@ -20,6 +21,23 @@ let admin: pg.Client;
 let sequelize: Sequelize;
 let Note: ModelStatic<Model>;
 let guide: SequelizeGuide;
+
+/** The methods of a `cls-hooked` namespace that Sequelize calls, on `AsyncLocalStorage`. */
+function namespace() {
+  const storage = new AsyncLocalStorage<Record<string, unknown>>();
+  return {
+    bind: <T>(fn: T) => fn,
+    run: (fn: (context: Record<string, unknown>) => unknown) => {
+      const context = {};
+      storage.run(context, () => fn(context));
+    },
+    get: (key: string) => storage.getStore()?.[key],
+    set: (key: string, value: unknown) => {
+      const store = storage.getStore();
+      if (store) store[key] = value;
+    },
+  };
+}
 
 async function dropFixtures(): Promise<void> {
   await admin.query(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
@@ -179,6 +197,30 @@ describe("the Sequelize pattern of the migration guide", () => {
     await note.destroy().catch(() => {});
 
     expect(await stored()).toEqual(["a-seed", "b-seed"]);
+  });
+
+  it.each<[string, (transaction: Transaction) => Promise<unknown>]>([
+    ["Note.truncate()", (transaction: Transaction) => Note.truncate({ transaction })],
+    ["Note.destroy({ truncate: true })", (transaction: Transaction) => Note.destroy({ truncate: true, transaction })],
+  ])("denies %s to a login without the TRUNCATE privilege", async (_call, run) => {
+    await expect(asTenant(TENANT_A, run)).rejects.toThrow(/permission denied/);
+
+    expect(await stored()).toEqual(["a-seed", "b-seed"]);
+  });
+
+  it("gets the transaction without the option when the application calls Sequelize.useCLS", async () => {
+    // Sequelize keeps the namespace on its class, so the test removes it again.
+    const global = Sequelize as unknown as { _cls?: unknown };
+    const before = global._cls;
+    Sequelize.useCLS(namespace());
+    try {
+      await asTenant(TENANT_A, async () => {
+        expect(await rawBodies()).toEqual(["a-seed"]);
+        expect(bodies(await Note.findAll())).toEqual(["a-seed"]);
+      });
+    } finally {
+      global._cls = before;
+    }
   });
 
   it("rejects a query on a transaction that is finished", async () => {

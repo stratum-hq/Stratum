@@ -165,10 +165,14 @@ A query has the tenant only if it runs on the transaction. These calls do not ge
 - A model method without the `transaction` option, such as `Note.findAll()`, `Note.count()` or `Note.create()`.
 - An instance method without the `transaction` option, such as `note.save()` or `note.destroy()`.
 
-Row-level security is what limits such a call. On a table that has a tenant policy, a read returns no row, an update or a delete changes no row, and an insert fails. An instance method can report no error when it changes no row.
+If your application calls `Sequelize.useCLS`, Sequelize gives the transaction of the callback to each of these calls.
+
+Row-level security limits the reads and the writes of a call that has no tenant. On a table that has a tenant policy, a read returns no row, an update or a delete changes no row, and an insert fails. An instance method can report no error when it changes no row.
+
+PostgreSQL does not apply row-level security to `TRUNCATE` (see [Row Security Policies](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)). `Note.truncate()` and `Note.destroy({ truncate: true })` empty the table for all tenants if the login can truncate it. The transaction and `FORCE ROW LEVEL SECURITY` do not change this. Thus the application login must not own the tenant tables, and must not have the `TRUNCATE` privilege. Grant it only `SELECT`, `INSERT`, `UPDATE` and `DELETE`.
 
 <Aside type="caution">
-The application login must not be a superuser and must not have `BYPASSRLS`. Each tenant table must have row-level security. If the login owns the table, the table must also have `FORCE ROW LEVEL SECURITY`. If one of these is not true, a query without the transaction can read and change the rows of all tenants.
+The application login must not be a superuser and must not have `BYPASSRLS`. It must not own a tenant table or be a member of the role that owns one. It must not have the `TRUNCATE` privilege on a tenant table. Each tenant table must have row-level security. If one of these is not true, a call can read, change or remove the rows of all tenants.
 </Aside>
 
 ## Search your own SQL for `ancestry_ltree`
