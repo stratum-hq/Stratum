@@ -99,13 +99,9 @@ Write `init.sql` (the next step) before the first start. The image runs it only 
 Create an `init.sql` file (or run these statements against your database):
 
 ```sql
--- Enable required extensions
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "ltree";
-
 -- Create the orders table with a tenant_id column
 CREATE TABLE orders (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL,
   product TEXT NOT NULL,
   quantity INTEGER NOT NULL DEFAULT 1,
@@ -165,7 +161,7 @@ datasource db {
 }
 
 model Order {
-  id        String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenantId  String   @map("tenant_id") @db.Uuid
   product   String
   quantity  Int      @default(1)

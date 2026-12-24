@@ -195,12 +195,7 @@ ${rlsTables(preset.orm, dbName)}`;
   }
 
   return `-- Initialize ${projectName} database
--- Enable required extensions for Stratum multi-tenancy
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "ltree";
-
--- The ltree extension enables hierarchical tenant trees
--- uuid-ossp provides uuid_generate_v4() for tenant IDs
+-- Stratum needs no PostgreSQL extension.
 COMMENT ON DATABASE "${dbName}" IS 'Multi-tenant database for ${projectName}';
 ${postgresAppRoleSql(dbName, strategy)}${rlsBlock}`;
 }

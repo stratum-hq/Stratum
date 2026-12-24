@@ -148,12 +148,11 @@ describe("createProject", () => {
     expect(dockerContent).toContain("postgres:16-alpine");
   });
 
-  it("init.sql enables uuid-ossp and ltree extensions", () => {
+  it("init.sql creates no extension", () => {
     createProject("test-project", "express", projectDir, true);
 
     const sqlContent = fs.readFileSync(path.join(projectDir, "init.sql"), "utf8");
-    expect(sqlContent).toContain("uuid-ossp");
-    expect(sqlContent).toContain("ltree");
+    expect(sqlContent).not.toContain("CREATE EXTENSION");
   });
 
   it(".env.example contains DATABASE_URL", () => {

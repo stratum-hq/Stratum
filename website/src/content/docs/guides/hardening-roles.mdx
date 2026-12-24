@@ -147,7 +147,7 @@ Managed services usually give you an administrative login that is not a full sup
 
 - Applying the control role needs the owner of the Stratum tables or a superuser. If the administrative login does not own them, run the migrations as the admin login on a fresh install, or grant the administrative login membership in the current owner first, so that it can move the ownership.
 - `BYPASSRLS` is not needed anywhere in this model. A provider that grants it to the admin login does no harm, and Stratum does not depend on it. It does not replace membership of `stratum_control`: without that, the role check reports the login, and `moveTenant` fails.
-- A 1.x release needs the extensions `uuid-ossp` and `ltree` before the first migration. A 2.0 schema does not use them.
+- Stratum needs no PostgreSQL extension, so no step needs a superuser to create one.
 
 ### Fresh installs with a CREATEROLE migrator
 

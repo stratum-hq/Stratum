@@ -45,7 +45,7 @@ const features = [
   {
     title: 'Tenant hierarchy',
     lead: 'Nest tenants as deep as your customers need: resellers, their clients, and the teams inside them. Concurrent writes cannot corrupt the tree.',
-    body: 'Each tenant stores its path from the root in a PostgreSQL <code>ltree</code> column, a materialized path. Ancestor and subtree queries read that path instead of running recursive joins. Advisory locks, held for one transaction, serialize create and move.',
+    body: 'Each tenant stores its path from the root in a PostgreSQL text column, a materialized path with a prefix index. Ancestor and subtree queries read that path instead of running recursive joins. Advisory locks, held for one transaction, serialize create and move.',
   },
   {
     title: 'Config inheritance',
