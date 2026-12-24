@@ -17,7 +17,6 @@ describe("TenantEvent", () => {
     expect(TenantEvent.TENANT_SUSPENDED).toBe("tenant.suspended");
     expect(TenantEvent.TENANT_RESUMED).toBe("tenant.resumed");
     expect(TenantEvent.TENANT_ARCHIVED).toBe("tenant.archived");
-    expect(TenantEvent.TENANT_PURGED).toBe("tenant.purged");
     expect(TenantEvent.TENANT_ACTIVATED).toBe("tenant.activated");
     expect(TenantEvent.CONFIG_UPDATED).toBe("config.updated");
     expect(TenantEvent.CONFIG_DELETED).toBe("config.deleted");
@@ -26,8 +25,8 @@ describe("TenantEvent", () => {
     expect(TenantEvent.PERMISSION_DELETED).toBe("permission.deleted");
   });
 
-  it("has 14 event types", () => {
-    expect(Object.keys(TenantEvent)).toHaveLength(14);
+  it("has 13 event types", () => {
+    expect(Object.keys(TenantEvent)).toHaveLength(13);
   });
 });
 
@@ -110,9 +109,9 @@ describe("CreateWebhookInputSchema", () => {
     expect(result.success).toBe(true);
   });
 
-  it("accepts a subscription to the deprecated tenant.purged", () => {
+  it("rejects the removed event tenant.purged", () => {
     const result = CreateWebhookInputSchema.safeParse({ ...validInput, events: ["tenant.purged"] });
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
   });
 
   it("rejects invalid event type", () => {

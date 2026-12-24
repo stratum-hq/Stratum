@@ -80,6 +80,58 @@ describe("scaffold", () => {
     expect(read("stratum-prisma.ts")).toContain("prismaWithTenant");
   });
 
+  it.each([
+    [{ next: "^16.0.0" }, 'from "./generated/prisma/client";'],
+    [{ express: "*" }, 'from "./generated/prisma/client.js";'],
+  ])("prisma template writes the client import that the framework of %o resolves", async (dependencies, line) => {
+    fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify({ dependencies }));
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(tmpDir);
+    try {
+      await scaffold(["prisma"], { out: tmpDir });
+    } finally {
+      cwd.mockRestore();
+    }
+    expect(read("stratum-prisma.ts")).toContain(line);
+  });
+
+  /** Runs `scaffold prisma` on a project with these dependencies, and returns the output. */
+  async function scaffoldPrismaOn(dependencies: Record<string, string>): Promise<string> {
+    fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify({ dependencies }));
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(tmpDir);
+    try {
+      await scaffold(["prisma"], { out: tmpDir });
+    } finally {
+      cwd.mockRestore();
+    }
+    return logSpy.mock.calls.flat().join("\n");
+  }
+
+  it.each([
+    ["^5.22.0", "https://docs.stratum-hq.org/guides/v2-migration/#prisma"],
+    ["^6.1.0", "https://docs.stratum-hq.org/guides/v2-migration/#prisma"],
+    ["8.0.0", "https://docs.stratum-hq.org/guides/prisma-rls/#prisma-8"],
+  ])("prisma template links a page and names no Prisma package for Prisma %s", async (range, link) => {
+    const output = await scaffoldPrismaOn({ express: "*", "@prisma/client": range });
+    expect(output).toContain(link);
+    expect(output).not.toContain("prisma@7");
+    expect(output).not.toContain("@prisma/");
+    expect(output).toContain("@stratum-hq/db-adapters");
+  });
+
+  it("prisma template names the Prisma 7 packages in a Prisma 7 project", async () => {
+    const output = await scaffoldPrismaOn({ "@prisma/client": "^7.0.0" });
+    expect(output).toContain("@prisma/client@7 @prisma/adapter-pg@7");
+    expect(output).toContain("npm install -D prisma@7");
+  });
+
+  it("prisma template makes a Prisma 7 client and names version 7 in each install command", async () => {
+    await scaffold(["prisma"], { out: tmpDir });
+    expect(read("stratum-prisma.ts")).toContain("new PrismaClient({ adapter: new PrismaPg(");
+    const output = logSpy.mock.calls.flat().join("\n");
+    expect(output).toContain("@prisma/client@7 @prisma/adapter-pg@7");
+    expect(output).toContain("npm install -D prisma@7");
+  });
+
   it("docker template writes a compose file pinned to postgres 16", async () => {
     await scaffold(["docker"], { out: tmpDir });
     expect(exists("docker-compose.stratum.yml")).toBe(true);
@@ -128,6 +180,21 @@ describe("scaffold", () => {
     expect(compose).toMatch(/STRATUM_ENCRYPTION_KEY:\s*\n/);
     expect(compose).toMatch(/STRATUM_HKDF_SALT:\s*\n/);
     expect(compose).toMatch(/STRATUM_API_KEY_HMAC_SECRET:\s*\n/);
+  });
+
+  it("docker template lets the superuser, not the application login, create the application's tables", async () => {
+    await scaffold(["docker"], { out: tmpDir });
+    const sql = read("stratum-init-db.sql");
+    expect(sql).toContain(
+      "ALTER DEFAULT PRIVILEGES FOR ROLE stratum IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO stratum_app;",
+    );
+    expect(sql).toContain(
+      "ALTER DEFAULT PRIVILEGES FOR ROLE stratum IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO stratum_app;",
+    );
+    expect(sql).not.toMatch(/CREATE SCHEMA/);
+    expect(read("docker-compose.stratum.yml")).toContain(
+      "DATABASE_SUPERUSER_URL=postgres://stratum:stratum_dev@localhost:5432/stratum",
+    );
   });
 
   it("docker template runs the same statements as the repository's docker/init-db.sql", async () => {

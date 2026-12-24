@@ -1,13 +1,13 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import type pg from "pg";
-import { withSchemaTenant, SchemaPrismaAdapter, tenantSchemaName } from "@stratum-hq/db-adapters";
+import { SchemaPrismaAdapter, tenantSchemaName } from "@stratum-hq/db-adapters";
 import { getPool, closePool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
-import { PrismaStandIn } from "./helpers/prisma-standin.js";
+import { PrismaStandIn, StandInDriverAdapter } from "./helpers/prisma-standin.js";
 
 /**
  * Schema-per-tenant Prisma routing against real Postgres, through a Prisma
- * stand-in that reproduces Prisma 5's connection behavior and its
+ * stand-in that reproduces the connection behavior of Prisma and its
  * schema-qualified table names (see helpers/prisma-standin.ts).
  */
 
@@ -47,31 +47,10 @@ afterAll(async () => {
 });
 
 describe("schema-per-tenant Prisma routing against real Postgres", () => {
-  it("withSchemaTenant never lets tenants share the default-schema tables", async () => {
-    const prisma = new PrismaStandIn({ datasources: { db: { url: URL } } });
-    clients.push(prisma);
-    const as = (slug: string) => withSchemaTenant(prisma as never, () => slug) as unknown as PrismaStandIn;
-    // Failing closed (throwing) is acceptable; sharing rows is not.
-    const attempt = async <T>(fn: () => PromiseLike<T>): Promise<T | undefined> => {
-      try {
-        return await fn();
-      } catch {
-        return undefined;
-      }
-    };
-
-    await attempt(() => as(slugA).widget.create({ data: { name: "a-only" } }));
-    const seenByB = (await attempt(() => as(slugB).widget.findMany())) ?? [];
-
-    expect(await count("public")).toBe(0);
-    expect(seenByB).toEqual([]);
-  });
-
   it("SchemaPrismaAdapter gives each tenant a client bound to its own schema", async () => {
-    const adapter = new SchemaPrismaAdapter(
-      PrismaStandIn as never,
-      URL,
-    );
+    const adapter = new SchemaPrismaAdapter(PrismaStandIn as never, URL, {
+      driverAdapter: StandInDriverAdapter,
+    });
     clients.push({ $disconnect: () => adapter.disconnectAll() });
 
     const a = adapter.getClient(slugA) as unknown as PrismaStandIn;
@@ -89,7 +68,7 @@ describe("schema-per-tenant Prisma routing against real Postgres", () => {
   });
 
   it("SchemaPrismaAdapter rejects an invalid slug", () => {
-    const adapter = new SchemaPrismaAdapter(PrismaStandIn as never, URL);
+    const adapter = new SchemaPrismaAdapter(PrismaStandIn as never, URL, { driverAdapter: StandInDriverAdapter });
     expect(() => adapter.getClient("x&schema=public")).toThrow();
   });
 });

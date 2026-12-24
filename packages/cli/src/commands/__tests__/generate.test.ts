@@ -60,3 +60,25 @@ describe("generate api-key refuses to widen a key to every tenant", () => {
     await expect(generateApiKey(parseArgs(["generate", "api-key", ...argv]).flags)).rejects.toThrow(message);
   });
 });
+
+describe("generate api-key without an admin login", () => {
+  it.each([["no", undefined], ["an empty", ""]])("names DATABASE_ADMIN_URL with %s variable", async (_name, value) => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.stubEnv("DATABASE_ADMIN_URL", value);
+    await expect(generateApiKey({ name: "svc" })).rejects.toThrow("DATABASE_ADMIN_URL");
+  });
+});
+
+describe("generate api-key and an unknown option", () => {
+  it.each([
+    ["a value after a space", "admin-database-url postgres://u:secret@host/db"],
+    ["a value after =", "admin-url=postgres://u:secret@host/db"],
+  ])("prints only the name of an option with %s", async (_name, flag) => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = await generateApiKey({ [flag]: true }).then(
+      () => "",
+      (err: Error) => err.message,
+    );
+    expect(error).toBe(`Unknown option for generate api-key: --${flag.split(/[= ]/)[0]}`);
+  });
+});

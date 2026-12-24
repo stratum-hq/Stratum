@@ -1,6 +1,6 @@
-// Prisma 7 removed the `datasources` constructor option. A Prisma 7 client
-// connects through a driver adapter, such as PrismaPg from @prisma/adapter-pg,
-// and the driver adapter holds the connection string and the schema.
+// The adapters support Prisma 7. A Prisma 7 client connects through a driver
+// adapter, such as PrismaPg from @prisma/adapter-pg, and the driver adapter
+// holds the connection string and the schema.
 // The types are structural, so this package needs no Prisma dependency.
 import { tenantSearchPath } from "../schema/session.js";
 
@@ -13,10 +13,7 @@ export type PrismaDriverAdapterClass<A> = new (
   options: { schema?: string },
 ) => A;
 
-/**
- * Options for a Prisma client that connects through a driver adapter.
- * Prisma 7 requires a driver adapter. Prisma 5 and 6 can use the datasource URL instead.
- */
+/** Options for a Prisma client that connects through a driver adapter. */
 export interface PrismaDriverAdapterOptions<A> {
   /** The driver adapter class, for example `PrismaPg` from `@prisma/adapter-pg`. */
   driverAdapter: PrismaDriverAdapterClass<A>;
@@ -31,31 +28,51 @@ export interface PrismaDriverAdapterOptions<A> {
   extraSearchPath?: string[];
 }
 
-/** A PrismaClient class that takes a datasource URL (Prisma 5 and 6). */
-export type PrismaDatasourceClientClass<C> = new (options: { datasources: { db: { url: string } } }) => C;
-
-/** A PrismaClient class that takes a driver adapter (Prisma 7). */
+/** A PrismaClient class that takes a driver adapter. */
 export type PrismaDriverAdapterClientClass<C, A> = new (options: { adapter: A }) => C;
 
+/** Returns the error for a Prisma client that the adapters cannot use. */
+function needsPrisma7(): Error {
+  return new Error(
+    "This Prisma client has no $extends method. The Prisma adapters of Stratum support Prisma 7 only. " +
+      "For Prisma 8, see https://docs.stratum-hq.org/guides/prisma-rls/#prisma-8",
+  );
+}
+
 /**
- * Returns a client made with the Prisma 5 and 6 `datasources` option.
- * Prisma 7 rejects that option. Its error does not name the fix, so this
- * function replaces that error with one that names the `driverAdapter` option.
+ * Throws when the client has no `$extends` method, as a Prisma 8 client has none.
  */
-export function newDatasourceClient<C>(PrismaClient: PrismaDatasourceClientClass<C>, url: string): C {
+export function assertExtends(client: unknown): void {
+  if (typeof (client as { $extends?: unknown } | null | undefined)?.$extends !== "function") {
+    throw needsPrisma7();
+  }
+}
+
+/**
+ * Throws when a tenant client cannot come from these constructor arguments.
+ * Callers without types can pass the arguments of Prisma 5, 6 or 8 code.
+ */
+export function assertClientClass(adapterName: string, PrismaClient: unknown, options: unknown): void {
+  if (typeof PrismaClient !== "function") throw needsPrisma7();
+  if (typeof (options as { driverAdapter?: unknown } | undefined)?.driverAdapter !== "function") {
+    throw new Error(
+      `${adapterName} needs the driverAdapter option, for example { driverAdapter: PrismaPg } ` +
+        "with PrismaPg from @prisma/adapter-pg. The Prisma adapters of Stratum support Prisma 7 only: " +
+        "upgrade a Prisma 5 or 6 project first.",
+    );
+  }
+}
+
+/** Returns a new tenant client, or disconnects it and throws when it has no `$extends`. */
+export function newPrismaClient<C, A>(PrismaClient: PrismaDriverAdapterClientClass<C, A>, adapter: A): C {
+  const client = new PrismaClient({ adapter });
   try {
-    return new PrismaClient({ datasources: { db: { url } } });
+    assertExtends(client);
   } catch (err) {
-    if (err instanceof Error && err.message.includes("Unknown property datasources")) {
-      throw new Error(
-        "This PrismaClient does not accept the `datasources` option, which Prisma 7 removed. " +
-          "Pass a driver adapter class as the last argument, for example { driverAdapter: PrismaPg } " +
-          "with PrismaPg from @prisma/adapter-pg.",
-        { cause: err },
-      );
-    }
+    void (client as { $disconnect?: () => Promise<void> }).$disconnect?.().catch(() => {});
     throw err;
   }
+  return client;
 }
 
 /** The statement methods of a driver connection and of its transactions. */
@@ -237,9 +254,8 @@ function replaceMembers(original: object, members: Record<string, unknown>): obj
  * precedence over the settings of the URL, the role and PGOPTIONS, and it stays
  * with its statement through a pooler in transaction mode.
  *
- * The other members of the driver adapter do not change. The first statement or
- * connection fails when the driver adapter has not the members that the wrapper
- * needs.
+ * The other members of the driver adapter do not change. The first connection
+ * fails when the driver adapter has not the members that the wrapper needs.
  */
 export function withSearchPath<A>(driverAdapter: A, schema: string, extraSearchPath?: string[]): A {
   const factory = driverAdapter as unknown as DriverFactory;
@@ -247,20 +263,7 @@ export function withSearchPath<A>(driverAdapter: A, schema: string, extraSearchP
   const setSearchPath = noArgs(`SET LOCAL search_path TO ${searchPath}`);
   const unsupported =
     "The driverAdapter class cannot set search_path: it needs connect(), which returns " +
-    "queryRaw, executeRaw and startTransaction, as PrismaPg from @prisma/adapter-pg 6.6.0 or later does.";
-  // Prisma 5, and 6 before 6.6.0, call the statement methods of a driver adapter
-  // without connect() itself. Refuse them, so no statement runs without the schema.
-  if (typeof factory.connect !== "function") {
-    const refuse = async () => {
-      throw new Error(unsupported);
-    };
-    return replaceMembers(factory as object, {
-      connect: refuse,
-      queryRaw: refuse,
-      executeRaw: refuse,
-      transactionContext: refuse,
-    }) as A;
-  }
+    "queryRaw, executeRaw and startTransaction, as PrismaPg from @prisma/adapter-pg does.";
 
   async function connect(): Promise<DriverConnection> {
     const connection = await factory.connect?.();

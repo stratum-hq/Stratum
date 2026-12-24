@@ -7,5 +7,6 @@
   { "name": "1.7.0", "libVersion": "1.7.0", "lastMigration": "031_subtree_read_scope.sql" },
   { "name": "1.10.1", "libVersion": "1.10.1", "lastMigration": "033_api_keys_tenant_index.sql", "controlRole": "stratum_control" },
   { "name": "1.10.2", "libVersion": "1.10.2", "lastMigration": "034_restorable_ancestry_trigger.sql", "controlRole": "stratum_control" },
+  { "name": "1.11.0", "libVersion": "1.11.0", "lastMigration": "035_tenant_domains.sql", "controlRole": "stratum_control" },
   { "name": "1.0.0-sort-order-alias", "libVersion": "1.0.0", "lastMigration": "019_rls_policies.sql", "oldMigrationName": "002_sort_order.sql" }
 ]

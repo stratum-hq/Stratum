@@ -9,8 +9,8 @@ import pg from "pg";
  * PostgreSQL database and checks the table it leaves behind.
  *
  * The tests use a scratch database that this file creates and drops. The
- * scratch `tenants` table has FORCE RLS with a bypass policy, the same as a
- * Stratum database, so the CLI must set the bypass to read it.
+ * scratch `tenants` table has FORCE RLS, so the CLI reads it on the admin
+ * login, which is the superuser here.
  */
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -37,7 +37,7 @@ function runMigrate(args: string[]): { code: number | null; out: string } {
     [CLI, "migrate", ...args, "--database-url", scratchUrl],
     {
       encoding: "utf8",
-      env: { ...process.env, NO_COLOR: "1" },
+      env: { ...process.env, NO_COLOR: "1", DATABASE_ADMIN_URL: scratchUrl },
       input: "y\n",
       timeout: 30000,
     },
@@ -113,8 +113,6 @@ beforeEach(async () => {
     INSERT INTO tenants (id) VALUES ('${TENANT_ID}');
     ALTER TABLE tenants ENABLE ROW LEVEL SECURITY;
     ALTER TABLE tenants FORCE ROW LEVEL SECURITY;
-    CREATE POLICY tenants_bypass ON tenants
-      USING (current_setting('app.bypass_rls', true) = 'on');
     CREATE TABLE cli_orders (id INT PRIMARY KEY, total INT NOT NULL);
   `);
 });

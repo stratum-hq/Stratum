@@ -54,7 +54,7 @@ vi.mock("@stratum-hq/lib", () => {
   }
   return { Stratum };
 });
-vi.mock("../db/connection.js", () => ({ getPool: () => ({}), getAdminPool: () => undefined }));
+vi.mock("../db/connection.js", () => ({ getPool: () => ({}), getAdminPool: () => ({}) }));
 
 const BAD_ID = "not-a-uuid";
 const GOOD_ID = "550e8400-e29b-41d4-a716-446655440000";

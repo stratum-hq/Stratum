@@ -1,5 +1,159 @@
 # @stratum-hq/lib
 
+## 2.0.0-rc.1
+
+### Major Changes
+
+- f3832c1: `adminPool` is required. `new Stratum()` without it throws, and the type
+  `StratumOptions` requires it. The library no longer sets or reads
+  `app.bypass_rls`.
+
+  - `withClient` and `withTransaction` change no session setting. Give them, the
+    services and `migrate()` a pool whose login is a member of the control role.
+  - The `STRATUM_NO_ADMIN_POOL` deprecation warning is removed.
+  - `initialize()` no longer warns about the legacy switch, and the report of
+    `inspectRoleModel()` has no `legacyBypass` field.
+
+- f3832c1: `allowLegacyKeyHashes` defaults to `false`. While
+  `STRATUM_API_KEY_HMAC_SECRET` is set, an API key with a legacy SHA-256 hash
+  does not authenticate, and the control plane answers 401. A process logs one
+  warning with the option name. To accept such a key, set the option to `true`,
+  or `STRATUM_ALLOW_LEGACY_KEY_HASHES=true` for the control plane. The
+  `STRATUM_LEGACY_KEY_HASHES_DEFAULT` process warning is removed.
+
+  The server and the migration command of the control plane exit with code 1 and
+  name `DATABASE_ADMIN_URL` when it is missing or empty. `npm run migrate` now
+  runs the migrations: before, it did nothing.
+  `GET /api/v1/health` always returns `admin_db`.
+
+- e7a6d3a: The package requires Node.js 22.12 or later. Releases before 22.12
+  are not supported. Upgrade Node.js before you upgrade the package. Projects that
+  `@stratum-hq/create` generates require Node.js 22.12 or later too.
+
+  On an older Node.js release, `@stratum-hq/lib`, the control plane and the CLI
+  still start. They emit one `STRATUM_NODE_VERSION` warning, now of the type
+  `Warning`, so `--no-deprecation` does not hide it.
+
+  To upgrade from 1.x, follow the guide
+  [Upgrade to 2.0](https://docs.stratum-hq.org/guides/v2-migration/).
+
+- f3832c1: `purgeTenant` throws `TenantNotFoundError` when no tenant has the ID, and
+  changes nothing. The control plane answers such a purge with 404. Before, both
+  reported success.
+- 87e4080: 2.0 removes these names. Each one has this replacement:
+
+  - `deleteTenant` of `Stratum` and `StratumClient`: `archiveTenant` for a soft
+    delete, or `purgeTenant` for a permanent removal. `archiveTenant` of the
+    library emits and audits `tenant.archived`, not `tenant.deleted`.
+  - `TenantEvent.TENANT_PURGED` (`tenant.purged`): none, because it never fired. A
+    webhook create or change that names it is a validation error, HTTP 400 in the
+    control plane. The audit action `tenant.purged` stays.
+  - `SUPPORTED_ISOLATION_STRATEGIES_V1`: `SUPPORTED_ISOLATION_STRATEGIES`.
+  - `createTenantView` and `setTenantSession` of `@stratum-hq/mysql`: the scoped
+    methods of `MysqlSharedAdapter`.
+  - `dropTenantView`: a `DROP VIEW` statement.
+
+  `DELETE /api/v1/tenants/:id` keeps its response, webhook event and audit action.
+
+- 8c950c1: 2.0 schema. `migrate()` needs PostgreSQL 16 or later. A new database gets its
+  schema from one baseline file that uses no extension. A 1.x database must have each 1.11 migration; `migrate()` then makes
+  the 2.0 changes in one transaction:
+
+  - The legacy path is removed. A session with `app.bypass_rls = 'on'` no longer
+    reads across tenants, and `stratum_security` and `stratum_legacy_bypass()` do
+    not exist. Only members of the control role read across tenants.
+  - `tenants.ancestry_ltree` is removed, with its index, triggers and functions.
+    Tenant rows no longer contain `ancestry_ltree`.
+  - ID defaults use `gen_random_uuid()`. Stratum does not drop `ltree` or
+    `uuid-ossp`.
+  - The webhook event `tenant.purged` is removed from stored webhooks. A webhook
+    with no other event becomes inactive.
+
+  Before its first write, `migrate()` checks that the schema is ready, and
+  `migrateAllSchemas()` does so for each schema. It does not check the login of
+  the application or legacy API key hashes, which `stratum doctor --target 2.0` of
+  1.11 also reports. A refusal changes nothing and
+  names each failed precondition with its action.
+
+  `migrateAllSchemas()` migrates one schema at a time, and the option `concurrency`
+  has no effect. It throws when its login cannot read every tenant: before, it
+  reported success and migrated nothing.
+
+  `migrate()` on a new database now throws, and creates no table, when it cannot
+  apply the control role.
+
+  The exports `ancestryLtreeDependents`, `changedLegacyPolicies`,
+  `controlRoleBlockers`, `controlRoleProblems`, `integrityProblems`,
+  `legacyBypassReferences`, `legacySwitchOn`, `membershipRevokes`,
+  `migrationNames`, `missingObjects`, `ownerStatements`, `readsEveryRow` and
+  `stratumSchemas` are removed.
+
+- f3832c1: `stratum doctor`, `stratum health`, `initialize()` with `enforceRls: true` and
+  the control plane use one definition of a safe application login.
+
+  - A safe application login:
+    - is not a superuser, has no `BYPASSRLS` and no `REPLICATION`, and cannot use
+      a role that has one of them with `SET ROLE`;
+    - does not have the rights of `pg_read_server_files`,
+      `pg_write_server_files` or `pg_execute_server_program`;
+    - is not a member of the control role, and is not the admin login;
+    - owns no Stratum object and not the Stratum schema, and cannot create
+      objects in that schema;
+    - writes no Stratum table or column, reads no credential table or column,
+      and has no `TRIGGER` privilege on a Stratum table.
+  - The definition applies with and without the control role on the tables.
+  - When a `role` setting makes a connection run as another role than its login,
+    `stratum doctor` and `stratum health` check both.
+  - Outside development and test, the control plane does not start with an unsafe
+    application login. Before you upgrade the control plane, run
+    `stratum db roles --apply` to set the grants of the application login, then
+    run `stratum doctor` and correct each failure that it reports.
+  - `stratum doctor` and `stratum health` exit with code 1 for such a login.
+    `health` also exits with code 1 for the other isolation faults that `doctor`
+    fails.
+  - `doctor` and `health` warn about views and `SECURITY DEFINER` functions that
+    run with the rights of a superuser, a `BYPASSRLS` role or a member of the
+    control role, and that the application login can use.
+  - `doctor`, `health` and `scan` check the tables in the schemas on the search
+    path of the application login, and print these schemas.
+  - `doctor` runs the integrity check of the Stratum schema, warns about a control
+    role with `SUPERUSER` or `BYPASSRLS`, and prints the number of active API keys
+    with a legacy hash.
+  - `health` and `scan` name the upgrade guide on a 1.x database.
+  - `@stratum-hq/lib` exports `schemaIntegrityProblems()`, and the report of
+    `inspectRoleModel()` has `controlRoleIssues`.
+
+### Minor Changes
+
+- e7a6d3a: `bootstrapRolesSql()` and the SQL of `stratum db roles` first refuse a server
+  below PostgreSQL 16, with a message that states the version of the server. The
+  role model has no other code for older servers.
+
+  `stratum db roles` prints its SQL in one transaction, so a failed statement
+  changes nothing also with `psql`. `stratum doctor` fails on a server below
+  PostgreSQL 16.
+
+### Patch Changes
+
+- f3832c1: `enforceRls` checks the application login in both modes, with and without
+  `autoMigrate`.
+- f3832c1: Samples, generated files and messages show the 2.0 setup with an admin login
+  and an application login. `stratum init` no longer writes
+  `allowLegacyKeyHashes: false`, which is the default.
+- Updated dependencies [f3832c1]
+- Updated dependencies [8c950c1]
+- Updated dependencies [e7a6d3a]
+- Updated dependencies [e7a6d3a]
+- Updated dependencies [e7a6d3a]
+- Updated dependencies [87e4080]
+- Updated dependencies [f3832c1]
+- Updated dependencies [87e4080]
+- Updated dependencies [87e4080]
+- Updated dependencies [f3832c1]
+  - @stratum-hq/db-adapters@2.0.0-rc.1
+  - @stratum-hq/core@2.0.0-rc.1
+  - @stratum-hq/sdk@2.0.0-rc.1
+
 ## 1.11.0
 
 ### Minor Changes

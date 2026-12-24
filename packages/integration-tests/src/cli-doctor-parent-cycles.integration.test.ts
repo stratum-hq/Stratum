@@ -4,17 +4,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { Stratum } from "@stratum-hq/lib";
-import { getPool, closePool, runMigrations, cleanTestData } from "./helpers/db.js";
+import { APP_READ_TABLES, Stratum } from "@stratum-hq/lib";
+import { getPool, closePool, runMigrations, cleanTestData, getAppPool, getAdminPool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
+import { createControlLogin } from "./helpers/role-model.js";
 
 /**
  * Runs the built `stratum doctor` against tenant rows whose parent chain loops.
- * Migration 029 refuses every write that makes such a loop, so the test plants
+ * A trigger refuses every write that makes such a loop, so the test plants
  * one with triggers off, the way corrupt data can already sit in a table.
  *
- * The CLI connects as a NOSUPERUSER, NOBYPASSRLS role. Migration 019 puts FORCE
- * RLS on tenants, so a check that does not set the bypass sees no rows and
+ * The CLI connects as two NOSUPERUSER, NOBYPASSRLS logins: the application
+ * login, and the admin login, a member of the control role. The tables have
+ * FORCE RLS, so a check that runs on the application login sees no rows and
  * reports a pass it never checked.
  */
 
@@ -34,10 +36,12 @@ const appUrl = (() => {
   return u.toString();
 })();
 
+const ADMIN_ROLE = "stratum_cli_cycle_admin";
+let adminUrl: string;
 let stratum: Stratum;
 
 function runDoctor(): { code: number | null; out: string } {
-  const res = spawnSync(process.execPath, [CLI, "doctor", "--database-url", appUrl], {
+  const res = spawnSync(process.execPath, [CLI, "doctor", "--database-url", appUrl, "--admin-database-url", adminUrl], {
     encoding: "utf8",
     env: { ...process.env, NODE_ENV: "test", STRATUM_ENCRYPTION_KEY: "doctor-test-key" },
     timeout: 30000,
@@ -67,9 +71,8 @@ async function chain(length: number) {
 }
 
 /**
- * Sets one parent_id with every trigger off for this transaction only.
- * Only the 029 guard refuses the write. The 024 ltree triggers are off as
- * well, because on a loop they would carry the ltree around it without end.
+ * Sets one parent_id with every trigger off for this transaction only. Only
+ * the cycle guard refuses the write.
  */
 async function plantParent(id: string, parentId: string): Promise<void> {
   const c = await getPool().connect();
@@ -86,7 +89,7 @@ async function plantParent(id: string, parentId: string): Promise<void> {
 /**
  * Runs the repair SQL as the CLI docs print it. The test reads the block from
  * the docs page, so the docs and the tested SQL cannot differ. It connects as
- * the NOBYPASSRLS role, the way an operator connects.
+ * the admin login, the way the docs say.
  */
 async function runDocumentedRepair(memberId: string, newParentSql: string): Promise<void> {
   const doc = fs.readFileSync(DOCS, "utf8");
@@ -97,7 +100,7 @@ async function runDocumentedRepair(memberId: string, newParentSql: string): Prom
     .replace("'<new-parent-id>'", newParentSql)
     .replace("<cycle-member-id>", memberId);
   expect(filled).not.toMatch(/'<[a-z-]+>'/);
-  const c = new pg.Client({ connectionString: appUrl });
+  const c = new pg.Client({ connectionString: adminUrl });
   await c.connect();
   try {
     await c.query(`SET statement_timeout = '5s'`);
@@ -108,13 +111,13 @@ async function runDocumentedRepair(memberId: string, newParentSql: string): Prom
 }
 
 /**
- * Returns the slugs of tenants whose ancestry_path, depth or ancestry_ltree
+ * Returns the slugs of tenants whose ancestry_path or depth
  * do not match their parent_id chain. The expected values come from this
  * TypeScript walk, not from the SQL under test.
  */
 async function inconsistentTenants(): Promise<string[]> {
   const res = await getPool().query(
-    `SELECT id, parent_id, slug, ancestry_path, depth, ancestry_ltree::text AS lt FROM tenants`,
+    `SELECT id, parent_id, slug, ancestry_path, depth FROM tenants`,
   );
   const rows = res.rows as Array<{
     id: string;
@@ -122,7 +125,6 @@ async function inconsistentTenants(): Promise<string[]> {
     slug: string;
     ancestry_path: string;
     depth: number;
-    lt: string;
   }>;
   const byId = new Map(rows.map((r) => [r.id, r]));
   const bad: string[] = [];
@@ -133,8 +135,7 @@ async function inconsistentTenants(): Promise<string[]> {
       ancestors.unshift(p);
     }
     const expectedPath = ancestors.length === 0 ? "/" : `/${ancestors.join("/")}`;
-    const expectedLtree = [...ancestors.map((id) => byId.get(id)!.slug), r.slug].join(".");
-    if (r.ancestry_path !== expectedPath || r.depth !== ancestors.length || r.lt !== expectedLtree) {
+    if (r.ancestry_path !== expectedPath || r.depth !== ancestors.length) {
       bad.push(r.slug);
     }
   }
@@ -152,10 +153,9 @@ beforeAll(async () => {
     END $$;
   `);
   await pool.query(`GRANT USAGE ON SCHEMA public TO ${APP_ROLE}`);
-  await pool.query(`GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${APP_ROLE}`);
-  // The documented repair writes tenants as this role.
-  await pool.query(`GRANT UPDATE ON tenants TO ${APP_ROLE}`);
-  stratum = new Stratum({ pool });
+  await pool.query(`GRANT SELECT ON ${APP_READ_TABLES.join(", ")} TO ${APP_ROLE}`);
+  adminUrl = await createControlLogin(pool, ADMIN_ROLE);
+  stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
 });
 
 afterEach(async () => {

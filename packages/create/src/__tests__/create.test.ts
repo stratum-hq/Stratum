@@ -111,7 +111,7 @@ describe("createProject", () => {
     expect(pkg.dependencies["next"]).toBe("^16.4.5");
     expect(pkg.dependencies["react"]).toBe("^19.2.0");
     expect(pkg.dependencies["react-dom"]).toBe("^19.2.0");
-    expect(pkg.engines.node).toBe(">=20.9.0");
+    expect(pkg.engines.node).toBe(">=22.12.0");
   });
 
   it("package.json contains @stratum-hq/lib dependency", () => {
@@ -148,12 +148,11 @@ describe("createProject", () => {
     expect(dockerContent).toContain("postgres:16-alpine");
   });
 
-  it("init.sql enables uuid-ossp and ltree extensions", () => {
+  it("init.sql creates no extension", () => {
     createProject("test-project", "express", projectDir, true);
 
     const sqlContent = fs.readFileSync(path.join(projectDir, "init.sql"), "utf8");
-    expect(sqlContent).toContain("uuid-ossp");
-    expect(sqlContent).toContain("ltree");
+    expect(sqlContent).not.toContain("CREATE EXTENSION");
   });
 
   it(".env.example contains DATABASE_URL", () => {

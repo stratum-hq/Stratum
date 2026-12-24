@@ -9,19 +9,25 @@ ancestor inheritance) is available at `/api/config`.
 
 ## Prerequisites
 
-- Node.js 20+
-- PostgreSQL 15+
+- Node.js 22.12 or later
+- PostgreSQL 16+
 
 ## Setup
 
+The example needs two database logins. [`../compose.yaml`](../compose.yaml) starts PostgreSQL and creates both:
+
 ```bash
+docker compose -f ../compose.yaml up -d --wait
 npm install
 ```
 
-Create a `.env` file (or export these vars):
+Export these variables. The example does not read a `.env` file.
 
 ```env
-DATABASE_URL=postgres://user:pass@localhost:5432/mydb
+# The application login: row-level security applies to it.
+DATABASE_URL=postgres://stratum_app:app_dev@localhost:5432/app
+# The admin login: a member of the Stratum control role, for Stratum only.
+DATABASE_ADMIN_URL=postgres://stratum_admin:admin_dev@localhost:5432/app
 STRATUM_CONTROL_PLANE_URL=http://localhost:3001
 STRATUM_API_KEY=sk_live_your_key_here
 JWT_SECRET=<output of: openssl rand -hex 32>

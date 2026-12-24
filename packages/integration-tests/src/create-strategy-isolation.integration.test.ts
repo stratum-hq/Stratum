@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import pg from "pg";
-import { migrate, Stratum } from "@stratum-hq/lib";
+import { Stratum } from "@stratum-hq/lib";
 import { scaffoldProject } from "./helpers/create-cli.js";
 import { useWorkspaceStratumPackages } from "./helpers/workspace-tarballs.js";
 import { ROLE_PREFIX, dropTestRole } from "./helpers/role-model.js";
@@ -61,7 +61,9 @@ await a.item.create({ data: { tenantId: A, body: "a-note" } });
 const aSees = (await a.item.findMany()).map((r: any) => r.body).sort();
 const aUpdated = (await a.item.updateMany({ where: { id: bRow.id }, data: { body: "changed-by-a" } })).count;
 const bBody = (await b.item.findUnique({ where: { id: bRow.id } }))?.body ?? null;
-console.log("RESULT " + JSON.stringify({ aSees, aUpdated, bBody }));
+// Raw SQL of an adapter's tenant client names no schema: it reads that tenant's table.
+const aRaw = h.getTenantPrisma && (await a.$queryRaw\`SELECT body FROM items\`).map((r: any) => r.body);
+console.log("RESULT " + JSON.stringify({ aSees, aUpdated, bBody, aRaw }));
 process.exit(0);
 `;
 
@@ -120,6 +122,61 @@ function run(cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = 
   return res.stdout;
 }
 
+// The generated scripts take the name of the control role from the connection.
+function controlEnv(control: string): NodeJS.ProcessEnv {
+  return { ...CHILD_ENV, PGOPTIONS: `-c stratum.control_role=${control}` };
+}
+
+/** Runs the README steps that create Stratum's tables and one tenant for each slug. Returns the tenant IDs. */
+function createTenants(dir: string, control: string, slugs: string[]): string[] {
+  run("npm", ["run", "stratum:migrate"], dir, controlEnv(control));
+  return slugs.map((slug) => {
+    const out = run("npm", ["run", "tenant:create", "--", slug], dir, controlEnv(control));
+    const id = out.match(/with ID ([0-9a-f-]{36})/)?.[1];
+    expect(id, out).toBeDefined();
+    return id!;
+  });
+}
+
+/** Runs the doctor command of the generated README. */
+function runDoctor(dir: string, control: string) {
+  const command = fs.readFileSync(path.join(dir, "README.md"), "utf8").match(/^npm run stratum:doctor$/m)?.[0];
+  expect(command).toBeDefined();
+  const [cmd, ...args] = command!.split(" ");
+  return spawnSync(cmd, args, { cwd: dir, encoding: "utf8", env: { ...controlEnv(control), NO_COLOR: "1" } });
+}
+
+/** Runs the doctor command of the generated README and expects no failed check. Returns its output. */
+function expectDoctorToPass(dir: string, control: string): string {
+  const res = runDoctor(dir, control);
+  expect(res.status, res.stdout + res.stderr).toBe(0);
+  expect(res.stdout).toContain("0 failed");
+  return res.stdout;
+}
+
+/**
+ * Expects the doctor to check the tables in the app schema: it fails while
+ * app.notes has no policy, and passes again after \`rlsFile\` runs.
+ */
+async function expectDoctorToCheckAppTables(dir: string, control: string, bootUrl: string, rlsFile: string): Promise<void> {
+  expect(expectDoctorToPass(dir, control)).toMatch(/Checked schemas\s+public, app\n/);
+  const c = new pg.Client({ connectionString: bootUrl });
+  await c.connect();
+  try {
+    await c.query("DROP POLICY tenant_isolation ON app.notes");
+    try {
+      const res = runDoctor(dir, control);
+      expect(res.status, res.stdout + res.stderr).not.toBe(0);
+      expect(res.stdout).toContain("app.notes:");
+    } finally {
+      await c.query(fs.readFileSync(path.join(dir, rlsFile), "utf8"));
+    }
+  } finally {
+    await c.end();
+  }
+  expectDoctorToPass(dir, control);
+}
+
 /** Writes the project's .env with the logins of the test server. Returns their URLs and role names. */
 function writeEnv(dir: string, dbName: string) {
   const env = fs.readFileSync(path.join(dir, ".env.example"), "utf8");
@@ -162,26 +219,6 @@ async function createDatabaseFromInitSql(
     await bootClient.query(initSql);
   } finally {
     await bootClient.end();
-  }
-}
-
-/** Creates Stratum's tables with Stratum's login, and one tenant for each slug. Returns the tenant IDs. */
-async function createStratumTenants(
-  urls: Record<"app" | "stratum", string>,
-  control: string,
-  slugs: string[],
-): Promise<string[]> {
-  const appPool = new pg.Pool({ connectionString: urls.app, max: 1 });
-  const stratumPool = new pg.Pool({ connectionString: urls.stratum, max: 2 });
-  try {
-    await migrate({ pool: stratumPool, controlRole: control, applyControlRole: true });
-    const s = new Stratum({ pool: appPool, adminPool: stratumPool, controlRole: control });
-    const ids: string[] = [];
-    for (const slug of slugs) ids.push((await s.createTenant({ name: slug, slug })).id);
-    return ids;
-  } finally {
-    await appPool.end();
-    await stratumPool.end();
   }
 }
 
@@ -254,17 +291,17 @@ function isolationSuite(strategy: "rls" | "schema" | "database", orm: "prisma" |
 
       const scripts = (JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { scripts: Record<string, string> }).scripts;
       if (scripts["tenant:provision"]) {
-        // The project provisions each Stratum tenant: create the tenants with
-        // Stratum, then run the provisioning script for each one.
+        // The project provisions each Stratum tenant: create the tenants as the
+        // README says, then run the provisioning script for each one.
         stratumMigrated = true;
-        tenants = (await createStratumTenants(urls, control, slugs.slice(0, 2))) as [string, string];
+        tenants = createTenants(dir, control, slugs.slice(0, 2)) as [string, string];
         for (const id of tenants) run("npm", ["run", "tenant:provision", "--", id], dir);
       } else if (scripts["db:push"]) {
         // The project keeps a row-level security policy per tenant-scoped
         // table in prisma/rls.sql: add the same statements for the new table.
         // Stratum's tables are already there when the project pushes its own.
         stratumMigrated = true;
-        tenants = (await createStratumTenants(urls, control, slugs.slice(0, 2))) as [string, string];
+        tenants = createTenants(dir, control, slugs.slice(0, 2)) as [string, string];
         const rlsPath = path.join(dir, "prisma/rls.sql");
         const statements = fs
           .readFileSync(rlsPath, "utf8")
@@ -344,6 +381,33 @@ function isolationSuite(strategy: "rls" | "schema" | "database", orm: "prisma" |
       }
     });
 
+    it("passes stratum doctor after the setup of its README", () => {
+      expectDoctorToPass(dir, control);
+    }, 120_000);
+
+    it("has its tables in app checked by stratum doctor", async () => {
+      if (strategy !== "rls") return;
+      await expectDoctorToCheckAppTables(dir, control, urls.boot, "prisma/rls.sql");
+    }, 120_000);
+
+    it("shows the app login only the provisioned row of the tenant in context", async () => {
+      if (strategy === "rls") return;
+      const c = new pg.Client({ connectionString: urls.app });
+      await c.connect();
+      const rows = async () => (await c.query<{ tenant_id: string }>("SELECT tenant_id FROM provisioned_tenants")).rows;
+      try {
+        expect(await rows()).toEqual([]);
+        await c.query("BEGIN");
+        await c.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenants[0]]);
+        expect(await rows()).toEqual([{ tenant_id: tenants[0] }]);
+        await c.query("COMMIT");
+        // The setting ends with the transaction.
+        expect(await rows()).toEqual([]);
+      } finally {
+        await c.end();
+      }
+    });
+
     it("type-checks", () => {
       run("npx", ["tsc", "--noEmit", "-p", "."], dir);
     }, 120_000);
@@ -364,6 +428,7 @@ function isolationSuite(strategy: "rls" | "schema" | "database", orm: "prisma" |
         aUpdated: 0,
         bBody: "b-secret",
         ...(orm === "pg" && { appName: APP_NAME }),
+        ...(orm === "prisma" && strategy !== "rls" && { aRaw: ["a-note"] }),
       });
     }, 120_000);
 
@@ -460,7 +525,7 @@ function isolationSuite(strategy: "rls" | "schema" | "database", orm: "prisma" |
   });
 }
 
-// The script of the Drizzle check: each tenant writes one row in a table of
+// The script of the Drizzle check: each tenant writes one row in the table of
 // src/schema.ts, then tenant A reads the table and tries to change B's row.
 const DRIZZLE_CHECK = `
 const h: any = await import("./src/stratum-drizzle.js");
@@ -510,7 +575,7 @@ describe("generated postgres-rls-drizzle-none project", () => {
   let tenants: string[];
 
   async function cleanup(): Promise<void> {
-    await admin.query(`DROP DATABASE IF EXISTS "${dbName}"`);
+    await admin.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
     for (const role of [setup.roles.app, setup.roles.stratum, control, setup.roles.boot]) {
       await dropTestRole(admin, role);
     }
@@ -525,9 +590,8 @@ describe("generated postgres-rls-drizzle-none project", () => {
     await admin.connect();
     await cleanup();
     await createDatabaseFromInitSql(dir, dbName, control, setup);
-    expect(fs.readFileSync(path.join(dir, "README.md"), "utf8")).toMatch(/^npm run db:push$/m);
     run("npm", ["run", "db:push"], dir);
-    tenants = await createStratumTenants(setup.urls, control, slugs);
+    tenants = createTenants(dir, control, slugs);
   }, 900_000);
 
   afterAll(async () => {
@@ -574,8 +638,12 @@ describe("generated postgres-rls-drizzle-none project", () => {
   const push = (...args: string[]) =>
     spawnSync("npm", ["run", "db:push", ...args], { cwd: dir, encoding: "utf8", env: CHILD_ENV, input: "" });
 
-  it("type-checks", () => {
-    run("npx", ["tsc", "--noEmit", "-p", "."], dir);
+  it("passes stratum doctor after the setup of its README", () => {
+    expectDoctorToPass(dir, control);
+  }, 120_000);
+
+  it("has its tables in app checked by stratum doctor", async () => {
+    await expectDoctorToCheckAppTables(dir, control, setup.urls.boot, "sql/rls.sql");
   }, 120_000);
 
   it("lets each tenant read and write only its own rows", () => {
@@ -601,6 +669,7 @@ describe("generated postgres-rls-drizzle-none project", () => {
 
     expect(await stratumState()).toEqual(before);
     expectIsolated("items");
+    expectDoctorToPass(dir, control);
   }, 300_000);
 
   it("proposes no change outside the app schema, also with --force and --verbose", async () => {

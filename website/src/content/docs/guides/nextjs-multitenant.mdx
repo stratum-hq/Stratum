@@ -31,7 +31,7 @@ cd my-saas
 ### 2. Install dependencies
 
 ```bash
-npm install @stratum-hq/lib @stratum-hq/db-adapters pg @prisma/client@7 jose
+npm install @stratum-hq/lib @stratum-hq/db-adapters pg @prisma/client@7 @prisma/adapter-pg@7 jose
 npm install -D prisma@7 @types/pg
 ```
 
@@ -55,11 +55,8 @@ The [library page](/packages/lib/#nextjs) gives the reasons, and the setting for
 Start PostgreSQL and create tables with RLS. See the [Prisma + RLS guide](/guides/prisma-rls/) for the full Docker and SQL setup. The short version:
 
 ```sql
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "ltree";
-
 CREATE TABLE orders (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL,
   product TEXT NOT NULL,
   quantity INTEGER NOT NULL DEFAULT 1,
@@ -73,6 +70,8 @@ ALTER TABLE orders FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON orders
   USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 ```
+
+Then write `prisma/schema.prisma` and `prisma.config.ts`, and run `npx prisma generate`, as [step 4 of the Prisma + RLS guide](/guides/prisma-rls/#4-prisma-schema) shows. The client goes to `src/generated/prisma`.
 
 ## Tenant resolution proxy
 
@@ -173,23 +172,33 @@ export const config = {
 
 ## Stratum client library
 
-Create a shared module that initializes Stratum and provides tenant-scoped database access.
+Create a shared module that initializes Stratum and provides tenant-scoped database access. Stratum needs two logins: `DATABASE_URL` for your application and `DATABASE_ADMIN_URL` for Stratum, a member of the control role. See [Set up the roles](/guides/hardening-roles/#set-up-the-roles).
 
 ```typescript
 // src/lib/stratum.ts
 import { Pool } from "pg";
-import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { Stratum } from "@stratum-hq/lib";
 import { prismaWithTenant } from "@stratum-hq/db-adapters";
+import { PrismaClient } from "../generated/prisma/client";
 import { TENANT_ID_HEADER } from "./tenant-headers";
 
+// The application login: row-level security applies to it.
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
 });
 
-const prisma = new PrismaClient();
+// The admin login: only Stratum uses it.
+const adminPool = new Pool({
+  connectionString: process.env.DATABASE_ADMIN_URL,
+});
 
-export const stratum = new Stratum({ pool });
+// Prisma 7 connects through a driver adapter.
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+});
+
+export const stratum = new Stratum({ adminPool, pool });
 
 export function getTenantPrisma(tenantId: string) {
   return prismaWithTenant(prisma, () => tenantId, pool);

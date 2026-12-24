@@ -6,6 +6,7 @@ import {
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
 } from "./helpers/db.js";
 
 /**
@@ -20,7 +21,7 @@ describe("getDescendants states (integration)", () => {
 
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   });
 
   afterEach(async () => {
@@ -37,7 +38,7 @@ describe("getDescendants states (integration)", () => {
    *   ├─ active        (status='active')
    *   │  └─ grandchild (status='active'), proving multi-level depth
    *   ├─ archived      (status='archived', deleted_at NULL)
-   *   └─ soft_deleted  (status='archived', deleted_at set, via deleteTenant)
+   *   └─ soft_deleted  (status='archived', deleted_at set, via archiveTenant)
    */
   async function seedTree() {
     const root = await stratum.createTenant({ name: "Root", slug: "root_d" });
@@ -67,8 +68,8 @@ describe("getDescendants states (integration)", () => {
       `UPDATE tenants SET status = 'archived' WHERE id = $1`,
       [archived.id],
     );
-    // Soft-deleted: deleteTenant sets status='archived' AND deleted_at=now().
-    await stratum.deleteTenant(softDeleted.id);
+    // Soft-deleted: archiveTenant sets status='archived' AND deleted_at=now().
+    await stratum.archiveTenant(softDeleted.id);
 
     return { root, active, grandchild, archived, softDeleted };
   }

@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -8,34 +7,35 @@ import { inspectRoleModel, migrate, Stratum, type StratumLogger } from "@stratum
 import { BASE_URL, ROLE_PREFIX, dropTestRole, scratchDatabase, urlFor } from "./helpers/role-model.js";
 
 /**
- * The role-model checks around migration 032 on an install whose owner is a
- * login with CREATEROLE but no superuser, as on many managed services:
+ * The role-model checks on an install whose owner is a login with CREATEROLE
+ * but no superuser, as on many managed services:
  *
  * - the control-role opt-in counts only when the migrating session sets it;
  * - `stratum db roles --apply` runs only as a superuser or the named admin
  *   login;
- * - with adminPool and enforceRls, an application login that can create
- *   objects in the Stratum schema stops initialize(), also before the
- *   control role is applied; without adminPool it is a warning;
+ * - with enforceRls, an application login that can create objects in the
+ *   Stratum schema stops initialize(), also when the control role is not
+ *   applied;
  * - applying the control role takes every Stratum function from its former
  *   owner;
- * - migration 032 checks the Stratum tables before it applies the control
- *   role, and warns instead of applying it when they carry foreign objects;
  * - autoMigrate refuses an adminPool that logs in as the application login;
  * - an admin login with BYPASSRLS still needs the control role, a superuser
  *   does not.
  */
 
 const DB = scratchDatabase("role_checks");
+/** A new database for the opt-in test. */
+const NEW_DB = scratchDatabase("role_checks_new");
 const OWNER = `${ROLE_PREFIX}rc_owner`;
 const APP = `${ROLE_PREFIX}rc_app`;
 const CONTROL = `${ROLE_PREFIX}rc_control`;
+/** The control role that the database of the opt-in test would get. */
+const NEW_CONTROL = `${ROLE_PREFIX}rc_new_control`;
+/** A login that is not the owner and not a member of a control role. */
+const OTHER = `${ROLE_PREFIX}rc_other`;
 const PASSWORD = "rc_pw";
 // Overrides a stratum.control_role that PGOPTIONS may set for the whole run.
 const CONTROL_OPTION = `-c stratum.control_role=${CONTROL}`;
-const MIGRATION_032 = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../lib/src/migrations/032_control_role.sql");
-// The newest definition of stratum_apply_control_role(), which a run of 032 replaces.
-const MIGRATION_035 = path.resolve(path.dirname(MIGRATION_032), "035_tenant_domains.sql");
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../cli/dist/index.js");
 const SUPERUSER = decodeURIComponent(new URL(BASE_URL).username);
 
@@ -63,10 +63,10 @@ async function withPools<T>(urls: string[], fn: (...pools: pg.Pool[]) => Promise
   }
 }
 
-async function isMember(role: string): Promise<boolean> {
+async function isMember(role: string, control = CONTROL): Promise<boolean> {
   const res = await suDb.query(
     "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $2) AND pg_has_role($1, $2, 'MEMBER') AS m",
-    [role, CONTROL],
+    [role, control],
   );
   return res.rows[0].m === true;
 }
@@ -79,25 +79,40 @@ async function controlPolicies(): Promise<number> {
 beforeAll(async () => {
   su = new pg.Client({ connectionString: BASE_URL });
   await su.connect();
-  await su.query(`DROP DATABASE IF EXISTS "${DB}"`);
-  for (const role of [OWNER, APP, CONTROL]) await dropTestRole(su, role);
+  for (const db of [DB, NEW_DB]) await su.query(`DROP DATABASE IF EXISTS "${db}"`);
+  const roles = [OWNER, APP, OTHER, CONTROL, NEW_CONTROL];
+  for (const role of roles) await dropTestRole(su, role);
   await su.query(`CREATE ROLE "${OWNER}" LOGIN PASSWORD '${PASSWORD}' NOSUPERUSER NOBYPASSRLS CREATEROLE`);
-  await su.query(`CREATE ROLE "${APP}" LOGIN PASSWORD '${PASSWORD}' NOSUPERUSER NOBYPASSRLS`);
-  await su.query(`CREATE DATABASE "${DB}" OWNER "${OWNER}"`);
+  for (const role of [APP, OTHER]) {
+    await su.query(`CREATE ROLE "${role}" LOGIN PASSWORD '${PASSWORD}' NOSUPERUSER NOBYPASSRLS`);
+  }
+  for (const db of [DB, NEW_DB]) await su.query(`CREATE DATABASE "${db}" OWNER "${OWNER}"`);
   suDb = new pg.Pool({ connectionString: urlFor({ database: DB }), max: 2, options: CONTROL_OPTION });
-  await suDb.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS ltree`);
-  // The owner migrates without the opt-in: the control role is not applied.
-  await withPools([ownerUrl], (owner) => migrate({ pool: owner, controlRole: CONTROL }));
+  await withPools([ownerUrl], (owner) => migrate({ pool: owner, controlRole: CONTROL, applyControlRole: true }));
 }, 120_000);
 
 afterAll(async () => {
   await suDb?.end();
-  await su.query(`DROP DATABASE IF EXISTS "${DB}"`);
-  for (const role of [OWNER, APP, CONTROL]) await dropTestRole(su, role);
+  for (const db of [DB, NEW_DB]) await su.query(`DROP DATABASE IF EXISTS "${db}"`);
+  for (const role of [OWNER, APP, OTHER, CONTROL, NEW_CONTROL]) await dropTestRole(su, role);
   await su.end();
 });
 
 describe("initialize() while the control role is not applied", () => {
+  // A database can lose the policies of the control role, for example in a
+  // restore into a server that does not have the role.
+  beforeAll(async () => {
+    await suDb.query(`DO $$ DECLARE r record; BEGIN
+      FOR r IN SELECT tablename FROM pg_policies WHERE policyname = 'stratum_control_plane' LOOP
+        EXECUTE format('DROP POLICY stratum_control_plane ON public.%I', r.tablename);
+      END LOOP;
+    END $$`);
+  });
+
+  afterAll(async () => {
+    await suDb.query("SELECT public.stratum_apply_control_role($1, 'public')", [CONTROL]);
+  });
+
   it("fails with adminPool and enforceRls when the application login can create objects in the Stratum schema", async () => {
     expect(await controlPolicies()).toBe(0);
     await suDb.query(`GRANT CREATE ON SCHEMA public TO "${APP}"`);
@@ -114,20 +129,19 @@ describe("initialize() while the control role is not applied", () => {
 
 describe("an admin login that is not a member of the control role", () => {
   it("is reported with the grant to run when it has BYPASSRLS", async () => {
-    await su.query(`CREATE ROLE "${CONTROL}" NOLOGIN`);
-    await su.query(`ALTER ROLE "${OWNER}" BYPASSRLS`);
+    await su.query(`ALTER ROLE "${OTHER}" BYPASSRLS`);
     try {
-      const before = await inspectRoleModel({ pool: suDb, adminRole: OWNER, controlRole: CONTROL });
+      const before = await inspectRoleModel({ pool: suDb, adminRole: OTHER, controlRole: CONTROL });
       expect(before.adminIssues).toHaveLength(1);
       const grant = /GRANT .*;/.exec(before.adminIssues![0])?.[0];
-      expect(grant).toContain(`GRANT "${CONTROL}" TO "${OWNER}"`);
+      expect(grant).toContain(`GRANT "${CONTROL}" TO "${OTHER}"`);
 
       await suDb.query(grant!);
-      const after = await inspectRoleModel({ pool: suDb, adminRole: OWNER, controlRole: CONTROL });
+      const after = await inspectRoleModel({ pool: suDb, adminRole: OTHER, controlRole: CONTROL });
       expect(after.adminIssues).toEqual([]);
     } finally {
-      await su.query(`ALTER ROLE "${OWNER}" NOBYPASSRLS`);
-      await su.query(`DROP ROLE "${CONTROL}"`);
+      await suDb.query(`REVOKE "${CONTROL}" FROM "${OTHER}"`);
+      await su.query(`ALTER ROLE "${OTHER}" NOBYPASSRLS`);
     }
   });
 
@@ -137,93 +151,76 @@ describe("an admin login that is not a member of the control role", () => {
   });
 });
 
-describe("the control-role opt-in of migration 032", () => {
+describe("the control-role opt-in of a new database", () => {
   it("does not count when it comes from a role default rather than the migrating session", async () => {
-    expect(await isMember(OWNER)).toBe(false);
-    await su.query(`ALTER ROLE "${OWNER}" IN DATABASE "${DB}" SET stratum.apply_control_role = 'on'`);
+    await su.query(`ALTER ROLE "${OWNER}" IN DATABASE "${NEW_DB}" SET stratum.apply_control_role = 'on'`);
     try {
-      await withPools([ownerUrl], async (owner) => {
-        await owner.query(fs.readFileSync(MIGRATION_032, "utf8"));
-        await owner.query(fs.readFileSync(MIGRATION_035, "utf8"));
+      const url = urlFor({ user: OWNER, password: PASSWORD, database: NEW_DB });
+      await withPools([url], async (owner) => {
+        await expect(migrate({ pool: owner, controlRole: NEW_CONTROL })).rejects.toThrow(/created no table/);
+        expect((await owner.query("SELECT to_regclass('public.tenants') IS NULL AS absent")).rows[0].absent).toBe(true);
       });
     } finally {
-      await su.query(`ALTER ROLE "${OWNER}" IN DATABASE "${DB}" RESET stratum.apply_control_role`);
+      await su.query(`ALTER ROLE "${OWNER}" IN DATABASE "${NEW_DB}" RESET stratum.apply_control_role`);
     }
-    expect(await isMember(OWNER)).toBe(false);
-    expect(await controlPolicies()).toBe(0);
+    const role = await su.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [NEW_CONTROL]);
+    expect(role.rows).toEqual([]);
   });
 });
 
 describe("stratum db roles --apply", () => {
-  it("refuses to run as a login that is neither a superuser nor the named admin login", () => {
-    const res = spawnSync(process.execPath, [CLI, "db", "roles", "--apply", "--database-url", ownerUrl, "--control-role", CONTROL], {
+  it("refuses to run as a login that is neither a superuser nor the named admin login", async () => {
+    const res = spawnSync(process.execPath, [CLI, "db", "roles", "--apply", "--database-url", urlFor({ user: OTHER, password: PASSWORD, database: DB }), "--control-role", CONTROL], {
       encoding: "utf8",
       env: { ...process.env, PGOPTIONS: "", NODE_ENV: "test", DATABASE_ADMIN_URL: "" },
       timeout: 60000,
     });
     expect(res.status).toBe(1);
     expect(`${res.stdout}${res.stderr}`).toMatch(/not a superuser/);
-    return isMember(OWNER).then((m) => expect(m).toBe(false));
+    expect(await isMember(OTHER)).toBe(false);
   });
 });
 
 describe("stratum_apply_control_role()", () => {
+  const FUNCTIONS = [
+    "update_updated_at_column", "refuse_tenant_parent_cycle", "refuse_tenant_tree_column_change",
+    "stratum_subtree_tenant_ids", "stratum_apply_control_role",
+  ];
+
   it("leaves the former owner of the Stratum objects owning none of the Stratum functions", async () => {
+    await suDb.query(`DO $$ DECLARE r record; BEGIN
+      FOR r IN SELECT p.oid::regprocedure AS fn FROM pg_proc p
+                WHERE p.pronamespace = 'public'::regnamespace
+                  AND p.proname = ANY (ARRAY[${FUNCTIONS.map((f) => `'${f}'`).join(", ")}]) LOOP
+        EXECUTE format('ALTER FUNCTION %s OWNER TO %I', r.fn, '${OTHER}');
+      END LOOP;
+    END $$`);
     await suDb.query("SELECT public.stratum_apply_control_role($1, 'public')", [CONTROL]);
     const res = await suDb.query<{ proname: string; owner: string }>(
       `SELECT p.proname::text, pg_get_userbyid(p.proowner)::text AS owner FROM pg_proc p
         WHERE p.pronamespace = 'public'::regnamespace
           AND p.proname = ANY ($1::text[])
         ORDER BY 1`,
-      [[
-        "update_updated_at_column", "maintain_ancestry_ltree", "propagate_ancestry_ltree", "refuse_tenant_parent_cycle",
-        "refuse_tenant_tree_column_change", "stratum_subtree_tenant_ids", "stratum_legacy_bypass", "stratum_apply_control_role",
-      ]],
+      [FUNCTIONS],
     );
-    expect(res.rows).toHaveLength(8);
+    expect(res.rows).toHaveLength(FUNCTIONS.length);
     for (const row of res.rows) expect([CONTROL, SUPERUSER], row.proname).toContain(row.owner);
     expect(res.rows.find((r) => r.proname === "refuse_tenant_tree_column_change")?.owner).toBe(CONTROL);
   });
 });
 
-describe("initialize() without adminPool", () => {
+describe("initialize() and CREATE on the Stratum schema", () => {
   it("warns when the application login can create objects in the Stratum schema", async () => {
     await suDb.query(`GRANT CREATE ON SCHEMA public TO "${APP}"`);
     try {
       const logger = capture();
-      await withPools([appUrl], (app) => new Stratum({ pool: app, controlRole: CONTROL, logger }).initialize());
+      await withPools([appUrl, ownerUrl], (app, adminPool) =>
+        new Stratum({ pool: app, adminPool, controlRole: CONTROL, logger }).initialize(),
+      );
       expect(logger.warnings.join("\n")).toMatch(/the app role "[^"]+" can create objects in the schema "public"/);
     } finally {
       await suDb.query(`REVOKE CREATE ON SCHEMA public FROM "${APP}"`);
     }
-  });
-});
-
-describe("migration 032 run again", () => {
-  it("warns and leaves the control role unapplied when the Stratum tables carry a foreign trigger", async () => {
-    await suDb.query(`
-      CREATE FUNCTION public.rc_touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
-      CREATE TRIGGER rc_touch BEFORE UPDATE ON public.tenants FOR EACH ROW EXECUTE FUNCTION public.rc_touch();
-      DROP POLICY stratum_control_plane ON public.regions;
-    `);
-    const client = await suDb.connect();
-    const notices: string[] = [];
-    client.on("notice", (n) => notices.push(n.message ?? ""));
-    try {
-      await client.query(fs.readFileSync(MIGRATION_032, "utf8"));
-      await client.query(fs.readFileSync(MIGRATION_035, "utf8"));
-    } finally {
-      client.release();
-      await suDb.query("DROP TRIGGER rc_touch ON public.tenants; DROP FUNCTION public.rc_touch()");
-    }
-    expect(notices.join("\n")).toMatch(/NOT active in schema "public": the Stratum tables carry objects/);
-    expect(notices.join("\n")).toMatch(/trigger rc_touch on tenants calls public\.rc_touch\(\)/);
-    const regions = await suDb.query(
-      "SELECT count(*)::int AS n FROM pg_policies WHERE tablename = 'regions' AND policyname = 'stratum_control_plane'",
-    );
-    expect(regions.rows[0].n).toBe(0);
-
-    await suDb.query("SELECT public.stratum_apply_control_role($1, 'public')", [CONTROL]);
   });
 });
 
@@ -233,6 +230,5 @@ describe("autoMigrate with adminPool", () => {
       const stratum = new Stratum({ pool, adminPool, controlRole: CONTROL, autoMigrate: true, logger: capture() });
       await expect(stratum.initialize()).rejects.toThrow(/adminPool and pool log in as the same role/);
     });
-    expect(await isMember(OWNER)).toBe(false);
   });
 });

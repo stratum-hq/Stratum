@@ -25,7 +25,7 @@ Better Auth owns users, members and invitations. Do not copy them into Stratum. 
 
 ## Before you start
 
-- Node.js 20.19 or later
+- Node.js 22.12 or later
 - PostgreSQL 16 or later, with an empty database
 - These packages:
 
@@ -44,9 +44,6 @@ The application has two logins. Stratum runs its migrations and its queries on t
 ```sql title="setup.sql"
 -- Run one time as a superuser, on an empty database.
 -- Replace both passwords before you use this outside your machine.
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "ltree";
-
 -- The control role of Stratum. Only its members read across tenants.
 CREATE ROLE stratum_control NOLOGIN NOSUPERUSER NOBYPASSRLS;
 GRANT USAGE, CREATE ON SCHEMA public TO stratum_control;
@@ -355,6 +352,5 @@ A second user with a second organization gets an empty list.
 
 ## Before production
 
-- Close the legacy path of Stratum with `stratum db lock`. The server logs a warning until you do. See the [hardening guide](/guides/hardening-roles/).
 - Run the migrations in your deployment step, not at the start of each server.
 - The example does not archive the tenant when you delete an organization. Call `stratum.archiveTenant` from the [`afterDeleteOrganization` hook](https://www.better-auth.com/docs/plugins/organization#organization-hooks).

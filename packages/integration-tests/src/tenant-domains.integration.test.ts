@@ -8,7 +8,7 @@ import {
   TenantSuspendedError,
   ValidationError,
 } from "@stratum-hq/core";
-import { getPool, closePool, runMigrations, cleanTestData, getAdminPool } from "./helpers/db.js";
+import { getPool, closePool, runMigrations, cleanTestData, getAdminPool, getAppPool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 describe("tenant domains (integration)", () => {
@@ -21,7 +21,7 @@ describe("tenant domains (integration)", () => {
 
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool(), logger: noopLogger });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool(), logger: noopLogger });
   });
 
   afterEach(async () => {
@@ -155,7 +155,7 @@ describe("tenant domains (integration)", () => {
     const archived = await createTenant();
     for (const t of [suspended, archived]) await stratum.addTenantDomain(t.id, `${t.slug.replace(/_/g, "-")}.com`);
     await stratum.suspendTenant(suspended.id);
-    await stratum.deleteTenant(archived.id);
+    await stratum.archiveTenant(archived.id);
 
     for (const [t, expected] of [[suspended, TenantSuspendedError], [archived, TenantArchivedError]] as const) {
       const domain = `${t.slug.replace(/_/g, "-")}.com`;

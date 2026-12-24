@@ -1,5 +1,7 @@
 # ADR 0001: Postgres Row-Level Security as tenant-isolation defense in depth
 
+> Since 2.0, the setting `app.bypass_rls` and `withRlsBypass` do not exist. Do not follow the bypass parts of this record. The [hardening guide](../../website/src/content/docs/guides/hardening-roles.mdx) describes the present role model.
+
 Status: Accepted
 Date: 2026-07-24
 Issue: stratum-hq/Stratum#119
@@ -40,7 +42,7 @@ one of them:
    issue calls out as legitimately needing to cross the boundary.
 
 2. Data plane (`packages/db-adapters`, the `RawAdapter` / `BaseAdapter` and the
-   Prisma / Drizzle / Sequelize adapters). This is what a downstream application
+   Prisma / Drizzle adapters). This is what a downstream application
    uses to store and query ITS OWN tenant-scoped rows in the shared tables. Every
    query here carries a single tenant context. This is where a missing filter is a
    real risk, and this is where RLS enforces isolation.
@@ -68,7 +70,7 @@ Helpers (`packages/db-adapters/src/rls/session.ts`):
 
 The issue used `stratum.tenant_id` illustratively ("e.g."). We use
 `app.current_tenant_id` because that is the namespace the entire existing codebase
-already uses: `base-adapter.ts`, every adapter (`prisma`, `drizzle`, `sequelize`),
+already uses: `base-adapter.ts`, every adapter (`prisma`, `drizzle`),
 `packages/test-utils/src/assertions.ts`, and the demo API and seed. Introducing a
 second namespace would fragment the convention and require touching every one of
 those call sites for no security benefit. The bypass flag is `app.bypass_rls` for

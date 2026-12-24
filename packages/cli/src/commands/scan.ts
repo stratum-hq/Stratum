@@ -12,7 +12,17 @@
  */
 
 import { pinnedQuery } from "@stratum-hq/lib";
-import { connectDb, controlRoleFlag, quoteIdent, scanTables, type TableInfo } from "../utils/db.js";
+import {
+  connectDb,
+  findStratumSchema,
+  controlRoleFlag,
+  quoteIdent,
+  scanTables,
+  has1xSchema,
+  checkedSchemas,
+  SCHEMA_1X_MESSAGE,
+  type TableInfo,
+} from "../utils/db.js";
 import * as log from "../utils/log.js";
 
 interface ScanResult {
@@ -73,7 +83,13 @@ function tablesNeedingWork(result: ScanResult): TableInfo[] {
   ];
 }
 
-function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean): string {
+/** The table as SQL names it: with its schema outside public. */
+function sqlName(table: TableInfo): string {
+  const name = quoteIdent(table.relname);
+  return table.schema_name === "public" ? name : `${quoteIdent(table.schema_name)}.${name}`;
+}
+
+function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean, stratumSchema: string): string {
   const lines: string[] = [
     "-- Stratum Migration Scanner (auto-generated)",
     "-- Review carefully before running in production",
@@ -86,11 +102,12 @@ function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean): str
   if (result.needsTenantId.length > 0) {
     lines.push("-- Step 1: Add tenant_id column to tables that need it");
     if (!hasTenantsTable) {
-      lines.push("-- No public.tenants table was found, so tenant_id gets no foreign key.");
+      lines.push(`-- No ${stratumSchema}.tenants table was found, so tenant_id gets no foreign key.`);
     }
-    const reference = hasTenantsTable ? " REFERENCES tenants(id)" : "";
+    const tenants = stratumSchema === "public" ? "tenants" : `${quoteIdent(stratumSchema)}.tenants`;
+    const reference = hasTenantsTable ? ` REFERENCES ${tenants}(id)` : "";
     for (const table of result.needsTenantId) {
-      lines.push(`ALTER TABLE ${quoteIdent(table.table_name)} ADD COLUMN tenant_id UUID${reference};`);
+      lines.push(`ALTER TABLE ${sqlName(table)} ADD COLUMN tenant_id UUID${reference};`);
     }
     lines.push("");
   }
@@ -100,7 +117,7 @@ function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean): str
   if (tablesNeedingRLS.length > 0) {
     lines.push("-- Step 2: Enable Row-Level Security");
     for (const table of tablesNeedingRLS) {
-      lines.push(`ALTER TABLE ${quoteIdent(table.table_name)} ENABLE ROW LEVEL SECURITY;`);
+      lines.push(`ALTER TABLE ${sqlName(table)} ENABLE ROW LEVEL SECURITY;`);
     }
     lines.push("");
   }
@@ -110,7 +127,7 @@ function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean): str
   if (tablesNeedingForce.length > 0) {
     lines.push("-- Step 2b: Force Row-Level Security (applies policies to the table owner)");
     for (const table of tablesNeedingForce) {
-      lines.push(`ALTER TABLE ${quoteIdent(table.table_name)} FORCE ROW LEVEL SECURITY;`);
+      lines.push(`ALTER TABLE ${sqlName(table)} FORCE ROW LEVEL SECURITY;`);
     }
     lines.push("");
   }
@@ -125,7 +142,7 @@ function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean): str
     lines.push("-- Step 3: Create tenant isolation policies");
     for (const table of tablesNeedingPolicy) {
       lines.push(
-        `CREATE POLICY tenant_isolation ON ${quoteIdent(table.table_name)}` +
+        `CREATE POLICY tenant_isolation ON ${sqlName(table)}` +
         `  USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);`,
       );
     }
@@ -137,7 +154,7 @@ function generateMigrationSQL(result: ScanResult, hasTenantsTable: boolean): str
     lines.push("-- Step 4: Add indexes for tenant_id lookups");
     for (const table of result.needsTenantId) {
       lines.push(
-        `CREATE INDEX ${quoteIdent(`idx_${table.table_name}_tenant`)} ON ${quoteIdent(table.table_name)}(tenant_id);`,
+        `CREATE INDEX ${quoteIdent(`idx_${table.relname}_tenant`)} ON ${sqlName(table)}(tenant_id);`,
       );
     }
     lines.push("");
@@ -185,7 +202,13 @@ export async function scan(
   const pool = await connectDb(flags);
 
   try {
-    const tables = await scanTables(pool, controlRole);
+    if (await has1xSchema(pool)) {
+      log.fail(SCHEMA_1X_MESSAGE);
+      process.exit(1);
+    }
+    const stratumSchema = (await findStratumSchema(pool, flags)) ?? "public";
+    const schemas = await checkedSchemas(pool, stratumSchema);
+    const tables = await scanTables(pool, controlRole, undefined, stratumSchema, schemas);
     const result = analyzeTables(tables, exclude);
 
     const totalTables = tables.length - result.skipped.length;
@@ -198,7 +221,7 @@ export async function scan(
       result.needsForce.length;
 
     // Report
-    log.info(`Found ${totalTables} tables in public schema.\n`);
+    log.info(`Found ${totalTables} tables. Checked schemas: ${schemas.join(", ")}.\n`);
 
     if (result.alreadyIsolated.length > 0) {
       log.success(`  ${isolated} already isolated:`);
@@ -264,9 +287,10 @@ export async function scan(
     if (generate) {
       const tenants = await pinnedQuery<{ ok: boolean }>(
         pool,
-        "SELECT to_regclass('public.tenants') IS NOT NULL AS ok",
+        "SELECT to_regclass($1) IS NOT NULL AS ok",
+        [`${quoteIdent(stratumSchema)}.tenants`],
       );
-      console.log(generateMigrationSQL(result, tenants.rows[0]?.ok === true));
+      console.log(generateMigrationSQL(result, tenants.rows[0]?.ok === true, stratumSchema));
     } else {
       log.info('  Run with --generate to output migration SQL.\n');
       log.dim('  Example: stratum scan --generate > migration.sql\n');

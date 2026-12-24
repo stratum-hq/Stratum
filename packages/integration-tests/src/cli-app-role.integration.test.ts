@@ -4,13 +4,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getPool, closePool, runMigrations } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
+import { createControlLogin } from "./helpers/role-model.js";
 
 /**
  * Runs the built `stratum` CLI against the migrated Stratum schema while
  * connected as a NON-superuser, NOBYPASSRLS role: the role the CLI defaults to
- * (stratum_app) and the one `stratum health` requires. Migration 019 puts
- * FORCE RLS on tenants and api_keys, so these commands see and write rows only
- * when they set the documented bypass context.
+ * (stratum_app) and the one `stratum health` requires. The tables have FORCE
+ * RLS, so these commands see and write rows of all tenants only on the admin
+ * login, a member of the control role.
  */
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -29,7 +30,7 @@ const appUrl = (() => {
 })();
 
 function runCli(args: string[]): { code: number | null; out: string } {
-  const res = spawnSync(process.execPath, [CLI, ...args, "--database-url", appUrl], {
+  const res = spawnSync(process.execPath, [CLI, ...args, "--database-url", appUrl, "--admin-database-url", adminUrl], {
     encoding: "utf8",
     env: { ...process.env, NODE_ENV: "test" },
     timeout: 30000,
@@ -38,6 +39,9 @@ function runCli(args: string[]): { code: number | null; out: string } {
   const out = `${res.stdout}${res.stderr}`.replace(/\x1b\[[0-9;]*m/g, "");
   return { code: res.status, out };
 }
+
+const ADMIN_ROLE = "stratum_cli_app_admin";
+let adminUrl: string;
 
 const keyName = `cli_key_${Date.now()}`;
 let tenantId: string;
@@ -56,6 +60,8 @@ beforeAll(async () => {
   await pool.query(`GRANT USAGE ON SCHEMA public TO ${APP_ROLE}`);
   await pool.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${APP_ROLE}`);
   await pool.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE}`);
+
+  adminUrl = await createControlLogin(pool, ADMIN_ROLE);
 
   const slug = uniqueSlug("cli");
   const t = await pool.query(

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { Stratum } from "@stratum-hq/lib";
-import { getPool, closePool, runMigrations, cleanTestData, getAdminPool } from "./helpers/db.js";
+import { getPool, closePool, runMigrations, cleanTestData, getAdminPool, getAppPool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 /**
@@ -24,7 +24,7 @@ describe("webhook event listing (integration)", () => {
   beforeAll(async () => {
     process.env.STRATUM_ENCRYPTION_KEY = "test-encryption-key-32chars-long!";
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
 
     // A non-superuser, non-BYPASSRLS role is the whole point of the isolation
     // test: it is subject to RLS exactly like the production app role.
@@ -164,6 +164,19 @@ describe("webhook event listing (integration)", () => {
 
     const window = await stratum.listWebhookEvents({ tenantId: a, from, to });
     expect(window.map((e) => e.id)).toEqual([mid]);
+  });
+
+  // A 1.x database can hold an event of a type that 2.0 removed.
+  it("lists and retries a stored tenant.purged event", async () => {
+    const a = await rawTenant(uniqueSlug("evt_old"));
+    const webhook = await rawWebhook(a);
+    const event = await rawEvent(a, "tenant.purged");
+    const delivery = await rawDelivery(webhook, event, "failed");
+
+    const events = await stratum.listWebhookEvents({ tenantId: a });
+    expect(events.map((e) => [e.id, e.type])).toEqual([[event, "tenant.purged"]]);
+    expect((await stratum.listFailedDeliveries(100, a)).map((d) => d.id)).toEqual([delivery]);
+    expect(await stratum.retryDelivery(delivery)).toBe(true);
   });
 
   it("lists exactly the deliveries of one event", async () => {

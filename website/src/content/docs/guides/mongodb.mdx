@@ -45,13 +45,15 @@ Each tenant gets a dedicated MongoDB database with its own connection pool. This
 
 ## Getting started
 
+Stratum keeps its own tables in PostgreSQL, and needs two PostgreSQL logins there: an admin login for Stratum and an application login. The [quick start](/getting-started/quick-start/#1-start-postgresql) creates both with one command. The logins have no effect on MongoDB.
+
 Install the package:
 
 ```bash
-npm install @stratum-hq/mongodb @stratum-hq/sdk @stratum-hq/lib pg mongodb mongoose
+npm install @stratum-hq/mongodb @stratum-hq/sdk @stratum-hq/lib pg mongodb@7 mongoose@9
 ```
 
-The Mongoose plugin supports Mongoose 8 and Mongoose 9 (peer range `^8.0.0 || ^9.0.0`).
+The package needs the MongoDB driver 7 (peer range `^7.0.0`). The Mongoose plugin needs Mongoose 9 (peer range `^9.0.0`). To upgrade from an earlier version, see [Peer versions](/guides/v2-migration/#peer-versions).
 
 Each strategy has its own adapter class:
 
@@ -69,9 +71,10 @@ import { MongoClient } from "mongodb";
 import { Stratum } from "@stratum-hq/lib";
 import { MongoSharedAdapter } from "@stratum-hq/mongodb";
 
-// Control plane: always PostgreSQL
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const stratum = new Stratum({ pool, autoMigrate: true });
+// Control plane: always PostgreSQL, with two logins
+const adminPool = new Pool({ connectionString: process.env.DATABASE_ADMIN_URL }); // Stratum only
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });            // the application
+const stratum = new Stratum({ adminPool, pool, autoMigrate: true });
 await stratum.initialize();
 
 // MongoDB adapter

@@ -79,7 +79,6 @@ The constructor throws a `TypeError` when the `Headers` class of the runtime ref
 | `updateTenant(id, input)` | `TenantNode` | Update tenant |
 | `moveTenant(id, input)` | `TenantNode` | Move in hierarchy |
 | `archiveTenant(id)` | `void` | Archive a tenant (soft delete, reversible) |
-| `deleteTenant(id)` | `void` | Deprecated. Same request as `archiveTenant` |
 | `purgeTenant(id)` | `void` | Permanently delete a tenant and its data (admin scope) |
 | `listTenantDomains(id)` | `TenantDomain[]` | List the custom domains of a tenant |
 | `addTenantDomain(id, domain)` | `TenantDomain` | Add an unverified custom domain |
@@ -102,8 +101,6 @@ The constructor throws a `TypeError` when the `Headers` class of the runtime ref
 
 - `archiveTenant(id)` sends `DELETE /api/v1/tenants/:id`. The control plane marks the tenant as archived. The tenant row and its data stay in the database, and the archive is reversible.
 - `purgeTenant(id)` sends `POST /api/v1/tenants/:id/purge`. The control plane permanently deletes the tenant (GDPR Article 17). You cannot undo a purge.
-
-`deleteTenant(id)` is deprecated. It sends the same request as `archiveTenant`, so it does not remove data.
 
 A purge has these conditions and effects:
 

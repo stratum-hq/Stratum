@@ -11,7 +11,7 @@ import {
   withTenantContext,
 } from "@stratum-hq/db-adapters";
 import { runScopedJob, Stratum } from "@stratum-hq/lib";
-import { getPool, closePool, runMigrations, getAdminPool } from "./helpers/db.js";
+import { getPool, closePool, runMigrations, getAdminPool, getAppPool } from "./helpers/db.js";
 import { ROLE_PREFIX, controlRoleName } from "./helpers/role-model.js";
 
 /**
@@ -261,7 +261,7 @@ describe("subtree read scope (migration 031)", () => {
   });
 
   it("follows the tree at once when moveTenant moves a tenant to another parent", async () => {
-    const stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    const stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
     await stratum.moveTenant(id.b1, id.mspA);
     try {
       const seen = await asApp(async (c) => {
@@ -336,13 +336,13 @@ describe("subtree read scope (migration 031)", () => {
     });
   });
 
-  it("leaves the bypass unchanged in subtree scope", async () => {
+  it("gives app.bypass_rls no effect in subtree scope", async () => {
     const seen = await asApp(async (c) => {
       await c.query("SELECT set_config('app.bypass_rls', 'on', true)");
       await setTenantContext(c, id.mspA, { scope: "subtree" });
       return labelsOf((await c.query<{ key: string }>(OWN_ROWS)).rows);
     });
-    expect(seen).toEqual(tree.map((t) => t.label).sort());
+    expect(seen).toEqual(["a1", "a1x", "a2", "a3", "a4", "mspA"]);
   });
 
   it("lets a parent in subtree scope read its descendants' registry rows", async () => {
@@ -576,12 +576,11 @@ describe("subtree read scope (migration 031)", () => {
     });
   });
 
-  describe("tree columns change only under the bypass", () => {
+  describe("tree columns change only under the control role", () => {
     const changes: Array<[string, string, unknown]> = [
       ["ancestry_path", "ancestry_path = $2", "/"],
       ["parent_id", "parent_id = $2", null],
       ["depth", "depth = $2", 0],
-      ["ancestry_ltree", "ancestry_ltree = $2::ltree", "moved"],
     ];
 
     for (const [column, set, value] of changes) {
@@ -612,8 +611,8 @@ describe("subtree read scope (migration 031)", () => {
       expect(count).toBe(1);
     });
 
-    it("refuses a tree column update without the bypass, even for a role that skips RLS", async () => {
-      // A BYPASSRLS role that is not a member of the control role (032). A
+    it("refuses a tree column update outside the control role, even for a role that skips RLS", async () => {
+      // A BYPASSRLS role that is not a member of the control role. A
       // superuser counts as a member of every role, so it is not used here.
       const role = `${ROLE_PREFIX}subtree_bypassrls`;
       const c = await getPool().connect();
@@ -636,7 +635,7 @@ describe("subtree read scope (migration 031)", () => {
       }
     });
 
-    it("lets a member of the control role change tree columns without the bypass", async () => {
+    it("lets a member of the control role change tree columns", async () => {
       const control = await controlRoleName(getPool());
       const c = await getPool().connect();
       try {
@@ -650,18 +649,6 @@ describe("subtree read scope (migration 031)", () => {
       }
     });
 
-    it("lets the bypass change tree columns", async () => {
-      const c = await getPool().connect();
-      try {
-        await c.query("BEGIN");
-        await c.query("SET LOCAL app.bypass_rls = 'on'");
-        const res = await c.query(`UPDATE tenants SET depth = depth + 1 WHERE id = $1`, [id.a1]);
-        expect(res.rowCount).toBe(1);
-      } finally {
-        await c.query("ROLLBACK");
-        c.release();
-      }
-    });
   });
 
   describe("name resolution in the subtree and cycle-guard functions", () => {
@@ -685,8 +672,7 @@ describe("subtree read scope (migration 031)", () => {
       const c = await getPool().connect();
       try {
         await c.query("BEGIN");
-        await c.query("CREATE TEMP TABLE tenants (id uuid, parent_id uuid, slug text, ancestry_ltree ltree) ON COMMIT DROP");
-        await c.query("SET LOCAL app.bypass_rls = 'on'");
+        await c.query("CREATE TEMP TABLE tenants (id uuid, parent_id uuid, slug text) ON COMMIT DROP");
         await expect(
           c.query(`UPDATE public.tenants SET parent_id = $1 WHERE id = $2`, [id.a1, id.mspA]),
         ).rejects.toThrow(/own ancestor/);

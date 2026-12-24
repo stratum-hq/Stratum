@@ -1,14 +1,14 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import pg from "pg";
 import { Stratum } from "@stratum-hq/lib";
-import { getPool, closePool, runMigrations, cleanTestData, getAdminPool } from "./helpers/db.js";
+import { getPool, closePool, runMigrations, cleanTestData, getAdminPool, getAppPool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 /**
  * The database itself refuses a parent_id that would make a tenant its own
  * ancestor, whoever writes it, and a cycle already present in the data (for
  * example one written with triggers disabled) stops a later write with the
- * same error instead of propagating ancestry_ltree around the loop.
+ * same error instead of walking the loop without end.
  *
  * Each test runs its raw SQL with a statement timeout, so a write that does not
  * stop on its own fails the test quickly instead of running away.
@@ -25,7 +25,7 @@ let client: pg.Client;
 
 beforeAll(async () => {
   await runMigrations();
-  stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+  stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
 });
 
 afterEach(async () => {
@@ -52,7 +52,6 @@ async function rawClient(): Promise<pg.Client> {
   client = new pg.Client({ connectionString: DATABASE_URL });
   await client.connect();
   await client.query(`SET statement_timeout = '5s'`);
-  await client.query(`SET app.bypass_rls = 'on'`);
   return client;
 }
 
@@ -133,7 +132,6 @@ describe("tenant parent cycle guard (integration)", () => {
 
     await c.query(`BEGIN`);
     await c.query(`SET LOCAL ROLE ${RLS_ROLE}`);
-    await c.query(`RESET app.bypass_rls`);
     await c.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [A.id]);
     const visible = await c.query(`SELECT id FROM tenants`);
     expect(visible.rows.map((r) => r.id)).toEqual([A.id]);
@@ -153,7 +151,7 @@ describe("tenant parent cycle guard (integration)", () => {
     await stratum.updateTenant(nodes[3].id, { slug: uniqueSlug("r11") });
 
     const leaf = await getPool().query(
-      `SELECT nlevel(ancestry_ltree) AS levels, depth FROM tenants WHERE id = $1`,
+      `SELECT cardinality(string_to_array(ancestry_path, '/'))::int AS levels, depth FROM tenants WHERE id = $1`,
       [nodes[11].id],
     );
     // other -> nodes[1] -> ... -> nodes[11]: 12 levels, depth 11.

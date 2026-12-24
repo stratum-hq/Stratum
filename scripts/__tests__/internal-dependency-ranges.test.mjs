@@ -14,7 +14,8 @@ const PACKAGES_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "
 /** Dependency fields that npm resolves when a consumer installs the package. */
 const INSTALLED_FIELDS = ["dependencies", "peerDependencies", "optionalDependencies"];
 
-const CARET_RANGE = /^\^(\d+)\.(\d+)\.(\d+)$/;
+const CARET_RANGE = /^\^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/;
+const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/;
 
 const manifests = readdirSync(PACKAGES_DIR)
   .map((dir) => join(PACKAGES_DIR, dir, "package.json"))
@@ -33,16 +34,47 @@ const siblingRanges = manifests
     ),
   );
 
-/** Returns true when `version` is inside the caret range `^major.minor.patch`. */
+/**
+ * Returns true when `version` is inside the caret range `^major.minor.patch`,
+ * which can end in `-rc.N`. As in npm, a range accepts a release candidate only
+ * when the range names an equal or earlier candidate of the same version.
+ */
 function caretAccepts(range, version) {
-  const [, ...low] = CARET_RANGE.exec(range).map(Number);
-  const cur = version.split(".").map(Number);
+  const [low, lowRc] = parts(CARET_RANGE, range);
+  const [cur, curRc] = parts(VERSION, version);
+  const same = cur.every((n, i) => n === low[i]);
+  if (curRc !== undefined) return same && lowRc !== undefined && curRc >= lowRc;
   // A caret range holds the first non-zero component fixed.
   const fixed = low[0] > 0 ? 1 : low[1] > 0 ? 2 : 3;
   for (let i = 0; i < fixed; i++) if (cur[i] !== low[i]) return false;
   for (let i = fixed; i < 3; i++) if (cur[i] !== low[i]) return cur[i] > low[i];
   return true;
 }
+
+/** Returns the three numbers, and the number of the release candidate if there is one. */
+function parts(pattern, text) {
+  const [, major, minor, patch, rc] = pattern.exec(text);
+  return [[major, minor, patch].map(Number), rc === undefined ? undefined : Number(rc)];
+}
+
+describe("caretAccepts", () => {
+  it.each([
+    ["^1.2.3", "1.2.3", true],
+    ["^1.2.3", "1.3.0", true],
+    ["^1.2.3", "1.2.2", false],
+    ["^1.2.3", "2.0.0", false],
+    ["^0.2.3", "0.3.0", false],
+    ["^2.0.0-rc.1", "2.0.0-rc.1", true],
+    ["^2.0.0-rc.1", "2.0.0-rc.2", true],
+    ["^2.0.0-rc.1", "2.0.0", true],
+    ["^2.0.0-rc.2", "2.0.0-rc.1", false],
+    ["^2.0.0", "2.0.0-rc.1", false],
+    ["^1.9.0", "2.0.0-rc.1", false],
+    ["^2.0.0-rc.1", "2.1.0-rc.1", false],
+  ])("%s and %s: %s", (range, version, expected) => {
+    expect(caretAccepts(range, version)).toBe(expected);
+  });
+});
 
 describe("sibling @stratum-hq dependency ranges in published packages", () => {
   it("finds sibling dependencies to check", () => {

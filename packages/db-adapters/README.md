@@ -1,6 +1,6 @@
 # @stratum-hq/db-adapters
 
-PostgreSQL adapters for [Stratum](https://github.com/stratum-hq/Stratum) that automatically scope queries to the current tenant using Row-Level Security. Supports raw `pg`, Prisma, Drizzle, and Sequelize, plus helpers for enabling RLS on your tables.
+PostgreSQL adapters for [Stratum](https://github.com/stratum-hq/Stratum) that automatically scope queries to the current tenant using Row-Level Security. Supports raw `pg`, Prisma, and Drizzle, plus helpers for enabling RLS on your tables.
 
 Read the documentation at [docs.stratum-hq.org/packages/db-adapters](https://docs.stratum-hq.org/packages/db-adapters/).
 
@@ -35,14 +35,13 @@ Every query is wrapped in a transaction that sets `app.current_tenant_id` via a 
 ```typescript
 import { prismaWithTenant } from "@stratum-hq/db-adapters";        // Prisma
 import { drizzleWithTenant } from "@stratum-hq/db-adapters";  // Drizzle
-import { SequelizeAdapter, sequelizeWithTenantScope } from "@stratum-hq/db-adapters"; // Sequelize
 
 // Prisma: all queries scoped to the current tenant
 const tenantPrisma = prismaWithTenant(prisma, () => getTenantContext().tenant_id, pool);
 const orders = await tenantPrisma.order.findMany();
 ```
 
-The Prisma helpers support Prisma 5, 6 and 7. Prisma 7 has no `datasources` option, so give `SchemaPrismaAdapter` and `DatabasePrismaAdapter` a driver adapter class:
+The Prisma helpers support Prisma 7 only. For Prisma 8, use the [recipe](https://docs.stratum-hq.org/guides/prisma-rls/#prisma-8). Name the major version when you install, for example `npm install @prisma/client@7 @prisma/adapter-pg@7` and `npm install -D prisma@7`. Give `SchemaPrismaAdapter` and `DatabasePrismaAdapter` a driver adapter class:
 
 ```typescript
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -51,9 +50,7 @@ const schemas = new SchemaPrismaAdapter(PrismaClient, datasourceUrl, { driverAda
 const databases = new DatabasePrismaAdapter(poolManager, PrismaClient, datasourceUrl, { driverAdapter: PrismaPg });
 ```
 
-`SequelizeAdapter` and `sequelizeWithTenantScope` are deprecated, and 2.0 removes them. In new code, use a Sequelize transaction that first calls `set_config('app.current_tenant_id', ..., true)`.
-
-The Sequelize wrapper scopes its `query()` method only. Model methods such as `Order.findAll()` do not go through it and run without a tenant.
+This package has no Sequelize adapter. For Sequelize, use the [transaction pattern](https://docs.stratum-hq.org/guides/v2-migration/#replace-the-sequelize-adapter): a transaction sets the tenant, and you pass the transaction to each query.
 
 ## RLS & Migration Helpers
 
@@ -77,9 +74,9 @@ try {
 - Restrictive policies can only narrow access, so they may check anything.
 - An existing `tenant_isolation` policy must be permissive, apply to all commands, and apply to `PUBLIC` (no `TO` clause), like the one `createPolicy` generates and every policy Stratum ships.
 
-The check recognizes the form Stratum generates, with the operands in either order, with casts, ANDed with other conditions, or ORed with Stratum's `app.bypass_rls` bypass, directly or through `stratum_legacy_bypass()` (migration 032). A policy that isolates correctly but is written in another form is also refused; replace it with the generated form. This is a breaking change for callers that relied on the old skip, shipped in a minor release.
+The check recognizes the form Stratum generates, with the operands in either order, with casts, or ANDed with other conditions. A policy that isolates correctly but is written in another form is also refused; replace it with the generated form. This is a breaking change for callers that relied on the old skip, shipped in a minor release.
 
-A permissive policy named `stratum_control_plane` is accepted only when it applies to exactly the control role of migration 032 (`stratum_control` by default; pass `{ controlRole }` to `createPolicy` for another name). A policy that checks `app.bypass_rls` directly still passes in 1.x, but `createPolicy` emits a `STRATUM_GUC_BYPASS_POLICY` process warning for it: the control role, which PostgreSQL role membership decides, replaces it. 2.0 refuses such policies.
+A permissive policy named `stratum_control_plane` is accepted only when it applies to exactly the control role (`stratum_control` by default; pass `{ controlRole }` to `createPolicy` for another name). `createPolicy`, `createIsolationPolicy` and `migrateTable` refuse a table with a policy that reads `app.bypass_rls` or calls `stratum_legacy_bypass()`, the legacy path of 1.x. Stratum does not change the policy.
 
 `isRLSEnabled` reports on the table that the name resolves to through the `search_path`, not on a table with the same name in another schema.
 
@@ -89,7 +86,7 @@ Also available: `disableRLS`, `dropPolicy`, `isRLSEnabled`, `addTenantColumn`, `
 
 `SchemaRawAdapter`, `createSchemaTenantPool` and `setSchemaSearchPath` set `search_path` to the tenant schema (`tenant_<slug>`) **alone**, inside a transaction. `public` is not on the path, so an unqualified table missing from the tenant schema is an error instead of silently reading or writing a table every tenant shares. (`setSchemaSearchPath` throws if it is called outside a transaction.)
 
-If your queries call extension functions or types that live in another schema (for example `uuid_generate_v4()`, `ltree` operators, `citext` or `pgcrypto` installed in `public`), either schema-qualify them or opt that schema in explicitly:
+If your queries call extension functions or types that live in another schema (for example `citext` or `pgcrypto` installed in `public`), either schema-qualify them or opt that schema in explicitly:
 
 ```typescript
 import { SchemaRawAdapter, createSchemaTenantPool, setSchemaSearchPath } from "@stratum-hq/db-adapters";
@@ -99,9 +96,9 @@ const tenantPool = createSchemaTenantPool(pool, getTenantSlug, { extraSearchPath
 await setSchemaSearchPath(client, "acme", ["extensions"]); // inside BEGIN ... COMMIT
 ```
 
-Extra schemas come **after** the tenant schema, and each entry must be a plain identifier (`/^[a-zA-Z_][a-zA-Z0-9_]*$/`, validated like tenant schema names). The trade-off: an unqualified table name missing from the tenant schema resolves in the extra schemas too, so list only schemas that hold no tenant data. Prefer a dedicated extensions schema over `public`. Column defaults such as `DEFAULT uuid_generate_v4()` are bound when the table is created and work without any extra schema.
+Extra schemas come **after** the tenant schema, and each entry must be a plain identifier (`/^[a-zA-Z_][a-zA-Z0-9_]*$/`, validated like tenant schema names). The trade-off: an unqualified table name missing from the tenant schema resolves in the extra schemas too, so list only schemas that hold no tenant data. Prefer a dedicated extensions schema over `public`. Column defaults that call an extension function, such as `DEFAULT gen_random_bytes(16)`, are bound when the table is created and work without any extra schema.
 
-Prisma qualifies every table with its datasource schema, so `search_path` does not route it. For Prisma, use `new SchemaPrismaAdapter(PrismaClient, datasourceUrl).getClient(tenantSlug)`, which gives each tenant a client bound to its own schema. With Prisma 7, add `{ driverAdapter: PrismaPg }` as the third argument, because Prisma 7 ignores the `schema` URL parameter. Raw SQL (`$queryRaw`, `$executeRaw`) of a client with `driverAdapter` also uses that schema. By default it searches no other schema; `extraSearchPath: ["public"]` adds one, for example for the operators of an extension. Without `driverAdapter`, raw SQL uses the schema on a direct connection or through a pooler in session mode; behind a pooler in transaction mode, use `driverAdapter`, or name the schema in raw SQL.
+Prisma qualifies every table with its datasource schema, so `search_path` does not route it. For Prisma, use `new SchemaPrismaAdapter(PrismaClient, datasourceUrl, { driverAdapter: PrismaPg }).getClient(tenantSlug)`, which gives each tenant a client bound to its own schema. Its raw SQL (`$queryRaw`, `$executeRaw`) also uses that schema. By default it searches no other schema; `extraSearchPath: ["public"]` adds one, for example for the operators of an extension. The driver adapter is necessary because Prisma 7 ignores the `schema` URL parameter.
 
 ## Database-per-tenant pools
 
@@ -143,10 +140,8 @@ const appPool = await createRestrictedPool(adminPool);
 const stratum = new Stratum({ adminPool, pool: appPool, autoMigrate: true });
 await stratum.initialize();
 
-// Limit the application role to reading the Stratum tables, as in production,
-// and close the legacy app.bypass_rls path (migration 032).
+// Limit the application role to reading the Stratum tables, as in production.
 await adminPool.query(bootstrapRolesSql({ appRole: "stratum_app" }));
-await adminPool.query("UPDATE stratum_security SET legacy_guc_bypass = false");
 
 const acme = await stratum.createTenant({ name: "Acme", slug: "acme" });
 await withTenantContext(appPool, acme.id, (client) => client.query("SELECT * FROM config_entries"));
@@ -154,8 +149,9 @@ await withTenantContext(appPool, acme.id, (client) => client.query("SELECT * FRO
 
 `createPglitePool(source?)` returns a `pg.Pool`-compatible object:
 
-- `source` is a PGlite instance or PGlite options. When you pass options, the pool creates the instance and loads the `ltree` and `uuid_ossp` extensions. `pool.end()` then closes the instance.
-- When you pass your own instance, load `ltree` and `uuid_ossp` yourself. `pool.end()` does not close your instance.
+- `source` is a PGlite instance or PGlite options. When you pass options, the pool creates the instance. `pool.end()` then closes the instance.
+- The pool loads no extension. Pass `extensions` for the ones your own SQL needs. A data directory that 1.x made needs two: see [Upgrade to 2.0](https://docs.stratum-hq.org/guides/v2-migration/#pglite).
+- `pool.end()` does not close an instance that you pass.
 - `pool.pglite` is the PGlite instance.
 
 `createRestrictedPool(pool, { role? })` creates the role `stratum_app` (or the name you give) with `NOSUPERUSER NOBYPASSRLS`. It grants the role read and write access to every table and sequence in the `public` schema. Default privileges extend the grants to tables that the superuser creates later. The returned pool runs every query as that role. `bootstrapRolesSql({ appRole })` from `@stratum-hq/lib` narrows those grants on the Stratum tables to the recommended read-only set; `Stratum.initialize()` warns about the wider grants until you run it.
@@ -168,7 +164,7 @@ Limits:
 - **No concurrency.** Queries run one at a time. Do not use this adapter to test race conditions or lock contention.
 - **Superuser by default.** PGlite connects as the superuser `postgres`, and a superuser bypasses row-level security. Use `createRestrictedPool` when a test must prove isolation.
 - **Only part of `pg.Pool`.** The pool supports `query`, `connect`, `end` and `on`. Callbacks, cursors, `totalCount` and the other pool counters do not exist.
-- PGlite `^0.4.2` is the supported version.
+- PGlite `^0.6.0` is the supported version. A data directory that PGlite 0.4 made does not open in 0.6: see [Upgrade to 2.0](https://docs.stratum-hq.org/guides/v2-migration/#pglite).
 
 ## Security
 

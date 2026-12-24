@@ -6,7 +6,7 @@
   ],
   "scripts": {
     "build": "turbo build",
-    "test": "turbo test test:root",
+    "test": "turbo build && turbo test test:root",
     "test:root": "vitest run --dir scripts",
     "typecheck": "turbo typecheck",
     "lint": "turbo lint lint:root",
@@ -16,6 +16,7 @@
     "lint:deps": "node scripts/check-deps.mjs",
     "lint:deps:write": "node scripts/check-deps.mjs --write",
     "lint:links": "node scripts/check-site-links.mjs",
+    "exports:write": "turbo build && node scripts/public-exports.mjs --write",
     "verify": "npm run lint && npm run typecheck && npm test && npm run build",
     "prepare": "git rev-parse --git-dir > /dev/null 2>&1 && git config core.hooksPath .githooks || true",
     "clean": "turbo clean",
@@ -29,7 +30,7 @@
   "devDependencies": {
     "@changesets/cli": "^3.0.3",
     "@eslint/js": "^9.39.5",
-    "@types/node": "^20.11.0",
+    "@types/node": "^22.12.0",
     "better-auth": "1.7.31",
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
@@ -48,14 +49,10 @@
     },
     "@joshwooding/vite-plugin-react-docgen-typescript": {
       "glob": "^14.0.6"
-    },
-    "mongoose@8": {
-      "bson": "^7.3.4",
-      "mongodb": "^7.9.0"
     }
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.12.0"
   },
   "packageManager": "npm@10.0.0"
 }

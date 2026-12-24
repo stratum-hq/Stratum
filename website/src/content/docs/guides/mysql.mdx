@@ -45,6 +45,8 @@ Each tenant gets a dedicated MySQL database with its own connection pool. This i
 
 ## Getting started
 
+Stratum keeps its own tables in PostgreSQL, and needs two PostgreSQL logins there: an admin login for Stratum and an application login. The [quick start](/getting-started/quick-start/#1-start-postgresql) creates both with one command. The logins have no effect on MySQL.
+
 Install the package:
 
 ```bash
@@ -59,9 +61,10 @@ import { Pool } from "pg";
 import { Stratum } from "@stratum-hq/lib";
 import { MysqlSharedAdapter } from "@stratum-hq/mysql";
 
-// Control plane: always PostgreSQL
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const stratum = new Stratum({ pool, autoMigrate: true });
+// Control plane: always PostgreSQL, with two logins
+const adminPool = new Pool({ connectionString: process.env.DATABASE_ADMIN_URL }); // Stratum only
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });            // the application
+const stratum = new Stratum({ adminPool, pool, autoMigrate: true });
 await stratum.initialize();
 
 // MySQL adapter for application data
@@ -126,6 +129,8 @@ await adapter.closeAll();
 ## ORM integrations
 
 ### TypeORM subscriber
+
+TypeORM 1.x requires Node.js `^20.19.0 || ^22.13.0 || >=24.11.0`, so use this helper on Node.js 22.13 or a later 22 release, or on Node.js 24.11 or later.
 
 Auto-injects `tenant_id` on every insert using AsyncLocalStorage context, and never lets an update change `tenant_id` (`save()` keeps the loaded value; `update()` and query builder updates drop it from the SET values):
 
@@ -229,7 +234,7 @@ The helper also sets `@stratum_tenant_id` on the transaction's connection and cl
 
 ## MySQL views (not supported)
 
-`createTenantView()` is deprecated and always throws. MySQL does not allow a view to read a session variable (`ER_VIEW_SELECT_VARIABLE`), so a view filtered on `@stratum_tenant_id` cannot be created. Use the shared-table adapter's structured methods. `setTenantSession()` and `dropTenantView()` work in 1.x, but they are deprecated and 2.0 removes them.
+MySQL does not allow a view to read a session variable (`ER_VIEW_SELECT_VARIABLE`), so a view cannot filter on the tenant of the session. The package has no view helpers. Use the structured methods of the shared-table adapter.
 
 ## GDPR compliance
 
@@ -306,12 +311,6 @@ const adapter = new MysqlDatabaseAdapter({
 ```
 
 A rough formula: `maxConnections = activeTenants * connectionsPerPool`. For 50 active tenants at mysql2's default `connectionLimit: 10`, budget 500 connections on your MySQL instance.
-
-### MySQL views performance
-
-Views referencing session variables (`@stratum_tenant_id`) may not use indexes efficiently because MySQL treats session variables as opaque runtime values. The optimizer cannot push them into index lookups.
-
-For high-performance workloads, use the shared-table adapter's structured methods instead. The parameterized `WHERE tenant_id = ?` in structured methods allows MySQL to use indexes normally.
 
 ## See also
 

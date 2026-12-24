@@ -11,7 +11,10 @@ DATABASE_URL=postgres://stratum_app:stratum_dev@localhost:5432/stratum
 # Admin login: a member of the stratum_control role, neither superuser nor
 # BYPASSRLS. Stratum's migrations and cross-tenant work run on it: adminPool
 # in @stratum-hq/lib, DATABASE_ADMIN_URL for the control plane and the CLI.
-DATABASE_ADMIN_URL=postgres://stratum_admin:stratum_dev@localhost:5432/stratum`;
+DATABASE_ADMIN_URL=postgres://stratum_admin:stratum_dev@localhost:5432/stratum
+# For the migrations of your own tables, never for the application: the login
+# that creates them. With \`stratum scaffold docker\`, the bootstrap superuser.
+# DATABASE_SUPERUSER_URL=postgres://stratum:stratum_dev@localhost:5432/stratum`;
 }
 
 /**
@@ -37,9 +40,7 @@ export function secretEnvLines(): string {
 STRATUM_ENCRYPTION_KEY=${encryptionKey}
 STRATUM_HKDF_SALT=${hkdfSalt}
 STRATUM_API_KEY_HMAC_SECRET=${hmacSecret}
-# The control plane then refuses API keys with a legacy SHA-256 hash, as 2.0
-# does. If your database already has such keys, rotate them first.
-# @stratum-hq/lib does not read this variable: pass allowLegacyKeyHashes: false
-# to new Stratum(), as the code from "stratum init" does.
+# false is the default: the control plane refuses API keys with a legacy
+# SHA-256 hash. If your database already has such keys, rotate them first.
 STRATUM_ALLOW_LEGACY_KEY_HASHES=false`;
 }

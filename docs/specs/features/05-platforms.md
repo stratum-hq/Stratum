@@ -2,7 +2,7 @@
 id: platforms
 feature: Platforms
 epic: "Epic 5: Platforms"
-status: issued
+status: built
 issues: [685, 686, 687, 688, 689]
 mockups: []
 ---
@@ -52,7 +52,7 @@ None.
 | hono | `hono` | `>=4.0.0` | `^4.0.0 \|\| ^5.0.0` |
 | db-adapters | `drizzle-orm` | `>=0.29.0` | `>=0.45.2 <1.0.0` |
 | db-adapters | `@electric-sql/pglite` | `^0.4.2` | `^0.6.0` |
-| mysql | `knex` | `>=3.0.0` | `^3.0.0` |
+| mysql | `knex` | `>=3.0.0` | `^3.0.1` |
 | mongodb | `mongodb` | `^6.0.0 \|\| ^7.0.0` | `^7.0.0` |
 | mongodb | `mongoose` | `^8.0.0 \|\| ^9.0.0` | `^9.0.0` |
 | hono, nestjs | `@stratum-hq/core`, `@stratum-hq/sdk` | `^1.x` | `^2.0.0` |
@@ -60,6 +60,10 @@ None.
 - For a peer below 1.0, "major version" means the first number that is not zero.
 - If Drizzle 1.0.0 is on npm at the release candidate, add `^1.0.0` after the tests pass on it. Do not add a prerelease of it.
 - A version in a range that fails its tests leaves the range. The pull request says why.
+- Knex starts at 3.0.1, because the published package of 3.0.0 does not load.
+- The ranges of `@stratum-hq/core` and `@stratum-hq/sdk` change in #696, together with the version numbers of 2.0.
+- The CI job reads its rows from `scripts/peer-rows.json`. A test compares the rows with each `package.json`. It fails for a peer that no list names.
+- No Mongoose release accepts the newest release of the MongoDB driver 7. The CI row for this driver version runs without Mongoose.
 - The peer ranges that are not in the table do not change.
 - The root override that forces the MongoDB driver 7 under Mongoose 8 goes away.
 
@@ -75,7 +79,9 @@ None.
 
 ## Edge cases & failures
 
-- PGlite data from version 0.4 does not open in 0.6. The migration guide links the PGlite steps for dump and restore.
+- PGlite data from version 0.4 does not open in 0.6. The migration guide has tested scripts for dump and restore.
+- PGlite 0.4 takes the time zone of a session from the computer. PGlite 0.6 uses UTC. The guide shows how to keep a zone.
+- The server is older than PostgreSQL 16: `stratum doctor` fails, and the SQL of `stratum db roles` stops before it changes anything.
 
 ## Acceptance criteria
 

@@ -10,11 +10,10 @@ import { BASE_URL, ROLE_PREFIX, controlRoleName, dropTestRole, errorCode, scratc
  * With it, the migrations and the library run on the admin login, a member of
  * the control role that is neither superuser nor BYPASSRLS, and the
  * application login of DATABASE_URL has only the recommended read grants.
- * The legacy app.bypass_rls switch is off, so every request proves that the
+ * The 2.0 schema has no legacy path, so every request proves that the
  * control plane no longer depends on it.
  *
- * Without it, the control plane migrates and serves on DATABASE_URL as in
- * earlier releases.
+ * Without it, the control plane does not start.
  */
 
 process.env.JWT_SECRET = "integration-test-jwt-secret";
@@ -28,7 +27,6 @@ const PASSWORD = "cp_admin_pw";
 const ADMIN = `${ROLE_PREFIX}cp_admin`;
 const APP = `${ROLE_PREFIX}cp_app`;
 const DB_ADMIN_MODE = scratchDatabase("cp_admin_pool");
-const DB_LEGACY_MODE = scratchDatabase("cp_single_pool");
 
 let su: pg.Client;
 let cpApp: ControlPlaneApp;
@@ -36,8 +34,8 @@ let cpDb: ControlPlaneDb;
 let cpMigrate: ControlPlaneMigrate;
 const savedEnv = { DATABASE_URL: process.env.DATABASE_URL, DATABASE_ADMIN_URL: process.env.DATABASE_ADMIN_URL };
 
-/** A global admin-scoped key, minted through the library on `adminPool` (or `pool` alone). */
-async function operatorKey(dbUrl: string, pool: pg.Pool, adminPool?: pg.Pool): Promise<string> {
+/** A global admin-scoped key, minted through the library on `adminPool`. */
+async function operatorKey(dbUrl: string, pool: pg.Pool, adminPool: pg.Pool): Promise<string> {
   const stratum = new Stratum({ pool, adminPool, logger: noopLogger });
   const key = await stratum.createApiKey(null, "operator");
   const suPool = new pg.Pool({ connectionString: dbUrl, max: 1 });
@@ -52,11 +50,11 @@ async function operatorKey(dbUrl: string, pool: pg.Pool, adminPool?: pg.Pool): P
 beforeAll(async () => {
   su = new pg.Client({ connectionString: BASE_URL });
   await su.connect();
-  for (const db of [DB_ADMIN_MODE, DB_LEGACY_MODE]) await su.query(`DROP DATABASE IF EXISTS "${db}"`);
+  await su.query(`DROP DATABASE IF EXISTS "${DB_ADMIN_MODE}"`);
   for (const role of [ADMIN, APP]) await dropTestRole(su, role);
   await su.query(`CREATE ROLE "${ADMIN}" LOGIN PASSWORD '${PASSWORD}' NOSUPERUSER NOBYPASSRLS CREATEDB`);
   await su.query(`CREATE ROLE "${APP}" LOGIN PASSWORD '${PASSWORD}' NOSUPERUSER NOBYPASSRLS`);
-  for (const db of [DB_ADMIN_MODE, DB_LEGACY_MODE]) await su.query(`CREATE DATABASE "${db}"`);
+  await su.query(`CREATE DATABASE "${DB_ADMIN_MODE}"`);
   // The control plane is CommonJS. Load all three modules through Node's
   // require, so that they share one instance of the connection module and
   // closePool() resets the pools the app and the migrations use.
@@ -72,7 +70,7 @@ afterAll(async () => {
     if (v === undefined) delete process.env[k];
     else process.env[k] = v;
   }
-  for (const db of [DB_ADMIN_MODE, DB_LEGACY_MODE]) await su.query(`DROP DATABASE IF EXISTS "${db}"`);
+  await su.query(`DROP DATABASE IF EXISTS "${DB_ADMIN_MODE}"`);
   for (const role of [ADMIN, APP]) await dropTestRole(su, role);
   await su.end();
 });
@@ -89,8 +87,6 @@ describe("control plane with DATABASE_ADMIN_URL", () => {
     suPool = new pg.Pool({ connectionString: suUrl, max: 2 });
     const control = await controlRoleName(suPool);
     // What a DBA does once, before the first deployment (docker/init-db.sql does the same).
-    await suPool.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
-    await suPool.query(`CREATE EXTENSION IF NOT EXISTS ltree`);
     await suPool.query(`GRANT CREATE ON DATABASE "${DB_ADMIN_MODE}" TO "${ADMIN}"`);
     await suPool.query(`GRANT USAGE, CREATE ON SCHEMA public TO "${ADMIN}"`);
     await suPool.query(bootstrapRolesSql({ adminRole: ADMIN, controlRole: control }));
@@ -100,13 +96,12 @@ describe("control plane with DATABASE_ADMIN_URL", () => {
     await cpDb.closePool();
     await cpMigrate.migrate();
 
-    // After the migrations: the application login gets the read grants, and the legacy path closes.
+    // After the migrations: the application login gets the read grants.
     await suPool.query(bootstrapRolesSql({ adminRole: ADMIN, appRole: APP, controlRole: control }));
-    await suPool.query("UPDATE stratum_security SET legacy_guc_bypass = false");
 
     const adminPool = cpDb.getAdminPool();
     expect(adminPool).toBeDefined();
-    key = await operatorKey(suUrl, cpDb.getPool(), adminPool);
+    key = await operatorKey(suUrl, cpDb.getPool(), adminPool!);
     app = await cpApp.buildApp();
     app.log.level = "silent";
     await app.ready();
@@ -134,7 +129,7 @@ describe("control plane with DATABASE_ADMIN_URL", () => {
     expect(res.json()).toMatchObject({ db: "connected", admin_db: "connected" });
   });
 
-  it("authenticates a key and creates and reads tenants with the legacy switch off", async () => {
+  it("authenticates a key and creates and reads tenants through the control role", async () => {
     const created = await app.inject({
       method: "POST",
       url: "/api/v1/tenants",
@@ -154,43 +149,10 @@ describe("control plane with DATABASE_ADMIN_URL", () => {
 });
 
 describe("control plane without DATABASE_ADMIN_URL", () => {
-  const suUrl = urlFor({ database: DB_LEGACY_MODE });
-  let app: Awaited<ReturnType<ControlPlaneApp["buildApp"]>>;
-  let key: string;
-
-  beforeAll(async () => {
-    process.env.DATABASE_URL = suUrl;
-    delete process.env.DATABASE_ADMIN_URL;
+  it.each([undefined, ""])("does not start when the variable is %o", async (value) => {
     await cpDb.closePool();
-    await cpMigrate.migrate();
-    expect(cpDb.getAdminPool()).toBeUndefined();
-    key = await operatorKey(suUrl, cpDb.getPool());
-    app = await cpApp.buildApp();
-    app.log.level = "silent";
-    await app.ready();
-  }, 120_000);
-
-  afterAll(async () => {
-    await app?.close();
-    await cpDb.closePool();
-  });
-
-  it("reports the one pool in the health check, as before", async () => {
-    const res = await app.inject({ method: "GET", url: "/api/v1/health" });
-    expect(res.json().db).toBe("connected");
-    expect(res.json()).not.toHaveProperty("admin_db");
-  });
-
-  it("creates and reads tenants on DATABASE_URL, as before", async () => {
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/v1/tenants",
-      headers: { "x-api-key": key },
-      payload: { name: "Single pool tenant", slug: "cp_single_pool_t" },
-    });
-    expect(created.statusCode, created.body).toBe(201);
-    const list = await app.inject({ method: "GET", url: "/api/v1/tenants", headers: { "x-api-key": key } });
-    expect(list.statusCode).toBe(200);
-    expect(JSON.stringify(list.json())).toContain("cp_single_pool_t");
+    if (value === undefined) delete process.env.DATABASE_ADMIN_URL;
+    else process.env.DATABASE_ADMIN_URL = value;
+    await expect(cpApp.buildApp()).rejects.toThrow(/DATABASE_ADMIN_URL/);
   });
 });

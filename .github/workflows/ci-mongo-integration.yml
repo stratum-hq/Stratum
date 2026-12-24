@@ -35,7 +35,10 @@ jobs:
       # mongod arguments, so this step starts a single-node replica set itself.
       - name: Start MongoDB replica set
         run: |
-          docker run -d --name mongo-rs -p 27018:27017 mongo:8 --replSet rs0 --bind_ip_all
+          # The registry can refuse one pull, so try a few times.
+          image=mongo:8
+          for attempt in 1 2 3; do docker pull "$image" && break; sleep 15; done
+          docker run -d --name mongo-rs -p 27018:27017 "$image" --replSet rs0 --bind_ip_all
           for i in $(seq 1 30); do
             if docker exec mongo-rs mongosh --quiet --eval 'try { rs.status().ok } catch (e) { rs.initiate().ok }'; then break; fi
             sleep 2
@@ -50,7 +53,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
       - run: npm ci
       - name: Build MongoDB package

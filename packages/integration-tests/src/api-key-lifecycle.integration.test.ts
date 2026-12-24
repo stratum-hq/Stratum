@@ -7,8 +7,10 @@ import {
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
 } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
+import { createControlLogin } from "./helpers/role-model.js";
 
 // API key lifecycle against a REAL Postgres: what rotation carries over, which
 // tenant states a key authenticates under, that the key updates made during
@@ -16,6 +18,7 @@ import { uniqueSlug } from "./helpers/fixtures.js";
 // completes on a single pooled connection.
 
 const HMAC_ENV_NAME = "STRATUM_API_KEY_HMAC_SECRET";
+const ADMIN_ROLE = "stratum_it_key_admin";
 const APP_ROLE = "stratum_it_keys_app";
 
 const TEST_DATABASE_URL =
@@ -47,7 +50,7 @@ describe("API key lifecycle (integration)", () => {
 
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   });
 
   afterEach(async () => {
@@ -149,6 +152,7 @@ describe("API key lifecycle (integration)", () => {
 
   describe("under a role subject to row-level security", () => {
     let appPool: pg.Pool;
+    let adminPool: pg.Pool;
     let appStratum: Stratum;
 
     beforeAll(async () => {
@@ -162,7 +166,10 @@ describe("API key lifecycle (integration)", () => {
       await getPool().query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE}`);
       // Every connection of this pool runs as the RLS-subject role.
       appPool = new pg.Pool({ connectionString: TEST_DATABASE_URL, max: 5, options: `-c role=${APP_ROLE}` });
-      appStratum = new Stratum({ pool: appPool });
+      // The admin role: not a superuser, and a member of the control role.
+      await createControlLogin(getPool(), ADMIN_ROLE);
+      adminPool = new pg.Pool({ connectionString: TEST_DATABASE_URL, max: 5, options: `-c role=${ADMIN_ROLE}` });
+      appStratum = new Stratum({ pool: appPool, adminPool });
       const who = await appPool.query<{ rolbypassrls: boolean }>(
         `SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user`,
       );
@@ -171,6 +178,7 @@ describe("API key lifecycle (integration)", () => {
 
     afterAll(async () => {
       await appPool.end();
+      await adminPool.end();
     });
 
     it("stamps last_used_at before validateApiKey resolves", async () => {
@@ -187,7 +195,8 @@ describe("API key lifecycle (integration)", () => {
       expect((await keyRow(key.id)).hash_version).toBe(1);
 
       process.env[HMAC_ENV_NAME] = "a8-upgrade-secret";
-      expect(await appStratum.validateApiKey(key.plaintext_key)).not.toBeNull();
+      const legacy = new Stratum({ pool: getAppPool(), adminPool: getAdminPool(), allowLegacyKeyHashes: true });
+      expect(await legacy.validateApiKey(key.plaintext_key)).not.toBeNull();
       expect((await keyRow(key.id)).hash_version).toBe(2);
     });
   });
@@ -201,9 +210,13 @@ describe("API key lifecycle (integration)", () => {
 
       // One connection: validation must not need a second one while it holds
       // the first. The timeout turns a would-be deadlock into a failure.
-      const onePool = new pg.Pool({ connectionString: TEST_DATABASE_URL, max: 1, connectionTimeoutMillis: 2000 });
+      const onePool = new pg.Pool({
+        connectionString: getAdminPool().options.connectionString,
+        max: 1,
+        connectionTimeoutMillis: 2000,
+      });
       try {
-        const result = await new Stratum({ pool: onePool }).validateApiKey(key.plaintext_key);
+        const result = await new Stratum({ pool: getAppPool(), adminPool: onePool }).validateApiKey(key.plaintext_key);
         expect(result!.scopes).toEqual(["read"]);
         // The stamp takes the one connection only after validation releases it.
         expect((await keyRow(key.id)).last_used_at).not.toBeNull();

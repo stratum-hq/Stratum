@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import pg from "pg";
 import { Stratum } from "@stratum-hq/lib";
 import { InvalidTenantStateError, StratumError } from "@stratum-hq/core";
-import { getPool, closePool, runMigrations, cleanTestData, getAdminPool } from "./helpers/db.js";
+import { getPool, closePool, runMigrations, cleanTestData, getAdminPool, getAppPool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 /**
@@ -16,7 +16,7 @@ let stratum: Stratum;
 
 beforeAll(async () => {
   await runMigrations();
-  stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+  stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
 });
 
 afterEach(async () => {
@@ -65,7 +65,7 @@ async function awaitLaterActivationEvent(): Promise<void> {
  * and then fails, as when the connection drops before the reply arrives.
  */
 function poolThatLosesActivationCommit(): pg.Pool {
-  const pool = getPool();
+  const pool = getAdminPool();
   let armed = true;
   const bound = (target: object, prop: PropertyKey) => {
     const value = Reflect.get(target, prop, target);
@@ -203,7 +203,7 @@ describe("pending tenant status (integration)", () => {
   it("resolves and emits one tenant.activated event when the activation commits but its reply is lost", async () => {
     const slug = uniqueSlug("i404");
     const t = await stratum.createTenant({ name: slug, slug, isolation_strategy: "SCHEMA_PER_TENANT" });
-    const flaky = new Stratum({ pool: poolThatLosesActivationCommit() });
+    const flaky = new Stratum({ pool: getAppPool(), adminPool: poolThatLosesActivationCommit() });
 
     const active = await flaky.activateTenant(t.id);
     expect(active.status).toBe("active");

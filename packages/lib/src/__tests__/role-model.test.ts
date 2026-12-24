@@ -2,10 +2,10 @@ import { describe, it, expect, vi } from "vitest";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { bootstrapRolesSql, integrityChecksPlpgsql, APP_READ_TABLES, STRATUM_FUNCTION_BODY_MD5, SUPERSEDED_FUNCTION_BODY_MD5 } from "../role-model.js";
-import { migrationSql, setApplyControlRole, STRATUM_CONTROL_ROLE } from "../migration-sql.js";
+import { bootstrapRolesSql, integrityChecksPlpgsql, APP_READ_TABLES, STRATUM_FUNCTION_BODY_MD5 } from "../role-model.js";
+import { setApplyControlRole, STRATUM_CONTROL_ROLE } from "../migration-sql.js";
 import * as lib from "../index.js";
-import { newestControlRoleMigration } from "./newest-control-role-migration.js";
+import { meetsServerVersion } from "../server-version.js";
 
 describe("bootstrapRolesSql", () => {
   it("creates the default control role and grants it the schema when called without options", () => {
@@ -48,6 +48,14 @@ describe("bootstrapRolesSql", () => {
     expect(sql.trimEnd().endsWith("RESET search_path;")).toBe(true);
   });
 
+  it("refuses an older server before it reads or changes an object", () => {
+    const sql = bootstrapRolesSql({ adminRole: "acme_admin", appRole: "acme_app" });
+    const guard = sql.indexOf("Stratum needs PostgreSQL 16 or later");
+    expect(guard).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(sql.indexOf("DECLARE"));
+    expect(guard).toBeLessThan(sql.indexOf("GRANT "));
+  });
+
   it("revokes CREATE on the schema from PUBLIC and from the app role", () => {
     const sql = bootstrapRolesSql({ appRole: "acme_app", schema: "acme" });
     expect(sql).toContain('REVOKE CREATE ON SCHEMA "acme" FROM PUBLIC;');
@@ -60,13 +68,16 @@ describe("bootstrapRolesSql", () => {
   });
 });
 
-/** The body of the last plain `CREATE OR REPLACE FUNCTION <name>(` in the migrations, in file order. */
+const schemaFile = (name: string): string => fs.readFileSync(path.resolve(__dirname, "..", name), "utf8");
+const BASELINE = "baseline.sql";
+const SCHEMA_20 = "migrations/100_schema_20.sql";
+
+/** The body of the last `CREATE FUNCTION <name>(` in the baseline file and the 2.x migrations. */
 function lastBody(name: string): string {
-  const dir = path.resolve(__dirname, "../migrations");
   let body: string | undefined;
-  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
-    const sql = fs.readFileSync(path.join(dir, file), "utf8");
-    for (const match of sql.matchAll(new RegExp(`CREATE OR REPLACE FUNCTION ${name}\\(`, "g"))) {
+  for (const file of [BASELINE, SCHEMA_20]) {
+    const sql = schemaFile(file);
+    for (const match of sql.matchAll(new RegExp(`CREATE (?:OR REPLACE )?FUNCTION ${name}\\(`, "g"))) {
       const rest = sql.slice(match.index);
       const tag = rest.match(/\$(\w*)\$/);
       if (!tag || tag.index === undefined) continue;
@@ -74,29 +85,33 @@ function lastBody(name: string): string {
       body = rest.slice(start, rest.indexOf(tag[0], start));
     }
   }
-  if (body === undefined) throw new Error(`no definition of ${name} in the migrations`);
+  if (body === undefined) throw new Error(`no definition of ${name} in the schema files`);
   return body;
 }
 
+/** The statement that defines stratum_apply_control_role() in a schema file. */
+function applyFunction(file: string): string {
+  const sql = schemaFile(file);
+  const start = sql.indexOf("CREATE OR REPLACE FUNCTION stratum_apply_control_role(");
+  return sql.slice(start, sql.indexOf("$apply$;", start));
+}
+
 describe("the integrity check of bootstrapRolesSql", () => {
-  it.each(Object.keys(STRATUM_FUNCTION_BODY_MD5))("pins the body of %s that the migrations define last", (name) => {
+  it.each(Object.keys(STRATUM_FUNCTION_BODY_MD5))("pins the body of %s that the schema files define", (name) => {
     expect(crypto.createHash("md5").update(lastBody(name)).digest("hex")).toBe(STRATUM_FUNCTION_BODY_MD5[name]);
   });
 
-  it("accepts the body of stratum_apply_control_role that migration 032 gave it", () => {
-    const sql032 = fs.readFileSync(path.resolve(__dirname, "../migrations/032_control_role.sql"), "utf8");
-    const body = sql032.match(/AS \$apply\$([\s\S]*?)\$apply\$;/)![1];
-    const md5 = crypto.createHash("md5").update(body).digest("hex");
-    expect(SUPERSEDED_FUNCTION_BODY_MD5.stratum_apply_control_role).toContain(md5);
-    expect(integrityChecksPlpgsql()).toContain(md5);
-  });
-
-  it("is the check the newest migration runs before it applies the control role, statement for statement", () => {
-    const sql = newestControlRoleMigration();
+  it("is the check baseline.sql runs before it applies the control role, statement for statement", () => {
+    const sql = schemaFile(BASELINE);
     const control = sql.slice(sql.indexOf("DO $control$"));
     expect(control).toContain(integrityChecksPlpgsql());
     expect(control.indexOf(integrityChecksPlpgsql())).toBeLessThan(control.indexOf("EXECUTE pg_catalog.format('SELECT %I.stratum_apply_control_role"));
     expect(bootstrapRolesSql()).toContain(integrityChecksPlpgsql());
+  });
+
+  it("finds one definition of stratum_apply_control_role() in baseline.sql and in the 2.0 migration", () => {
+    expect(applyFunction(BASELINE).length).toBeGreaterThan(1000);
+    expect(applyFunction(SCHEMA_20)).toBe(applyFunction(BASELINE));
   });
 
   it("covers the _migrations table", () => {
@@ -109,28 +124,6 @@ describe("the integrity check of bootstrapRolesSql", () => {
     expect(check).toBeGreaterThan(-1);
     expect(check).toBeLessThan(sql.indexOf("CREATE ROLE"));
     expect(check).toBeLessThan(sql.indexOf("stratum_apply_control_role('"));
-  });
-});
-
-describe("migrationSql", () => {
-  const sql029 = "CREATE FUNCTION f()\nRETURNS TRIGGER\nSET app.bypass_rls = 'on'\nAS $$ $$;\n";
-  const sql031 = "CREATE FUNCTION g()\nSET app.bypass_rls = 'on'\nSET app.tenant_scope = ''\nAS $$ $$;\nSET LOCAL app.bypass_rls = 'on';\n";
-
-  it("drops the app.* function settings of 029 and 031 for a role that is not a superuser", () => {
-    expect(migrationSql("029_tenant_parent_cycle_guard.sql", sql029, false)).toBe(
-      "CREATE FUNCTION f()\nRETURNS TRIGGER\nAS $$ $$;\n",
-    );
-    expect(migrationSql("031_subtree_read_scope.sql", sql031, false)).toBe(
-      "CREATE FUNCTION g()\nAS $$ $$;\nSET LOCAL app.bypass_rls = 'on';\n",
-    );
-  });
-
-  it("runs 029 and 031 unchanged for a superuser", () => {
-    expect(migrationSql("029_tenant_parent_cycle_guard.sql", sql029, true)).toBe(sql029);
-  });
-
-  it("runs every other migration unchanged", () => {
-    expect(migrationSql("024_propagate_ancestry_ltree.sql", sql029, false)).toBe(sql029);
   });
 });
 
@@ -155,6 +148,31 @@ describe("warnLegacyKeyHash", () => {
     warnLegacyKeyHash(logger);
     warnLegacyKeyHash(logger);
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toMatch(/2\.0 will refuse such keys/);
+    expect(String(warn.mock.calls[0][0])).toContain("allowLegacyKeyHashes");
+  });
+});
+
+describe("warnLegacyKeyHashRefused", () => {
+  it("warns once per process and names the option, without a value of the key", async () => {
+    vi.resetModules();
+    const { warnLegacyKeyHashRefused } = await import("../role-model.js");
+    const warn = vi.fn();
+    const logger = { info: vi.fn(), error: vi.fn(), warn };
+    warnLegacyKeyHashRefused(logger);
+    warnLegacyKeyHashRefused(logger);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]).toHaveLength(1);
+    expect(String(warn.mock.calls[0][0])).toContain("allowLegacyKeyHashes: true");
+    expect(String(warn.mock.calls[0][0])).toContain("STRATUM_ALLOW_LEGACY_KEY_HASHES=true");
+  });
+});
+
+describe("meetsServerVersion", () => {
+  it.each([
+    [150019, false],
+    [160000, true],
+    [190000, true],
+  ])("answers for server_version_num %i", (versionNum, supported) => {
+    expect(meetsServerVersion(versionNum)).toBe(supported);
   });
 });

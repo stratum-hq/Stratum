@@ -169,11 +169,13 @@ export interface ValidateApiKeyOptions {
   /**
    * Accept a key stored with the unkeyed SHA-256 hash (version 1) while
    * STRATUM_API_KEY_HMAC_SECRET is set, and re-hash it with HMAC when it
-   * authenticates. Default true in 1.x; the default becomes false in 2.0.
+   * authenticates. Default false.
    */
   allowLegacyHashes?: boolean;
   /** Called when a version 1 hash authenticated while the HMAC secret is set. */
   onLegacyHash?: () => void;
+  /** Called when only allowLegacyHashes being off refuses a key with a version 1 hash. */
+  onLegacyHashRefused?: () => void;
 }
 
 export async function validateApiKey(
@@ -185,16 +187,15 @@ export async function validateApiKey(
 
   // Candidate hashes. With an HMAC secret, HMAC hashes (version 2) come
   // first, because they depend on a secret only the server holds. The legacy
-  // SHA-256 hashes (version 1) are tried too unless the caller turned
-  // allowLegacyHashes off. 1.x accepts them by default and re-hashes each
-  // on use; 2.0 will not. Without a secret, SHA-256 is the only hash there is.
+  // SHA-256 hash (version 1) is looked up also when allowLegacyHashes is off:
+  // each invalid key then costs the same queries, and a refusal can be
+  // reported to the operator. Without a secret, SHA-256 is the only hash.
   const candidates: Array<{ hash: string; version: number }> = [];
   if (hmacSecret) {
     candidates.push({ hash: hmacHash(key, hmacSecret), version: HASH_V2_HMAC });
   }
-  if (!hmacSecret || options.allowLegacyHashes !== false) {
-    candidates.push({ hash: sha256Hash(key), version: HASH_V1_SHA256 });
-  }
+  candidates.push({ hash: sha256Hash(key), version: HASH_V1_SHA256 });
+  const refuseLegacy = Boolean(hmacSecret) && options.allowLegacyHashes !== true;
 
   // Everything below runs on one pooled connection: nothing here may acquire a
   // second connection while this one is held.
@@ -222,6 +223,7 @@ export async function validateApiKey(
       if (res.rows.length === 0) continue;
 
       const row = res.rows[0];
+      if (refuseLegacy && candidate.version === HASH_V1_SHA256) return "refused" as const;
 
       return {
         row,
@@ -240,10 +242,11 @@ export async function validateApiKey(
     return null;
   });
 
-  if (!found) return null;
+  if (found === "refused") options.onLegacyHashRefused?.();
+  if (!found || found === "refused") return null;
 
   // The bookkeeping starts only after the validation connection is released,
-  // so a single-connection pool cannot deadlock. withClient gives it the RLS bypass.
+  // so a single-connection pool cannot deadlock.
   // When a stamp is due, we await it so that a read made after validateApiKey
   // resolves sees the new last_used_at. Without the await, listDormantKeys can
   // report a just-used key.

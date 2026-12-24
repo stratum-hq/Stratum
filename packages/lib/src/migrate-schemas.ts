@@ -1,18 +1,19 @@
-import fs from "node:fs";
-import path from "node:path";
 import pg from "pg";
 import { withClient } from "./pool-helpers.js";
-import { assertRoleName, isSuperuser, migrationSql, setApplyControlRole, setControlRole } from "./migration-sql.js";
-import { assertRoleSubjectToRls, find20Migration, log20Schema } from "./migrate.js";
+import { assertRoleName } from "./migration-sql.js";
+import { assertRoleSubjectToRls, LOCK_SQL, logExtensionsUnused, migrateSchema } from "./migrate.js";
+import { schemaOfTable } from "./pinned-query.js";
+import { readsEveryRow } from "./readiness.js";
 
 export interface MigrateSchemasOptions {
   pool: pg.Pool;
+  /** @deprecated It has no effect. The schemas are migrated one at a time. */
   concurrency?: number;
   onProgress?: (schema: string, index: number, total: number) => void;
   enforceRls?: boolean;
-  /** The control role for migration 032; see MigrateOptions.controlRole. */
+  /** The control role; see MigrateOptions.controlRole. */
   controlRole?: string;
-  /** Lets migration 032 grant the control role to the login of `pool`; see MigrateOptions.applyControlRole. */
+  /** Lets migrateAllSchemas grant the control role to the login of `pool`; see MigrateOptions.applyControlRole. */
   applyControlRole?: boolean;
 }
 
@@ -23,22 +24,24 @@ export interface MigrateSchemasResult {
 
 /**
  * Discover all tenant schemas (tenants with SCHEMA_PER_TENANT isolation)
- * and run the standard migration set against each one.
+ * and migrate each one as migrate() does, one after the other, each in its own
+ * transaction.
  *
  * Continues on error: schemas that fail are collected in result.failed[].
  */
 export async function migrateAllSchemas(
   options: MigrateSchemasOptions,
 ): Promise<MigrateSchemasResult> {
-  const { pool, concurrency = 5, onProgress, enforceRls, controlRole, applyControlRole } = options;
+  const { pool, onProgress, enforceRls, controlRole, applyControlRole } = options;
   if (controlRole !== undefined) assertRoleName(controlRole, "control role");
 
   if (enforceRls) {
     await assertRoleSubjectToRls(pool);
   }
 
-  // Discover tenant schemas. The tenants registry is under FORCE RLS, so
-  // discovery runs under the control-plane bypass like every other lib read.
+  // Without the control role the discovery query returns no tenant, and the
+  // run would report success without a migration.
+  await assertReadsEveryTenant(pool);
   const { rows } = await withClient(pool, (client) =>
     client.query<{ slug: string }>(
       `SELECT slug FROM tenants WHERE isolation_strategy = 'SCHEMA_PER_TENANT' AND (deleted_at IS NULL) ORDER BY slug`,
@@ -52,129 +55,62 @@ export async function migrateAllSchemas(
     return result;
   }
 
-  // Load migration files once
-  const migrationsDir = path.resolve(__dirname, "migrations");
-  if (!fs.existsSync(migrationsDir)) {
-    throw new Error(
-      `Migration files not found at ${migrationsDir}. Ensure the package was built with 'npm run build'.`,
-    );
-  }
-
-  const files = fs
-    .readdirSync(migrationsDir)
-    .filter((f) => f.endsWith(".sql"))
-    .sort();
-
-  const superuser = await isSuperuser(pool);
-  const migrations = files.map((file) => ({
-    name: file,
-    sql: migrationSql(file, fs.readFileSync(path.join(migrationsDir, file), "utf-8"), superuser),
-  }));
-
-  // Process schemas in chunks of `concurrency` size
-  let completed = 0;
-  for (let i = 0; i < schemas.length; i += concurrency) {
-    const chunk = schemas.slice(i, i + concurrency);
-    const results = await Promise.allSettled(
-      chunk.map((schema) => migrateSchema(pool, schema, migrations, enforceRls, controlRole, applyControlRole)),
-    );
-
-    for (let j = 0; j < results.length; j++) {
-      const schema = chunk[j];
-      const outcome = results[j];
-      if (outcome.status === "fulfilled") {
-        result.succeeded.push(schema);
-      } else {
-        const err = outcome.reason;
-        result.failed.push({
-          schema,
-          error: err instanceof Error ? err : new Error(String(err)),
-        });
-      }
-      completed++;
-      onProgress?.(schema, completed, schemas.length);
+  // Each transaction holds the migrate() lock, so parallel ones would only wait.
+  for (const [i, schema] of schemas.entries()) {
+    try {
+      await migrateTenantSchema(pool, schema, { controlRole, applyControlRole });
+      result.succeeded.push(schema);
+    } catch (err) {
+      result.failed.push({ schema, error: err instanceof Error ? err : new Error(String(err)) });
     }
+    onProgress?.(schema, i + 1, schemas.length);
   }
 
   return result;
 }
 
-async function migrateSchema(
+/** Throws when row-level security hides rows of the tenants table from the login of `pool`. */
+async function assertReadsEveryTenant(pool: pg.Pool): Promise<void> {
+  const schema = await schemaOfTable(pool);
+  if (schema === null) return;
+  const every = await withClient(pool, (client) => readsEveryRow(client, schema, "tenants"));
+  if (!every) {
+    throw new Error(
+      "[stratum] migrateAllSchemas: the login of pool cannot read every tenant. " +
+        "Run it on the admin login, a member of the control role.",
+    );
+  }
+}
+
+async function migrateTenantSchema(
   pool: pg.Pool,
   schema: string,
-  migrations: { name: string; sql: string }[],
-  enforceRls?: boolean,
-  controlRole?: string,
-  applyControlRole?: boolean,
+  options: Pick<MigrateSchemasOptions, "controlRole" | "applyControlRole">,
 ): Promise<void> {
   // Use a hash of the schema name for a unique advisory lock key per schema
   const lockKey = hashSchemaLock(schema);
-  const quoted = quoteIdent(schema);
+  // Refuses a name that is not a plain identifier.
+  quoteIdent(schema);
 
-  for (const migration of migrations) {
-    const client = await pool.connect();
+  const client = await pool.connect();
+  let upgraded = false;
+  try {
+    await client.query("BEGIN");
+    await client.query(`SELECT pg_catalog.pg_advisory_xact_lock($1::pg_catalog.int8)`, [lockKey]);
+    await client.query(LOCK_SQL);
+    upgraded = await migrateSchema(client, schema, options);
+    await client.query("COMMIT");
+  } catch (err) {
     try {
-      await client.query("BEGIN");
-
-      // Advisory lock scoped to this schema
-      await client.query(`SELECT pg_catalog.pg_advisory_xact_lock($1::pg_catalog.int8)`, [lockKey]);
-
-      // Set search_path to the tenant schema. public stays on the path because
-      // the migration SQL uses extension types and functions installed there
-      // (ltree, uuid_generate_v4).
-      await client.query(`SET LOCAL search_path = ${quoted}, public`);
-
-      // In the transaction of each file, because the lock is free between two files.
-      const found = await find20Migration(client, schema);
-      if (found) {
-        await client.query("COMMIT");
-        log20Schema(schema, found);
-        return;
-      }
-
-      // Ensure _migrations exists in this schema. It is schema-qualified so the
-      // bookkeeping can never resolve to public._migrations; if the tenant
-      // schema does not exist this fails and the schema is reported as failed.
-      await client.query(`
-        CREATE TABLE IF NOT EXISTS ${quoted}._migrations (
-          id SERIAL PRIMARY KEY,
-          name TEXT NOT NULL UNIQUE,
-          applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-        )
-      `);
-
-      // Check if already applied
-      const { rows } = await client.query(
-        `SELECT 1 FROM ${quoted}._migrations WHERE name = $1`,
-        [migration.name],
-      );
-      if (rows.length > 0) {
-        await client.query("COMMIT");
-        continue;
-      }
-
-      if (enforceRls) {
-        await client.query("SET LOCAL stratum.enforce_rls = 'on'");
-      }
-      await setControlRole(client, controlRole);
-      await setApplyControlRole(client, applyControlRole);
-
-      await client.query(migration.sql);
-      await client.query(`INSERT INTO ${quoted}._migrations (name) VALUES ($1)`, [
-        migration.name,
-      ]);
-      await client.query("COMMIT");
-    } catch (err) {
-      try {
-        await client.query("ROLLBACK");
-      } catch {
-        /* ignore rollback failure */
-      }
-      throw err;
-    } finally {
-      client.release();
+      await client.query("ROLLBACK");
+    } catch {
+      /* ignore rollback failure */
     }
+    throw err;
+  } finally {
+    client.release();
   }
+  if (upgraded) logExtensionsUnused(schema);
 }
 
 /**

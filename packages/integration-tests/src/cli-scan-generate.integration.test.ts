@@ -134,16 +134,7 @@ describe("stratum health exit code", () => {
     await db.query(`GRANT USAGE ON SCHEMA public TO "${APP}"`);
   });
 
-  it("exits 1 when an extension is missing", async () => {
-    await db.query(`DROP EXTENSION IF EXISTS ltree`);
-    await db.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
-    const res = runCli(["health", "--database-url", appUrl]);
-    expect(res.code, res.stdout).toBe(1);
-    expect(res.stdout).toMatch(/Extension: ltree \(missing/);
-  });
-
   it("exits 1 when the login has BYPASSRLS", async () => {
-    await db.query(`CREATE EXTENSION IF NOT EXISTS ltree`);
     const res = runCli(["health", "--database-url", suUrl]);
     expect(res.code, res.stdout).toBe(1);
     expect(res.stdout).toContain("BYPASSRLS");
@@ -198,7 +189,7 @@ describe("stratum migrate", () => {
     const scan = runCli(["migrate", "--scan", "--database-url", suUrl], { env: { NO_COLOR: "1" } });
     const suggested = [...scan.stdout.matchAll(/^\s+stratum migrate (\S+)$/gm)].map((m) => m[1]);
     for (const table of suggested) {
-      const res = runCli(["migrate", table, "--tenant", TENANT_ID, "--database-url", suUrl], { input: "y\n" });
+      const res = runCli(["migrate", table, "--tenant", TENANT_ID, "--database-url", suUrl, "--admin-database-url", suUrl], { input: "y\n" });
       expect(res.code, `${table}: ${res.stdout}${res.stderr}`).toBe(0);
     }
   });

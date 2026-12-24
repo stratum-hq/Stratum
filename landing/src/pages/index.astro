@@ -4,21 +4,8 @@ import '../styles/global.css';
 import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
 import { Code } from 'astro:components';
+import { quickstart } from '../data/quickstart';
 import { screen, logo, logoCols, earthBand, rowsToHtml } from '../../../assets/ansi/ansi';
-
-const setupCode = `import { Pool } from "pg";
-import { Stratum } from "@stratum-hq/lib";
-
-const stratum = new Stratum({ pool: new Pool(), autoMigrate: true });
-await stratum.initialize();
-
-// Create a hierarchy
-const root = await stratum.createTenant({ name: "AcmeSec", slug: "acmesec" });
-const msp  = await stratum.createTenant({ name: "NorthStar", slug: "northstar", parent_id: root.id });
-
-// Config resolves up the ancestry chain
-await stratum.setConfig(root.id, "max_users", { value: 1000, locked: false });
-const config = await stratum.resolveConfig(msp.id);`;
 
 // Published, installable packages under @stratum-hq/*. The private demo and
 // integration-tests packages are not on npm, and @stratum-hq/stratum is an empty
@@ -29,7 +16,7 @@ const packages = [
   { name: '@stratum-hq/lib', desc: 'The core library: tenants, config, ABAC, permissions, audit, GDPR, webhooks, crypto.', tag: 'start here' },
   { name: '@stratum-hq/control-plane', desc: 'Fastify v5 REST API with auth, scopes, OpenTelemetry, and Redis rate limiting.' },
   { name: '@stratum-hq/sdk', desc: 'HTTP client for the control plane, LRU cache, Express and Fastify middleware.' },
-  { name: '@stratum-hq/db-adapters', desc: 'PostgreSQL: raw pg, Prisma, Sequelize, Drizzle, plus RLS and schema isolation.' },
+  { name: '@stratum-hq/db-adapters', desc: 'PostgreSQL: raw pg, Prisma, Drizzle, plus RLS and schema isolation.' },
   { name: '@stratum-hq/mongodb', desc: 'MongoDB tenant isolation with a Mongoose plugin.' },
   { name: '@stratum-hq/mysql', desc: 'MySQL isolation with TypeORM, Knex, and Sequelize helpers.' },
   { name: '@stratum-hq/nestjs', desc: 'NestJS guard, @Tenant() decorator, DI module.' },
@@ -45,7 +32,7 @@ const features = [
   {
     title: 'Tenant hierarchy',
     lead: 'Nest tenants as deep as your customers need: resellers, their clients, and the teams inside them. Concurrent writes cannot corrupt the tree.',
-    body: 'Each tenant stores its path from the root in a PostgreSQL <code>ltree</code> column, a materialized path. Ancestor and subtree queries read that path instead of running recursive joins. Advisory locks, held for one transaction, serialize create and move.',
+    body: 'Each tenant stores its path from the root in a PostgreSQL text column, a materialized path with a prefix index. Ancestor and subtree queries read that path instead of running recursive joins. Advisory locks, held for one transaction, serialize create and move.',
   },
   {
     title: 'Config inheritance',
@@ -190,12 +177,12 @@ const menu = [
 <pre class="earth" data-earth="1" data-cols="150" aria-hidden="true" set:html={band(1)} />
 
 <section class="bbs-sec" aria-labelledby="code-title">
-  <h2 class="bbs-h" id="code-title"><span class="sr-only">Eight lines</span><span class="h-art" style={`--cols:${headingCols('EIGHT LINES')}`} aria-hidden="true" set:html={heading('EIGHT LINES')} /></h2>
-  <p class="bbs-sub">Eight lines to a working hierarchy. Connect a Postgres pool, create tenants with parent references, and config resolves automatically up the tree. No migrations to hand-write, no join tables to manage.</p>
+  <h2 class="bbs-h" id="code-title"><span class="sr-only">Quick start</span><span class="h-art" style={`--cols:${headingCols('QUICK START')}`} aria-hidden="true" set:html={heading('QUICK START')} /></h2>
+  <p class="bbs-sub">One program to a working hierarchy. Connect an admin pool and an application pool, create tenants with parent references, and config resolves automatically up the tree. No migrations to hand-write, no join tables to manage.</p>
   <figure class="frame code">
-    <figcaption class="frame-title">SETUP.TS</figcaption>
-    <Code code={setupCode} lang="ts" theme="css-variables" />
-    <p class="code-out"><span class="a-vein">→</span> config.max_users = &#123; value: <b>1000</b>, inherited: true, source_tenant_id: root.id &#125; <span class="a-silt">resolved from d0</span></p>
+    <figcaption class="frame-title">QUICKSTART.MJS</figcaption>
+    <Code code={quickstart} lang="js" theme="css-variables" />
+    <p class="code-out"><span class="a-vein">→</span> config.max_seats = &#123; value: <b>500</b>, inherited: true, source_tenant_id: msp.id &#125; <span class="a-silt">resolved from d0</span></p>
   </figure>
 </section>
 

@@ -1,10 +1,10 @@
 import pg from "pg";
-import { tablePolicyIssues, tablePolicyWarnings, type PolicyRow } from "./policy-check.js";
+import { tablePolicyIssues, type PolicyRow } from "./policy-check.js";
 
 const TENANT_FILTER = "tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid";
 
 /**
- * The read-only subtree predicate of migration 031. It admits the rows of the
+ * The read-only subtree predicate of the Stratum schema. It admits the rows of the
  * current tenant's descendants only when the session set app.tenant_scope to
  * 'subtree'. It goes in a FOR SELECT policy only, so writes stay exact.
  */
@@ -16,11 +16,11 @@ export interface CreatePolicyOptions {
   /**
    * Also create the tenant_subtree_read policy, so that a session in the
    * "subtree" scope reads the rows of the tenant's descendants. Needs
-   * migration 031 of @stratum-hq/lib. Default false.
+   * the migrations of @stratum-hq/lib. Default false.
    */
   subtreeRead?: boolean;
   /**
-   * The control role of migration 032 (default `stratum_control`). An
+   * The control role (default `stratum_control`). An
    * existing stratum_control_plane policy is accepted only when it applies to
    * exactly this role.
    */
@@ -39,7 +39,7 @@ export async function assertSubtreeFunction(client: pg.PoolClient): Promise<void
   if (!res.rows[0]?.present) {
     throw new Error(
       "[stratum] The subtree read policy needs the function stratum_subtree_tenant_ids(), " +
-        "which migration 031 of @stratum-hq/lib creates. Run the Stratum migrations first.",
+        "which the migrations of @stratum-hq/lib create. Run the Stratum migrations first.",
     );
   }
 }
@@ -69,7 +69,7 @@ export async function assertPoliciesIsolate(
   // pg_catalog operator: the regclass lookups are cast to oid. PostgreSQL ORs permissive policies together, so each one
   // must filter by tenant, and a policy's name proves nothing.
   // Each row also carries the schema of the tenants table, the only schema
-  // that may qualify the subtree function (migration 031 creates it there).
+  // that may qualify the subtree function (the Stratum migrations create it there).
   const existing = await client.query<PolicyRow & { tenants_schema: string | null }>(
     `SELECT p.policyname, p.permissive, p.cmd, p.qual, p.with_check, p.roles::text[] AS roles,
             (SELECT tn.nspname FROM pg_class tc JOIN pg_namespace tn ON tn.oid = tc.relnamespace
@@ -91,9 +91,6 @@ export async function assertPoliciesIsolate(
         `${issues.join("; ")} (expected ${TENANT_FILTER}). ` +
         `Drop or correct those policies, then run this again.`,
     );
-  }
-  for (const warning of tablePolicyWarnings(existing.rows)) {
-    process.emitWarning(`[stratum] Table ${safe}: ${warning}`, { code: "STRATUM_GUC_BYPASS_POLICY" });
   }
   return existing.rows;
 }

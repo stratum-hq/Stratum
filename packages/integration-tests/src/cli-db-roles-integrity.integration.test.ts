@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { migrate } from "@stratum-hq/lib";
-import { BASE_URL, ROLE_PREFIX, dropTestRole, scratchDatabase, urlFor } from "./helpers/role-model.js";
+import { BASE_URL, ROLE_PREFIX, dropTestRole, giveStratumObjectsTo, scratchDatabase, urlFor } from "./helpers/role-model.js";
 
 /**
  * `stratum db roles --apply` runs the bootstrap SQL as a superuser on tables
@@ -72,12 +72,11 @@ beforeAll(async () => {
   }
   await su.query(`CREATE DATABASE "${DB}"`);
   suPool = new pg.Pool({ connectionString: suUrl, max: 2 });
-  await suPool.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
-  await suPool.query(`CREATE EXTENSION IF NOT EXISTS ltree`);
   await suPool.query(`GRANT ALL ON SCHEMA public TO "${APP}"`);
   appPool = new pg.Pool({ connectionString: appUrl, max: 2 });
-  // A legacy install: the application login migrates and owns every Stratum object.
-  await migrate({ pool: appPool });
+  // An install that the application login owns, without the control role.
+  await migrate({ pool: suPool });
+  await giveStratumObjectsTo(suPool, APP);
 }, 120_000);
 
 afterAll(async () => {
@@ -159,7 +158,7 @@ describe("stratum db roles --apply on tables the application login owned", () =>
 
   it("doctor reports a tenant_isolation policy that the former owner changed", async () => {
     await appPool.query("ALTER POLICY tenant_isolation ON tenants USING (true) WITH CHECK (true)");
-    const { out } = runCli(["doctor", "--database-url", suUrl]);
+    const { out } = runCli(["doctor", "--database-url", suUrl, "--admin-database-url", suUrl]);
     expect(line(out, "Stratum policies")).toMatch(/differ/);
     expect(out).toContain("tenants: policy tenant_isolation");
   });
@@ -180,12 +179,12 @@ describe("stratum db roles --apply on tables the application login owned", () =>
     const res = await suPool.query(
       "SELECT qual FROM pg_policies WHERE schemaname = 'public' AND tablename = 'tenants' AND policyname = 'tenant_isolation'",
     );
-    expect(res.rows[0].qual).toContain("stratum_legacy_bypass()");
+    expect(res.rows[0].qual).not.toContain("bypass_rls");
     expect(res.rows[0].qual).toContain("app.current_tenant_id");
   });
 
   it("doctor reports every Stratum policy as canonical after the bootstrap", () => {
-    const { out } = runCli(["doctor", "--database-url", suUrl]);
+    const { out } = runCli(["doctor", "--database-url", suUrl, "--admin-database-url", suUrl]);
     expect(line(out, "Stratum policies")).toMatch(/match/);
   });
 });

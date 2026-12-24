@@ -483,16 +483,6 @@ export async function activateTenant(pool: pg.Pool, id: string): Promise<TenantN
   });
 }
 
-/**
- * Soft-delete a tenant.
- *
- * @deprecated Prefer {@link archiveTenant}; soft-deleting a tenant is archiving
- * it. Retained as an alias so existing callers keep working.
- */
-export async function deleteTenant(pool: pg.Pool, id: string): Promise<void> {
-  await archiveTenant(pool, id);
-}
-
 export async function moveTenant(
   pool: pg.Pool,
   id: string,
@@ -746,7 +736,7 @@ export async function getRoot(pool: pg.Pool, id: string): Promise<TenantNode> {
  *
  * By default this returns only LIVE descendants (`status = 'active'`), matching
  * `getChildren`, `listTenants`, and the default of `getTenant`. Archived and
- * soft-deleted tenants are excluded. `deleteTenant` sets `status = 'archived'`
+ * soft-deleted tenants are excluded. `archiveTenant` sets `status = 'archived'`
  * (alongside `deleted_at`), so a single `status = 'active'` predicate excludes
  * both archived and soft-deleted rows.
  *
@@ -776,10 +766,9 @@ export async function getDescendants(
     }
 
     // Match descendants by the stable, ID-based ancestry_path so the subtree
-    // query reaches all current descendants regardless of any slug rename.
-    // ancestry_ltree is derived from slugs and must not scope this isolation
-    // boundary. A prefix match lets idx_tenant_ancestry_path_prefix (028) serve
-    // the query. Filter to active rows unless the caller opts into the full subtree.
+    // query reaches all current descendants regardless of any slug rename. A
+    // prefix match lets idx_tenant_ancestry_path_prefix (028) serve the query.
+    // Filter to active rows unless the caller opts into the full subtree.
     const subtreePath = appendToPath(existsRes.rows[0].ancestry_path, id);
     const res = await client.query<TenantNode>(
       `SELECT * FROM tenants

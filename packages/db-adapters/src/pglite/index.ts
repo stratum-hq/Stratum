@@ -168,9 +168,9 @@ function isPglite(value: unknown): value is PGliteInterface {
  * {@link createRestrictedPool} for that.
  *
  * @param source - A PGlite instance, or options to create one. When the
- *   pool creates the instance, it loads the `ltree` and `uuid_ossp`
- *   extensions, and `end()` closes the instance. When you pass an instance,
- *   you load the extensions and you close it.
+ *   pool creates the instance, it loads only the `extensions` that you
+ *   pass, and `end()` closes the instance. When you pass an instance, you
+ *   close it.
  * @returns The pool, after PGlite is ready.
  */
 export async function createPglitePool(source?: PGliteInterface | PGliteOptions): Promise<PglitePool> {
@@ -178,16 +178,8 @@ export async function createPglitePool(source?: PGliteInterface | PGliteOptions)
     await source.waitReady;
     return makePool(source, createLock(), false, null);
   }
-  const [{ PGlite }, { ltree }, { uuid_ossp }] = await Promise.all([
-    import("@electric-sql/pglite"),
-    import("@electric-sql/pglite/contrib/ltree"),
-    import("@electric-sql/pglite/contrib/uuid_ossp"),
-  ]);
-  const options = source ?? {};
-  const db = await PGlite.create({
-    ...options,
-    extensions: { ltree, uuid_ossp, ...options.extensions },
-  });
+  const { PGlite } = await import("@electric-sql/pglite");
+  const db = await PGlite.create({ ...source });
   return makePool(db, createLock(), true, null);
 }
 

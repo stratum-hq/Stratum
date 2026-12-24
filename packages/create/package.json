@@ -1,6 +1,6 @@
 {
   "name": "@stratum-hq/create",
-  "version": "0.9.7",
+  "version": "0.10.0-rc.1",
   "description": "Scaffold a multi-tenant SaaS starter for Node.js: PostgreSQL, MySQL, or MongoDB with Express, Fastify, Next.js, Hono, or NestJS",
   "keywords": [
     "multi-tenancy",
@@ -57,7 +57,7 @@
   "homepage": "https://docs.stratum-hq.org/packages/create/",
   "bugs": "https://github.com/stratum-hq/Stratum/issues",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.12.0"
   },
   "repository": {
     "type": "git",

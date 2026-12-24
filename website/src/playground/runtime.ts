@@ -1,19 +1,17 @@
 // The Playground runtime: the real @stratum-hq/lib on PGlite (PostgreSQL in
 // WebAssembly). The page imports this module only after the visitor presses
 // Start, so PGlite and the library load only then.
-import { Stratum } from "@stratum-hq/lib";
+import { MIGRATIONS_1X, Stratum } from "@stratum-hq/lib";
+import baseline from "../../../packages/lib/src/baseline.sql?raw";
 import { createPglitePool, createRestrictedPool, type PglitePool } from "@stratum-hq/db-adapters/pglite";
 
 export { ConfigLockedError, PermissionLockedError, StratumError } from "@stratum-hq/lib";
 export { createPolicy, enableRLS, withTenantContext } from "@stratum-hq/db-adapters";
 
-// migrate() in @stratum-hq/lib reads the migration files with node:fs, which
-// a browser does not have. The build embeds the same files instead.
-const MIGRATIONS = import.meta.glob("../../../packages/lib/src/migrations/*.sql", {
-  query: "?raw",
-  import: "default",
-  eager: true,
-}) as Record<string, string>;
+// migrate() in @stratum-hq/lib reads the schema files with node:fs, which a
+// browser does not have. The build embeds the same files instead.
+// Only the file names are used. The query keeps the build from reading a .sql file as JavaScript.
+const MIGRATIONS = import.meta.glob("../../../packages/lib/src/migrations/*.sql", { query: "?raw" });
 
 export interface PlaygroundRuntime {
   /** The library, connected as the PostgreSQL superuser. */
@@ -22,61 +20,56 @@ export interface PlaygroundRuntime {
   pool: PglitePool;
   /** The same database as the `stratum_app` role, so row-level security applies. */
   appPool: PglitePool;
-  /** The number of migration files that the runtime applied. */
+  /** The number of migration names that the runtime recorded. */
   migrations: number;
   /** Delete every row and every table that a scenario created. */
   reset(): Promise<void>;
 }
 
 /**
- * Apply the library migrations in file-name order, one transaction per file.
+ * Apply the schema of a new database, baseline.sql, in one transaction.
  *
- * It records each file in `_migrations` with the same table and names as
- * migrate() in @stratum-hq/lib, so the database matches a server install.
+ * It records in `_migrations` the same names as migrate() in @stratum-hq/lib,
+ * so the database matches a server install.
  */
-async function applyMigrations(pool: PglitePool, onStatus: (message: string) => void): Promise<number> {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS _migrations (
-      id SERIAL PRIMARY KEY,
-      name TEXT NOT NULL UNIQUE,
-      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    )
-  `);
-  const files = Object.entries(MIGRATIONS)
-    .map(([file, sql]) => ({ name: file.slice(file.lastIndexOf("/") + 1), sql }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  for (const [index, file] of files.entries()) {
-    onStatus(`Applying migration ${index + 1} of ${files.length}: ${file.name}`);
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      const { rows } = await client.query("SELECT 1 FROM _migrations WHERE name = $1", [file.name]);
-      if (rows.length === 0) {
-        await client.query(file.sql);
-        await client.query("INSERT INTO _migrations (name) VALUES ($1)", [file.name]);
-      }
-      await client.query("COMMIT");
-      client.release();
-    } catch (err) {
-      client.release(err as Error);
-      throw err;
+async function applySchema(pool: PglitePool, onStatus: (message: string) => void): Promise<number> {
+  const names = [...MIGRATIONS_1X, ...Object.keys(MIGRATIONS).map((file) => file.slice(file.lastIndexOf("/") + 1))];
+  onStatus("Applying the Stratum schema");
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS _migrations (
+        id SERIAL PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )
+    `);
+    const { rows } = await client.query("SELECT 1 FROM _migrations");
+    if (rows.length === 0) {
+      await client.query(baseline);
+      for (const name of names) await client.query("INSERT INTO _migrations (name) VALUES ($1)", [name]);
     }
+    await client.query("COMMIT");
+    client.release();
+  } catch (err) {
+    client.release(err as Error);
+    throw err;
   }
-  return files.length;
+  return names.length;
 }
 
 /**
- * Start PostgreSQL in the browser, apply the library migrations and connect the library.
+ * Start PostgreSQL in the browser, apply the library schema and connect the library.
  *
  * @param onStatus - Receives a progress message for each phase.
  */
 export async function startPlayground(onStatus: (message: string) => void): Promise<PlaygroundRuntime> {
   onStatus("Starting PostgreSQL (PGlite)");
   const pool = await createPglitePool();
-  const migrations = await applyMigrations(pool, onStatus);
+  const migrations = await applySchema(pool, onStatus);
   const appPool = await createRestrictedPool(pool);
-  const stratum = new Stratum({ pool });
+  const stratum = new Stratum({ adminPool: pool, pool: appPool });
   await stratum.initialize();
 
   return {

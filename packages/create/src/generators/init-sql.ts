@@ -30,7 +30,7 @@ export const POSTGRES_APP_PASSWORD = "dev_app_password";
 /**
  * Name of the login Stratum itself connects as: the library's adminPool,
  * which runs the Stratum migrations. It is a member of the control role of
- * @stratum-hq/lib migration 032, not a superuser.
+ * @stratum-hq/lib, not a superuser.
  */
 export function postgresStratumRole(dbName: string): string {
   return `${dbName}_stratum`;
@@ -72,7 +72,7 @@ ALTER ROLE CURRENT_USER IN DATABASE "${dbName}" SET search_path = public;
     strategyGrant += provisionedTenantsSql(role, strategy);
   }
   return `
--- Stratum's control role (migration 032 of @stratum-hq/lib). Every Stratum
+-- Stratum's control role (see @stratum-hq/lib). Every Stratum
 -- table gets a policy for it, and only its members reach rows across
 -- tenants.
 CREATE ROLE stratum_control NOLOGIN NOSUPERUSER NOBYPASSRLS;
@@ -123,7 +123,8 @@ function provisionedTenantsSql(role: string, strategy: string): string {
 -- as the superuser, with the slug that names its ${strategy} (${strategy === "schema" ? "tenant_{slug}" : "stratum_tenant_{slug}"}).
 -- The app looks the slug up here by the tenant ID of a verified token, so a
 -- tenant keeps its ${strategy} when its Stratum slug changes, and a tenant that
--- is not provisioned reaches none. The app role only reads it.
+-- is not provisioned reaches none. The app role only reads it, and only the row
+-- of the tenant that the lookup sets.
 CREATE TABLE ${PROVISIONED_TENANTS} (
   tenant_id uuid PRIMARY KEY,
   slug text NOT NULL UNIQUE,
@@ -131,7 +132,7 @@ CREATE TABLE ${PROVISIONED_TENANTS} (
 );
 REVOKE ALL ON ${PROVISIONED_TENANTS} FROM "${role}";
 GRANT SELECT ON ${PROVISIONED_TENANTS} TO "${role}";
-`;
+${tenantIsolationPolicySql(PROVISIONED_TENANTS)}`;
 }
 
 const POLICY_USING = "tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid";
@@ -195,12 +196,7 @@ ${rlsTables(preset.orm, dbName)}`;
   }
 
   return `-- Initialize ${projectName} database
--- Enable required extensions for Stratum multi-tenancy
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "ltree";
-
--- The ltree extension enables hierarchical tenant trees
--- uuid-ossp provides uuid_generate_v4() for tenant IDs
+-- Stratum needs no PostgreSQL extension.
 COMMENT ON DATABASE "${dbName}" IS 'Multi-tenant database for ${projectName}';
 ${postgresAppRoleSql(dbName, strategy)}${rlsBlock}`;
 }

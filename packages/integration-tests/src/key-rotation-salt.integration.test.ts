@@ -5,13 +5,11 @@ import { promisify } from "node:util";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Stratum } from "@stratum-hq/lib";
-import { getPool, closePool, runMigrations, cleanTestData, getAdminPool } from "./helpers/db.js";
+import { getPool, closePool, runMigrations, cleanTestData, getAdminPool, getAppPool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 const execFileAsync = promisify(execFile);
 const PACKAGE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DATABASE_URL =
-  process.env.DATABASE_URL || "postgresql://stratum_test:stratum_test@localhost:5433/stratum_test";
 
 // The salt this test process encrypts under: STRATUM_HKDF_SALT (hex) when set,
 // else the hex form of the non-production default salt in lib's crypto.ts.
@@ -40,17 +38,25 @@ async function resolveInNewProcess(env: Record<string, string>, tenantId: string
     import pg from "pg";
     import { Stratum } from "@stratum-hq/lib";
     const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+    const adminPool = new pg.Pool({ connectionString: process.env.DATABASE_ADMIN_URL });
     try {
-      const resolved = await new Stratum({ pool }).resolveConfig(process.argv[1]);
+      const resolved = await new Stratum({ pool, adminPool }).resolveConfig(process.argv[1]);
       process.stdout.write(JSON.stringify(resolved[process.argv[2]].value));
     } finally {
       await pool.end();
+      await adminPool.end();
     }
     process.exit(0);
   `;
   const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "-e", script, tenantId, key], {
     cwd: PACKAGE_DIR,
-    env: { PATH: process.env.PATH ?? "", NODE_ENV: "production", DATABASE_URL, ...env },
+    env: {
+      PATH: process.env.PATH ?? "",
+      NODE_ENV: "production",
+      DATABASE_URL: getAppPool().options.connectionString,
+      DATABASE_ADMIN_URL: getAdminPool().options.connectionString,
+      ...env,
+    },
   });
   return JSON.parse(stdout);
 }
@@ -67,7 +73,7 @@ describe("Key rotation to a new HKDF salt (integration)", () => {
     delete process.env.STRATUM_ENCRYPTION_KEY_PREVIOUS;
     delete process.env.STRATUM_HKDF_SALT_PREVIOUS;
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   });
 
   afterEach(async () => {

@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { migrate } from "@stratum-hq/lib";
 
 /**
  * Runs the built `stratum` CLI (packages/cli/dist) against a database that has
@@ -18,7 +18,6 @@ import pg from "pg";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.resolve(__dirname, "../../cli/dist/index.js");
-const MIGRATIONS_DIR = path.resolve(__dirname, "../../lib/src/migrations");
 
 const BASE_URL =
   process.env.DATABASE_URL ||
@@ -50,24 +49,6 @@ function generatedSql(out: string): string {
   return out.slice(start);
 }
 
-/**
- * Applies every lib migration in file order. The test role has BYPASSRLS, so
- * the 001 check that refuses such a role is removed, as helpers/db.ts does.
- */
-async function applyStratumMigrations(client: pg.Client): Promise<void> {
-  await client.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
-  await client.query(`CREATE EXTENSION IF NOT EXISTS ltree`);
-  await client.query(`CREATE TABLE _migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
-  const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort();
-  for (const file of files) {
-    const sql = fs
-      .readFileSync(path.join(MIGRATIONS_DIR, file), "utf8")
-      .replace(/DO \$\$ BEGIN[\s\S]*?END \$\$;/, "-- BYPASSRLS check skipped");
-    await client.query(sql);
-    await client.query(`INSERT INTO _migrations (name) VALUES ($1)`, [file]);
-  }
-}
-
 let admin: pg.Client;
 let scratch: pg.Client;
 
@@ -78,7 +59,12 @@ beforeAll(async () => {
   await admin.query(`CREATE DATABASE "${scratchDbName}"`);
   scratch = new pg.Client({ connectionString: scratchUrl });
   await scratch.connect();
-  await applyStratumMigrations(scratch);
+  const pool = new pg.Pool({ connectionString: scratchUrl, max: 1 });
+  try {
+    await migrate({ pool });
+  } finally {
+    await pool.end();
+  }
 });
 
 afterAll(async () => {
@@ -96,7 +82,7 @@ describe("CLI on a fully migrated Stratum database", () => {
 
     const { code, out } = runCli(["scan"]);
     expect(code).toBe(0);
-    expect(out).toContain("Found 0 tables in public schema.");
+    expect(out).toContain("Found 0 tables. Checked schemas: public.");
     for (const { tablename } of rows) {
       expect(out).not.toMatch(new RegExp(`[✓✗⚠] ${tablename}\\b`));
     }

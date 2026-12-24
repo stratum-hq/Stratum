@@ -1,15 +1,19 @@
 import type pg from "pg";
-import { inspectRoleModel } from "@stratum-hq/lib";
 import {
   connectDb,
   connectAdminDb,
+  findStratumSchema,
+  loginSchemaWarning,
   controlRoleFlag,
-  checkExtensions,
+  has1xSchema,
+  checkedSchemas,
+  SCHEMA_1X_MESSAGE,
   checkBypassRLS,
   checkStratumTables,
   scanTables,
 } from "../utils/db.js";
-import { roleModelChecks } from "../utils/role-model.js";
+import { setupChecks } from "./doctor.js";
+import { serverVersionFailure } from "../utils/server-version.js";
 import * as log from "../utils/log.js";
 
 /**
@@ -50,29 +54,14 @@ export async function health(flags: Record<string, string | boolean>): Promise<v
     // 2. PostgreSQL version
     const versionResult = await pool.query("SHOW server_version;");
     const version = versionResult.rows[0].server_version;
-    const major = parseInt(version.split(".")[0], 10);
-    if (major >= 16) {
+    const oldServer = serverVersionFailure(version);
+    if (oldServer) {
+      fail(oldServer);
+    } else {
       log.success(`PostgreSQL ${version}`);
-    } else if (major >= 14) {
-      log.warn(`PostgreSQL ${version} (16+ recommended)`);
-    } else {
-      fail(`PostgreSQL ${version} (14+ required)`);
     }
 
-    // 3. Extensions
-    const extensions = await checkExtensions(pool);
-    if (extensions.uuid_ossp) {
-      log.success("Extension: uuid-ossp");
-    } else {
-      fail("Extension: uuid-ossp (missing; run: CREATE EXTENSION \"uuid-ossp\")");
-    }
-    if (extensions.ltree) {
-      log.success("Extension: ltree");
-    } else {
-      fail("Extension: ltree (missing; run: CREATE EXTENSION ltree)");
-    }
-
-    // 4. BYPASSRLS check
+    // 3. BYPASSRLS check
     const hasBypass = await checkBypassRLS(pool);
     if (hasBypass) {
       fail("Current role has BYPASSRLS; this bypasses all RLS policies!");
@@ -81,32 +70,41 @@ export async function health(flags: Record<string, string | boolean>): Promise<v
       log.success("Current role does NOT have BYPASSRLS");
     }
 
-    // 5. Stratum tables
-    const hasStratumTables = await checkStratumTables(pool);
-    if (hasStratumTables) {
-      log.success("Stratum schema tables found (tenants, config_entries, permission_policies, api_keys)");
-
-      // 5b. Role model of migration 032 (opt-in hardening in 1.x)
-      log.heading("Role Model");
-      try {
-        const report = await inspectRoleModel({ appPool: pool, adminPool, controlRole });
-        for (const check of roleModelChecks(report)) {
-          const line = `${check.label}: ${check.summary}`;
-          if (check.status === "pass") log.success(line);
-          else if (check.status === "warn") log.warn(line);
-          else fail(line);
-          check.details?.forEach((d) => log.dim(`  ${d}`));
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        log.warn(`Could not check the role model: ${msg}`);
-      }
-    } else {
-      log.warn("Stratum schema not found. Run the control plane to auto-migrate, or apply 001_init.sql manually");
+    // The checks below read the 2.x schema.
+    if (await has1xSchema(pool)) {
+      log.fail(SCHEMA_1X_MESSAGE);
+      process.exit(1);
     }
 
-    // 6. User tables RLS scan
-    const tables = await scanTables(pool, controlRole);
+    // 4. Stratum tables
+    const stratumSchema = await findStratumSchema(pool, flags, adminPool);
+    const schemaWarning = adminPool ? await loginSchemaWarning(pool, adminPool) : null;
+    if (schemaWarning) log.warn(schemaWarning);
+    const schema = stratumSchema ?? "public";
+    const schemas = await checkedSchemas(pool, schema);
+    log.info(`Checked schemas: ${schemas.join(", ")}`);
+    if (await checkStratumTables(pool, schema)) {
+      log.success("Stratum schema tables found (tenants, config_entries, permission_policies, api_keys)");
+
+      // 4b. The checks that doctor also runs
+      log.heading("Isolation and Role Model");
+      const results = await setupChecks({ pool, adminPool, flags, controlRole, stratumSchema, schemas });
+      for (const check of results) {
+        const line = `${check.label}: ${check.summary}`;
+        if (check.status === "pass") log.success(line);
+        else if (check.status === "warn") log.warn(line);
+        else fail(line);
+        check.details?.forEach((d) => log.dim(`  ${d}`));
+      }
+      if (!adminPool) {
+        log.warn("No admin login: set DATABASE_ADMIN_URL or pass --admin-database-url to check it too");
+      }
+    } else {
+      log.warn("Stratum schema not found. Run the control plane to auto-migrate, or call migrate() of @stratum-hq/lib");
+    }
+
+    // 5. User tables RLS scan
+    const tables = await scanTables(pool, controlRole, undefined, schema, schemas);
     if (tables.length > 0) {
       log.heading("Table RLS Status");
       const header = ["Table", "tenant_id", "RLS", "FORCE", "Policy"];
@@ -132,7 +130,7 @@ export async function health(flags: Record<string, string | boolean>): Promise<v
         log.info(`${unmigrated.length} table(s) need migration. Run: stratum migrate <table>`);
       }
     } else {
-      log.info("No user tables found in public schema");
+      log.info("No user tables found in the checked schemas");
     }
 
     console.log();

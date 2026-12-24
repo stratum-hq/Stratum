@@ -1,7 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { Stratum } from "@stratum-hq/lib";
 import type { AuditContext } from "@stratum-hq/core";
 import {
@@ -10,6 +7,7 @@ import {
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
 } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
@@ -27,7 +25,7 @@ describe("config audit redaction + archived-ancestor locks (integration)", () =>
   beforeAll(async () => {
     process.env.STRATUM_ENCRYPTION_KEY = "test-encryption-key-32chars-long!";
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   });
 
   afterEach(async () => {
@@ -68,36 +66,6 @@ describe("config audit redaction + archived-ancestor locks (integration)", () =>
       [t.id],
     );
     expect(rows.rows[0].after_state).toMatchObject({ value: 42 });
-  });
-
-  it("migration 025 redacts sensitive config values already stored in audit_logs", async () => {
-    const t = await stratum.createTenant({ name: "T", slug: uniqueSlug("cfmig") });
-    const marker = "legacy-plaintext-marker-91c2";
-    await getPool().query(
-      `INSERT INTO audit_logs (actor_id, actor_type, action, resource_type, resource_id, tenant_id, after_state)
-       VALUES ('a', 'system', 'config.updated', 'config', 'k1', $1, $2),
-              ('a', 'system', 'config.updated', 'config', 'k2', $1, $3)`,
-      [
-        t.id,
-        JSON.stringify({ value: marker, sensitive: true, locked: false }),
-        JSON.stringify({ value: "plain-ok", sensitive: false }),
-      ],
-    );
-
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    const sql = fs.readFileSync(
-      path.resolve(here, "../../lib/src/migrations/025_redact_sensitive_config_audit.sql"),
-      "utf-8",
-    );
-    await getPool().query(sql);
-
-    const rows = await getPool().query<{ resource_id: string; after_state: Record<string, unknown> }>(
-      `SELECT resource_id, after_state FROM audit_logs WHERE tenant_id = $1 ORDER BY resource_id`,
-      [t.id],
-    );
-    const byKey = Object.fromEntries(rows.rows.map((r) => [r.resource_id, r.after_state]));
-    expect(byKey.k1).toEqual({ value: "[REDACTED]", sensitive: true, locked: false });
-    expect(byKey.k2).toEqual({ value: "plain-ok", sensitive: false });
   });
 
   async function treeWithArchivedLocker() {

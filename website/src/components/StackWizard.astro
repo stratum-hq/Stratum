@@ -360,7 +360,7 @@
     // package.json deps
     const deps = [];
     if (framework !== 'none') deps.push(framework === 'nextjs' ? 'next' : framework);
-    if (orm === 'prisma') deps.push('@prisma/client');
+    if (orm === 'prisma') deps.push('@prisma/client', '@prisma/adapter-pg');
     else if (orm === 'drizzle') deps.push('drizzle-orm');
     else if (orm === 'mongoose') deps.push('mongoose');
     else if (orm === 'sequelize') deps.push('sequelize');
@@ -373,18 +373,19 @@
     if (db === 'postgres') {
       lines.push('  docker-compose.yml    # postgres:16-alpine');
       if (strategy === 'rls') {
-        lines.push('  init.sql              # uuid-ossp, ltree, RLS policies');
+        lines.push('  init.sql              # roles and RLS policies');
       } else if (strategy === 'schema') {
-        lines.push('  init.sql              # uuid-ossp, ltree, schema setup');
+        lines.push('  init.sql              # schema setup');
       }
     } else if (db === 'mongodb') {
-      lines.push('  docker-compose.yml    # mongo:7');
+      lines.push('  docker-compose.yml    # mongo:8');
     } else if (db === 'mysql') {
       lines.push('  docker-compose.yml    # mysql:8');
     }
 
     // ORM config
     if (orm === 'prisma') {
+      lines.push('  prisma.config.ts      # Connection URL of the Prisma CLI');
       if (strategy === 'rls') {
         lines.push('  prisma/schema.prisma  # Example tenant-scoped model');
         lines.push('  prisma/rls.sql        # Its RLS policy');

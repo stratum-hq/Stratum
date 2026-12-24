@@ -14,7 +14,7 @@ npx @stratum-hq/create my-app
 This creates a `my-app/` directory with:
 
 - `package.json` with `@stratum-hq/lib`, `pg`, `jose`, and your chosen framework
-- `docker-compose.yml` with PostgreSQL 16 and pre-loaded extensions (ltree, uuid-ossp)
+- `docker-compose.yml` with PostgreSQL 16
 - `.env.example` with `DATABASE_URL` and other defaults
 - A starter server file with tenant middleware that takes the tenant from a verified JWT
 - `README.md` with getting-started instructions
@@ -57,7 +57,7 @@ Generates a Fastify server in `src/index.ts` with an `onRequest` hook that resol
 npx @stratum-hq/create my-app --template nextjs
 ```
 
-Generates a Next.js 16 project with a proxy in `src/proxy.ts` that resolves the tenant from a verified JWT. Next.js 16 runs the proxy on the Node.js runtime, and needs Node.js 20.9 or later.
+Generates a Next.js 16 project with a proxy in `src/proxy.ts` that resolves the tenant from a verified JWT. Next.js 16 runs the proxy on the Node.js runtime, and needs Node.js 22.12 or later.
 
 ## Presets
 
@@ -83,7 +83,7 @@ Every combination in the table works with every framework: `express`, `fastify`,
 
 A preset generates the ORM setup with Stratum's adapter for that database, a Docker Compose file for the database, and the framework's server with the same verified-JWT tenant resolution as the templates. The Drizzle presets write their table definitions to `src/schema.ts`, which `drizzle.config.ts` points at.
 
-The Prisma presets use Prisma 7, which needs Node.js 20.19, 22.12, or 24 and later:
+The Prisma presets use Prisma 7, which needs Node.js 22.12 or a later 22 release, or Node.js 24 or later:
 
 - `prisma/schema.prisma` uses the `prisma-client` generator. `npx prisma generate` writes the client to `src/generated/prisma`, and the app imports it from there.
 - `prisma.config.ts` holds the connection URL, which it reads from `DATABASE_URL`. The Prisma CLI does not read `.env`. The generated `db:push` and `tenant:provision` scripts set `DATABASE_URL` to the superuser in `DATABASE_SUPERUSER_URL` before they run `prisma db push`.
@@ -95,8 +95,8 @@ An invalid preset, or a combination the table does not allow, exits with an erro
 
 ### Tenant isolation on PostgreSQL
 
-- **rls**: all tenants share the tables. Every tenant-scoped table has a `tenant_id` column and a `tenant_isolation` row-level security policy, and the generated helper sets `app.current_tenant_id` for each tenant query. A table without a policy is not filtered by tenant. The preset creates an example table, `notes`, with its policy: in `init.sql` (pg, Knex, Sequelize), in `src/schema.ts` and `sql/rls.sql` (Drizzle), or in `prisma/rls.sql` (Prisma). With Drizzle and Prisma, `npm run db:push` creates the tables and then applies the SQL file. The Drizzle tables and the Prisma models are in their own schema, `app`, so `drizzle-kit push` and `prisma db push` never drop or alter Stratum's tables in `public`.
-- **schema** and **database**: each tenant's tables are in its own schema, `tenant_{slug}`, or its own database, `stratum_tenant_{slug}`, and the generated helper sends each query there with the `@stratum-hq/db-adapters` adapter for the strategy: `SchemaPrismaAdapter`, `SchemaRawAdapter`, `DatabasePrismaAdapter`, or `DatabaseRawAdapter`. These presets use no row-level security. Create each tenant with Stratum, then run `npm run tenant:provision -- <tenant-id> [slug]`, which creates the tenant's schema or database and its tables and records the tenant in `provisioned_tenants`, a table the app role can only read. The helper takes the tenant ID from the verified token and looks up the slug recorded for it there, and refuses a tenant that is not provisioned; it never takes the slug from the hostname or a header. The database presets give the pool manager `DATABASE_URL`, so its settings, such as `sslmode`, apply to every tenant database. Drizzle, Sequelize, and Knex have no schema or database adapter, so the generator offers them only with `rls`.
+- **rls**: all tenants share the tables. Every tenant-scoped table has a `tenant_id` column and a `tenant_isolation` row-level security policy, and the generated helper sets `app.current_tenant_id` for each tenant query. A table without a policy is not filtered by tenant. The preset creates an example table, `notes`, with its policy: in `init.sql` (pg, Knex, Sequelize), in `src/schema.ts` and `sql/rls.sql` (Drizzle), or in `prisma/rls.sql` (Prisma). With Drizzle and Prisma, `npm run db:push` creates the tables and then applies the SQL file. The Drizzle tables and the Prisma models are in their own schema, `app`, so a push never drops or alters Stratum's tables in `public`. `npm run stratum:migrate` creates Stratum's tables with Stratum's own login, `npm run tenant:create -- <slug>` creates a tenant, and `npm run stratum:doctor` checks the setup.
+- **schema** and **database**: each tenant's tables are in its own schema, `tenant_{slug}`, or its own database, `stratum_tenant_{slug}`, and the generated helper sends each query there with the `@stratum-hq/db-adapters` adapter for the strategy: `SchemaPrismaAdapter`, `SchemaRawAdapter`, `DatabasePrismaAdapter`, or `DatabaseRawAdapter`. The tenant tables of these presets use no row-level security. Create each tenant with Stratum (`npm run tenant:create -- <slug>`), then run `npm run tenant:provision -- <tenant-id> [slug]`, which creates the tenant's schema or database and its tables and records the tenant in `provisioned_tenants`, a table the app role can only read. That table has row-level security, so the app role sees only the row of the tenant that the lookup sets. The helper takes the tenant ID from the verified token and looks up the slug recorded for it there, and refuses a tenant that is not provisioned; it never takes the slug from the hostname or a header. The database presets give the pool manager `DATABASE_URL`, so its settings, such as `sslmode`, apply to every tenant database. Drizzle, Sequelize, and Knex have no schema or database adapter, so the generator offers them only with `rls`.
 - The name of a tenant's schema or database is fixed when the tenant is provisioned and does not follow a later change of its Stratum slug. Provisioning refuses a slug that names a provisioned schema or database, also when another tenant now has that slug in Stratum; pass another slug for the new tenant. A failed run removes what it created, so it can run again.
 
 Tables are created by the superuser in `DATABASE_SUPERUSER_URL`, never by the app role in `DATABASE_URL`, and Stratum's own tables by Stratum's login in `STRATUM_ADMIN_DATABASE_URL`.
@@ -144,8 +144,8 @@ Generated servers (the Express and Fastify templates, and the Express, Fastify, 
 ```
 my-app/
   package.json          # Dependencies + scripts
-  docker-compose.yml    # PostgreSQL 16 with extensions
-  init.sql              # CREATE EXTENSION uuid-ossp, ltree
+  docker-compose.yml    # PostgreSQL 16
+  init.sql              # Database setup
   .env.example          # DATABASE_URL, JWT_SECRET
   .gitignore            # Ignores node_modules, .env and .env.*, build output and logs; keeps .env.example
   tsconfig.json         # Compiles src/ to dist/ (express and fastify)

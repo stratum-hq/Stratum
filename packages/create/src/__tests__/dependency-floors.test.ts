@@ -47,6 +47,7 @@ interface Pkg {
   dependencies: Record<string, string>;
   devDependencies: Record<string, string>;
   overrides?: Record<string, Record<string, string>>;
+  engines: { node: string };
 }
 
 function allPresets(): StackPreset[] {
@@ -99,6 +100,24 @@ describe("generated dependency ranges", () => {
     }
     // Every floor is exercised by at least one generated project.
     expect([...checked].sort()).toEqual(Object.keys(SAFE_FLOORS).sort());
+  });
+});
+
+describe("the Node.js version of a generated project", () => {
+  it("is 22.12 or later, with the types of Node.js 22, for every preset and template", () => {
+    const pkgs: Array<[string, Pkg]> = [
+      ...allPresets().map((p): [string, Pkg] => [
+        `${p.database}-${p.orm}-${p.framework}`,
+        JSON.parse(generatePresetPackageJson("app", p)),
+      ]),
+      ...templatePkgs,
+    ];
+    for (const [label, pkg] of pkgs) {
+      // Prisma 7 does not support Node.js 23.
+      const range = "prisma" in pkg.devDependencies ? "^22.12.0 || >=24.0.0" : ">=22.12.0";
+      expect(pkg.engines.node, label).toBe(range);
+      expect(pkg.devDependencies["@types/node"], label).toBe("^22.12.0");
+    }
   });
 });
 

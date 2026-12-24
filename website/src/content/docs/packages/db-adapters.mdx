@@ -1,11 +1,11 @@
 ---
 title: "@stratum-hq/db-adapters"
-description: PostgreSQL adapters for tenant-scoped query isolation using Row-Level Security. Supports raw pg, Prisma, and Sequelize.
+description: PostgreSQL adapters for tenant-scoped query isolation using Row-Level Security. Supports raw pg, Prisma, and Drizzle.
 ---
 
 import { Aside } from "@astrojs/starlight/components";
 
-`@stratum-hq/db-adapters` provides PostgreSQL adapters that automatically scope queries to the current tenant using Row-Level Security. It supports raw `pg`, Prisma, and Sequelize, plus helpers for enabling RLS on your tables.
+`@stratum-hq/db-adapters` provides PostgreSQL adapters that automatically scope queries to the current tenant using Row-Level Security. It supports raw `pg`, Prisma, and Drizzle, plus helpers for enabling RLS on your tables.
 
 ## Installation
 
@@ -49,13 +49,21 @@ For a full tutorial with Docker setup, RLS policies, and Express integration, se
 
 For applications using Prisma ORM:
 
+```bash
+npm install @prisma/client@7 @prisma/adapter-pg@7
+npm install -D prisma@7
+```
+
 ```typescript
-import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { prismaWithTenant } from "@stratum-hq/db-adapters";
 import { getTenantContext } from "@stratum-hq/sdk";
+import { PrismaClient } from "./generated/prisma/client";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+});
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 const tenantPrisma = prismaWithTenant(
@@ -70,30 +78,13 @@ const orders = await tenantPrisma.order.findMany();
 
 ### Supported Prisma versions
 
-The Prisma helpers support Prisma 5, 6 and 7: `prismaWithTenant`, `PrismaAdapter`, `SchemaPrismaAdapter` and `DatabasePrismaAdapter`.
-
-Prisma 7 removed the `datasources` option of the `PrismaClient` constructor. A Prisma 7 client connects through a driver adapter, such as `PrismaPg` from `@prisma/adapter-pg`. `prismaWithTenant` takes the client that you make, so it needs no change.
+The Prisma helpers support Prisma 7 only: `prismaWithTenant`, `PrismaAdapter`, `SchemaPrismaAdapter` and `DatabasePrismaAdapter`. A client without `$extends` gets an error before any query. From Prisma 5 or 6, [upgrade to Prisma 7](/guides/v2-migration/#prisma) first. For Prisma 8, use the [recipe](/guides/prisma-rls/#prisma-8).
 
 ### Schema-per-tenant and database-per-tenant
 
 `SchemaPrismaAdapter` gives each tenant a Prisma client bound to the tenant schema, `tenant_<slug>`. `DatabasePrismaAdapter` gives each tenant a Prisma client bound to the tenant database, `stratum_tenant_<slug>`. Both cache up to 50 clients and disconnect the least recently used client.
 
-With Prisma 5 and 6, give the `PrismaClient` class and the datasource URL. The adapters set the tenant schema or database in the URL:
-
-```typescript
-import { PrismaClient } from "@prisma/client";
-import { DatabasePoolManager, DatabasePrismaAdapter, SchemaPrismaAdapter } from "@stratum-hq/db-adapters";
-
-const poolManager = new DatabasePoolManager({
-  baseConnectionConfig: { connectionString: process.env.DATABASE_URL },
-});
-const schemas = new SchemaPrismaAdapter(PrismaClient, process.env.DATABASE_URL!);
-const databases = new DatabasePrismaAdapter(poolManager, PrismaClient, process.env.DATABASE_URL!);
-
-const orders = await schemas.getClient("acme").order.findMany();
-```
-
-Prisma 7 ignores a `schema` parameter in the connection URL, so a URL alone cannot route a tenant to its schema. With Prisma 7, also give the driver adapter class. The adapters make each tenant client with `new PrismaClient({ adapter: new PrismaPg({ connectionString }, { schema }) })`:
+Give the `PrismaClient` class and the driver adapter class. Prisma 7 ignores a `schema` parameter in the connection URL, so a URL alone cannot route a tenant to its schema. The adapters make each tenant client with `new PrismaClient({ adapter: new PrismaPg({ connectionString }, { schema }) })`:
 
 ```typescript
 import { PrismaClient } from "./generated/prisma/client";
@@ -114,15 +105,11 @@ const databases = new DatabasePrismaAdapter(poolManager, PrismaClient, process.e
 const orders = await schemas.getClient("acme").order.findMany();
 ```
 
-`SchemaPrismaAdapter` gives the driver adapter the tenant schema. `DatabasePrismaAdapter` gives it the tenant database URL, and the `schema` parameter of your URL when the URL has one. A driver adapter class needs the constructor `new (config, { schema })` of `PrismaPg`. If you give a Prisma 7 client without `driverAdapter`, `getClient` throws an error that names the `driverAdapter` option, and makes no client.
+`SchemaPrismaAdapter` gives the driver adapter the tenant schema. `DatabasePrismaAdapter` gives it the tenant database URL, and the `schema` parameter of your URL when the URL has one. A driver adapter class needs the constructor `new (config, { schema })` of `PrismaPg`. Without the `driverAdapter` option, the constructor throws an error that names the option.
 
 #### Raw SQL
 
-Prisma adds the schema name to the tables of model queries, not to the names in raw SQL, triggers or functions.
-
-With the datasource URL (Prisma 5 and 6), Prisma sets the schema of the URL for its connections. Raw SQL uses that schema on a direct connection, or through a pooler in session mode. Behind a pooler in [transaction mode](/guides/connection-poolers/), use `driverAdapter`, or name the schema in raw SQL.
-
-With `driverAdapter`, each statement of a tenant client of `SchemaPrismaAdapter` runs with `search_path` set to the tenant schema. `DatabasePrismaAdapter` does the same with the schema of the `schema` parameter, when your URL has one.
+Prisma adds the schema name to the tables of model queries, not to the names in raw SQL, triggers or functions. So each statement of a tenant client of `SchemaPrismaAdapter` runs with `search_path` set to the tenant schema. `DatabasePrismaAdapter` does the same with the schema of the `schema` parameter, when your URL has one.
 
 ```typescript
 const schemas = new SchemaPrismaAdapter(PrismaClient, process.env.DATABASE_URL!, {
@@ -134,8 +121,6 @@ const prisma = schemas.getClient("acme");
 const rows = await prisma.$queryRaw`SELECT * FROM orders`;
 ```
 
-The rest of this section is about the `driverAdapter` form:
-
 - By default the path holds that schema only. Name the schema of each other object, such as `public.my_function()`. A function in another schema whose body uses names without a schema resolves them on this path.
 - A model query is concerned too when it needs an operator or a type function of an extension in another schema. With a `@db.Citext` column and `citext` in `public`, the comparison is then case-sensitive, and PostgreSQL gives no error. Set `extraSearchPath: ["public"]`.
 - `extraSearchPath` names the schemas to search after the tenant schema, as the option of `SchemaRawAdapter` does. A table that is missing from the tenant schema resolves there, so list only schemas that hold no tenant data. `DatabasePrismaAdapter` ignores the option when your URL has no `schema` parameter, because it then sets no path.
@@ -146,7 +131,6 @@ The rest of this section is about the `driverAdapter` form:
 - A statement that PostgreSQL does not run in a transaction, such as `VACUUM`, or a `CALL` or `DO` block that contains `COMMIT` or `ROLLBACK`, fails. Run it with `pg`.
 - A statement runs with the client that made it, also inside `$transaction` of the client of another tenant.
 - A connection of a Prisma transaction goes back to its pool only after a `COMMIT` or `ROLLBACK` that succeeds.
-- With Prisma 6, use `@prisma/adapter-pg` 6.6.0 or later.
 - A driver adapter class of your own needs `connect()`, which returns `queryRaw`, `executeRaw` and `startTransaction`. Without them, the first statement fails.
 
 ## RLS management
@@ -277,62 +261,9 @@ const tenantDb = drizzleWithTenant(
 const result = await tenantDb.execute(db.select().from(orders));
 ```
 
-## Sequelize adapter
+## Sequelize
 
-`SequelizeAdapter` and `sequelizeWithTenantScope` are deprecated, and 2.0 removes them. Each emits a [deprecation warning](/guides/deprecations/). In new code, use a Sequelize transaction that first calls `set_config('app.current_tenant_id', ..., true)`, as `@stratum-hq/create` generates it.
-
-For applications that use the adapter in 1.x:
-
-```typescript
-import { Pool } from "pg";
-import { SequelizeAdapter, sequelizeWithTenantScope } from "@stratum-hq/db-adapters";
-import { getTenantContext } from "@stratum-hq/sdk";
-
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-
-// Option 1: Convenience function, wraps every query in a tenant-scoped transaction
-const tenantSequelize = sequelizeWithTenantScope(
-  sequelize,
-  () => getTenantContext().tenant_id,
-  pool,
-);
-
-const orders = await tenantSequelize.query("SELECT * FROM orders");
-
-// Option 2: Manual adapter usage
-const adapter = new SequelizeAdapter(pool);
-const result = await adapter.executeWithTenantContext("tenant-id", async (client) => {
-  return client.query("SELECT * FROM orders");
-});
-```
-
-### How it works
-
-The wrapper scopes `query()` only. It wraps every `query()` call without a transaction of yours in a Sequelize transaction that:
-
-1. Calls `sequelize.transaction()`
-2. Sets `app.current_tenant_id` via parameterized `set_config()` inside the transaction
-3. Executes your query on the same connection (guaranteed by the transaction)
-4. Commits the transaction
-
-This ensures the `set_config` and your query always execute on the same database connection, preventing tenant context leaks in connection-pooled environments.
-
-To run several queries in one transaction, pass it as `options.transaction`. The wrapper then sets the tenant on your transaction and runs the query on it, so a rollback also removes the query's writes. The tenant stays set until the transaction ends.
-
-```typescript
-await sequelize.transaction(async (transaction) => {
-  await tenantSequelize.query("UPDATE orders SET status = 'paid' WHERE id = 1", { transaction });
-  await tenantSequelize.query("INSERT INTO payments (order_id) VALUES (1)", { transaction });
-});
-```
-
-Nothing else is scoped. Model methods such as `Order.findAll()` run on your original Sequelize instance, and the wrapper's `transaction()` and `addHook()` pass straight through to it, so none of them set the tenant. Run tenant queries through the wrapper's `query()`, or set the tenant yourself inside the transaction. When the tenant function returns an empty string, `query()` throws instead of running the query.
-
-<Aside type="note">
-  The Sequelize adapter uses a `SequelizeLike` structural interface, it does not
-  import from `sequelize` directly. Install `sequelize` as a peer dependency in
-  your project.
-</Aside>
+This package has no Sequelize adapter. For Sequelize, use the [transaction pattern](/guides/v2-migration/#replace-the-sequelize-adapter): a transaction sets the tenant, and you pass the transaction to each query and each model method.
 
 ## PGlite adapter
 
@@ -348,19 +279,23 @@ npm install @electric-sql/pglite
 ```
 
 ```typescript
-import { Stratum } from "@stratum-hq/lib";
+import { Stratum, bootstrapRolesSql } from "@stratum-hq/lib";
 import { withTenantContext } from "@stratum-hq/db-adapters";
 import { createPglitePool, createRestrictedPool } from "@stratum-hq/db-adapters/pglite";
 
 // In-memory database. Pass PGlite options, such as { dataDir: "idb://my-db" }, to keep data.
-const pool = await createPglitePool();
-const stratum = new Stratum({ pool, autoMigrate: true });
+const adminPool = await createPglitePool();
+// Row-level security applies only to a role that is not a superuser.
+const appPool = await createRestrictedPool(adminPool);
+
+// The library runs on the superuser pool, and appPool is the application login.
+const stratum = new Stratum({ adminPool, pool: appPool, autoMigrate: true });
 await stratum.initialize();
 
-const acme = await stratum.createTenant({ name: "Acme", slug: "acme" });
+// Limit the application role to reading the Stratum tables, as in production.
+await adminPool.query(bootstrapRolesSql({ appRole: "stratum_app" }));
 
-// Row-level security applies only to a role that is not a superuser.
-const appPool = await createRestrictedPool(pool);
+const acme = await stratum.createTenant({ name: "Acme", slug: "acme" });
 await withTenantContext(appPool, acme.id, (client) =>
   client.query("SELECT * FROM config_entries"),
 );
@@ -368,7 +303,7 @@ await withTenantContext(appPool, acme.id, (client) =>
 
 | Function | Result |
 |----------|--------|
-| `createPglitePool(source?)` | A `pg.Pool`-compatible object over one PGlite instance. `source` is a PGlite instance or PGlite options. When you pass options, the pool creates the instance, loads the `ltree` and `uuid_ossp` extensions, and closes the instance on `end()`. When you pass an instance, you load the extensions and you close it. `pool.pglite` is the instance. |
+| `createPglitePool(source?)` | A `pg.Pool`-compatible object over one PGlite instance. `source` is a PGlite instance or PGlite options. When you pass options, the pool creates the instance and closes it on `end()`. The pool loads no extension; pass `extensions` for the ones your own SQL needs. When you pass an instance, you close it. A data directory that 1.x made needs extensions: see [Upgrade to 2.0](/guides/v2-migration/#pglite). `pool.pglite` is the instance. |
 | `createRestrictedPool(pool, { role? })` | A pool that runs every query as the role `stratum_app` (or the name you give). The function creates the role with `NOSUPERUSER NOBYPASSRLS`. It grants read and write access to every table and sequence in the `public` schema. Default privileges extend the grants to tables that the superuser creates later. The restricted role is a test and demo convenience, not a security boundary: any query can leave it with `RESET ROLE`. |
 
 ### Limits
@@ -385,7 +320,7 @@ await withTenantContext(appPool, acme.id, (client) =>
 - **Only part of `pg.Pool`.** The pool supports `query`, `connect`, `end` and
   `on`. Callbacks, cursors, `totalCount` and the other pool counters do not
   exist.
-- PGlite `^0.4.2` is the supported version.
+- PGlite `^0.6.0` is the supported version. A data directory that PGlite 0.4 made does not open in 0.6: see [Upgrade to 2.0](/guides/v2-migration/#pglite).
 
 <Aside type="caution">
   If you hold a client from `connect()` and call `pool.query()`, the call waits

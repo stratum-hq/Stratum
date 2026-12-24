@@ -16,6 +16,10 @@ Most of the surface is unchanged. The breaking changes are concentrated in
 authorization (API-key scopes), a set of pre-1.0 export renames, and one batch return
 shape. Everything else is additive.
 
+<Aside type="caution" title="This page is about 1.0">
+It describes the upgrade from 0.x to 1.0. 2.0 changes some of it: `new Stratum()` needs `adminPool`, `withRlsBypass` does not exist, and API keys with a SHA-256 hash do not authenticate by default. See [Upgrade to 2.0](/guides/v2-migration/).
+</Aside>
+
 <Aside type="caution" title="Do these first">
 1. Set `STRATUM_HKDF_SALT`, `STRATUM_ENCRYPTION_KEY` and a real JWT secret. Every environment other than `development` and `test` hard-fails without them.
 2. Set `STRATUM_API_KEY_HMAC_SECRET` to move API-key hashing from SHA-256 to HMAC-SHA256. Existing keys upgrade transparently on next use; without the secret you stay on SHA-256. Not breaking, but do it.
@@ -85,8 +89,8 @@ Behavior is identical; update imports:
 | `withDrizzleTenantScope` | `drizzleWithTenantScope` |
 | `enableRLSMigration` | `enableRLSForMigration` (distinct from the runtime `enableRLS`) |
 
-Release 1.11 deprecates `sequelizeWithTenantScope` and `drizzleWithTenantScope`. See
-[Deprecation warnings before 2.0](/guides/deprecations/) for their replacements.
+Release 1.11 deprecates `sequelizeWithTenantScope` and `drizzleWithTenantScope`, and 2.0
+removes them. See [Removed names](/guides/v2-migration/#removed-names) for their replacements.
 
 ### 7. `@stratum-hq/sdk` no longer exports `tenantStorage` (#219)
 

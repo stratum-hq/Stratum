@@ -8,10 +8,7 @@ export {
   createSchemaTenantPool,
 } from "./adapters/schema-raw.js";
 export type { SchemaAdapterOptions, SchemaTenantPool } from "./adapters/schema-raw.js";
-export {
-  SchemaPrismaAdapter,
-  withSchemaTenant,
-} from "./adapters/schema-prisma.js";
+export { SchemaPrismaAdapter } from "./adapters/schema-prisma.js";
 export type {
   PrismaDriverAdapterClass,
   PrismaDriverAdapterOptions,
@@ -27,7 +24,6 @@ export {
 export type { CreatePolicyOptions } from "./rls/manager.js";
 export {
   tablePolicyIssues,
-  tablePolicyWarnings,
   permissivePolicyIssue,
   isControlPlanePolicy,
   DEFAULT_CONTROL_ROLE,
@@ -38,7 +34,6 @@ export {
   setTenantContext,
   resetTenantContext,
   withTenantContext,
-  withRlsBypass,
   getCurrentTenantId,
 } from "./rls/session.js";
 export type { TenantScope, TenantContextOptions } from "./rls/session.js";
@@ -78,10 +73,8 @@ export type { DatabasePoolManagerOptions } from "./database/pool-manager.js";
 
 export { DatabaseRawAdapter } from "./adapters/database-raw.js";
 export { DatabasePrismaAdapter } from "./adapters/database-prisma.js";
-export { SequelizeAdapter, withTenantScope as sequelizeWithTenantScope } from "./adapters/sequelize.js";
 export {
   DrizzleAdapter,
   withTenant as drizzleWithTenant,
-  withTenantScope as drizzleWithTenantScope,
 } from "./adapters/drizzle.js";
 export type { DrizzleLike } from "./adapters/drizzle.js";

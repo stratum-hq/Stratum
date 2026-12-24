@@ -7,6 +7,7 @@ import {
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
 } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
@@ -20,7 +21,7 @@ describe("tenant hierarchy + constraints (integration)", () => {
 
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   });
 
   afterEach(async () => {
@@ -143,13 +144,13 @@ describe("tenant hierarchy + constraints (integration)", () => {
       parent_id: parent.id,
     });
 
-    await expect(stratum.deleteTenant(parent.id)).rejects.toThrow(
+    await expect(stratum.archiveTenant(parent.id)).rejects.toThrow(
       TenantHasChildrenError,
     );
 
     // Archive the child (soft delete), then the parent has no active children.
-    await stratum.deleteTenant(child.id);
-    await expect(stratum.deleteTenant(parent.id)).resolves.toBeUndefined();
+    await stratum.archiveTenant(child.id);
+    await expect(stratum.archiveTenant(parent.id)).resolves.toMatchObject({ status: "archived" });
 
     // Both are archived, not hard-deleted.
     const rows = await getPool().query<{ status: string }>(

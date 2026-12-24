@@ -46,9 +46,6 @@ export default defineConfig({
     resolve: {
       // The PGlite adapter lives in packages/, so its import of PGlite would
       // otherwise resolve from the repository root instead of this site.
-      // package.json pins PGlite 0.4.2: later 0.4.x releases read
-      // process.exitCode behind a globalThis.process?.env check, and the
-      // Vite client build replaces that check with {}, so they fail in a browser.
       dedupe: ["@electric-sql/pglite"],
     },
     // PGlite loads its WebAssembly relative to its own module, which breaks
@@ -76,6 +73,8 @@ export default defineConfig({
         ThemeSelect: "./src/components/ThemeSelect.astro",
         // Adds the marketing site links to the header, ahead of GitHub.
         SocialIcons: "./src/components/SocialIcons.astro",
+        // The notice on each page that 2.0 is a release candidate.
+        Banner: "./src/components/Banner.astro",
         // The splash title screen and the bedrock band under every page.
         Hero: "./src/components/Hero.astro",
         Footer: "./src/components/Footer.astro",

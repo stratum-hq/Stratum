@@ -145,6 +145,57 @@ describe("init", () => {
     expect(exists("use-tenant.ts")).toBe(true);
   });
 
+  it("generates a Prisma 7 client and names version 7 in each install command", async () => {
+    fs.writeFileSync(
+      path.join(detectDir, "package.json"),
+      JSON.stringify({ dependencies: { express: "*", "@prisma/client": "*" } }),
+      "utf8",
+    );
+    (select as Mock).mockResolvedValueOnce(0); // integration: lib
+    (confirm as Mock).mockResolvedValue(true);
+
+    await init({ out: outDir });
+
+    expect(read("stratum-prisma.ts")).toContain("new PrismaClient({ adapter: new PrismaPg(");
+    expect(output()).toContain("@prisma/client@7 @prisma/adapter-pg@7");
+    expect(output()).toContain("npm install -D prisma@7");
+  });
+
+  /** Runs init on a project with these dependencies, with the direct library. */
+  async function initOn(dependencies: Record<string, string>): Promise<void> {
+    fs.writeFileSync(path.join(detectDir, "package.json"), JSON.stringify({ dependencies }));
+    (select as Mock).mockResolvedValueOnce(0); // integration: lib
+    (confirm as Mock).mockResolvedValue(true);
+    await init({ out: outDir });
+  }
+
+  it("imports the Prisma client without .js in a Next.js project", async () => {
+    await initOn({ next: "^16.0.0", "@prisma/client": "^7.0.0" });
+    expect(read("stratum-prisma.ts")).toContain('from "./generated/prisma/client";');
+  });
+
+  it("imports the Prisma client with .js in an Express project", async () => {
+    await initOn({ express: "*", "@prisma/client": "^7.0.0" });
+    expect(read("stratum-prisma.ts")).toContain('from "./generated/prisma/client.js";');
+  });
+
+  it.each([
+    ["^5.22.0", "https://docs.stratum-hq.org/guides/v2-migration/#prisma"],
+    ["~6.1.0", "https://docs.stratum-hq.org/guides/v2-migration/#prisma"],
+    ["8.0.0", "https://docs.stratum-hq.org/guides/prisma-rls/#prisma-8"],
+  ])("links a page and names no Prisma package for Prisma %s", async (range, link) => {
+    await initOn({ express: "*", "@prisma/client": range });
+    expect(output()).toContain(link);
+    expect(output()).not.toContain("prisma@7");
+    expect(output()).not.toContain("@prisma/");
+    expect(output()).toContain("@stratum-hq/db-adapters");
+  });
+
+  it("reads the Prisma major version of the prisma package too", async () => {
+    await initOn({ express: "*", prisma: ">=6.0.0 <7" });
+    expect(output()).toContain("https://docs.stratum-hq.org/guides/v2-migration/#prisma");
+  });
+
   it("writes nothing when the user declines the final confirmation", async () => {
     (select as Mock)
       .mockResolvedValueOnce(0)

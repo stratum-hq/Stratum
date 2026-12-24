@@ -691,22 +691,6 @@ describe("StratumClient", () => {
       expect(globalThis.fetch).toHaveBeenCalledTimes(3);
     });
 
-    it("deleteTenant invalidates the cache for that tenant", async () => {
-      const client = makeClient({ cache: { enabled: true } });
-      const ctx = makeResolvedTenantContext("t-delete");
-
-      (globalThis.fetch as ReturnType<typeof vi.fn>)
-        .mockResolvedValueOnce(mockFetchResponse(ctx))
-        .mockResolvedValueOnce(mockFetchResponse(undefined, 204))
-        .mockResolvedValueOnce(mockFetchResponse(ctx));
-
-      await client.resolveTenant("t-delete");
-      await client.deleteTenant("t-delete");
-      await client.resolveTenant("t-delete");
-
-      expect(globalThis.fetch).toHaveBeenCalledTimes(3);
-    });
-
     it("purgeTenant invalidates the cache for that tenant", async () => {
       const client = makeClient({ cache: { enabled: true } });
       const ctx = makeResolvedTenantContext("t-purge");
@@ -826,21 +810,16 @@ describe("StratumClient", () => {
       expect(globalThis.fetch).not.toHaveBeenCalled();
     });
 
-    it("deleteTenant sends the same archive request as archiveTenant", async () => {
+    it("archiveTenant sends DELETE for the tenant", async () => {
       const client = makeClient({ cache: { enabled: false } });
-      (globalThis.fetch as ReturnType<typeof vi.fn>)
-        .mockResolvedValueOnce(mockFetchResponse(undefined, 204))
-        .mockResolvedValueOnce(mockFetchResponse(undefined, 204));
+      (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(mockFetchResponse(undefined, 204));
 
       await client.archiveTenant("t-1");
-      await client.deleteTenant("t-1");
 
       const calls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock
         .calls as Array<[string, RequestInit]>;
       expect(calls[0][0]).toBe(`${CONTROL_PLANE_URL}/api/v1/tenants/t-1`);
       expect(calls[0][1].method).toBe("DELETE");
-      expect(calls[1][0]).toBe(calls[0][0]);
-      expect(calls[1][1].method).toBe(calls[0][1].method);
     });
   });
 

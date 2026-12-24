@@ -61,12 +61,6 @@ async function seed() {
   `,
     [keyHash, KEY_PREFIX],
   );
-  if (process.env.DATABASE_ADMIN_URL) {
-    // The demo's security_events table below, owned by the application
-    // login, has a foreign key to tenants, which needs REFERENCES on it.
-    const appRole = new URL(process.env.DATABASE_URL || "postgresql://stratum_app@localhost/stratum").username;
-    await bootstrapPool.query(`GRANT REFERENCES (id) ON tenants TO "${appRole.replace(/"/g, '""')}"`);
-  }
   await bootstrapPool.end();
 
   // 1. Create tenant hierarchy
@@ -173,8 +167,16 @@ async function seed() {
       process.env.DATABASE_URL ||
       "postgresql://stratum:stratum@localhost:5432/stratum",
   });
+  // The superuser creates the table and owns it. The default privileges of
+  // docker/init-db.sql let the application login read and write its rows.
+  const ownerPool = new Pool({
+    connectionString:
+      process.env.DATABASE_SUPERUSER_URL ||
+      process.env.DATABASE_URL ||
+      "postgresql://stratum:stratum@localhost:5432/stratum",
+  });
 
-  await pool.query(`
+  await ownerPool.query(`
     CREATE TABLE IF NOT EXISTS security_events (
       id SERIAL PRIMARY KEY,
       tenant_id UUID NOT NULL REFERENCES tenants(id),
@@ -186,15 +188,17 @@ async function seed() {
     )
   `);
 
-  await pool.query(`ALTER TABLE security_events ENABLE ROW LEVEL SECURITY`);
-  await pool.query(`ALTER TABLE security_events FORCE ROW LEVEL SECURITY`);
-  await pool.query(`
+  await ownerPool.query(`CREATE INDEX IF NOT EXISTS security_events_tenant_id_idx ON security_events (tenant_id)`);
+  await ownerPool.query(`ALTER TABLE security_events ENABLE ROW LEVEL SECURITY`);
+  await ownerPool.query(`ALTER TABLE security_events FORCE ROW LEVEL SECURITY`);
+  await ownerPool.query(`
     DO $$ BEGIN
       CREATE POLICY tenant_isolation ON security_events
         USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
     EXCEPTION WHEN duplicate_object THEN NULL;
     END $$
   `);
+  await ownerPool.end();
 
   // 5. Insert sample events
   console.log("Inserting sample security events...");

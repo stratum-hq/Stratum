@@ -1,7 +1,7 @@
 import { buildApp } from "./app.js";
 import { config } from "./config.js";
 import { migrate } from "./db/migrate.js";
-import { closePool } from "./db/connection.js";
+import { closePool, MissingAdminUrlError } from "./db/connection.js";
 
 async function main(): Promise<void> {
   // Run database migrations (migrate() reports its own progress)
@@ -32,6 +32,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error("Failed to start server:", err);
+  if (err instanceof MissingAdminUrlError) console.error(err.message);
+  else console.error("Failed to start server:", err);
   process.exit(1);
 });

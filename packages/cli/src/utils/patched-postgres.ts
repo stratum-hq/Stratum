@@ -5,7 +5,6 @@
  * security.
  */
 const LOWEST_PATCHED_MINOR: Readonly<Record<number, number>> = {
-  15: 20,
   16: 16,
   17: 12,
   18: 7,

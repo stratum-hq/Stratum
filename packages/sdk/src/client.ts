@@ -1,5 +1,4 @@
 import {
-  warnDeprecated,
   DEFAULT_CACHE_TTL_MS,
   ErrorCode,
   ForbiddenError,
@@ -290,27 +289,6 @@ export class StratumClient {
   }
 
   /**
-   * Archive the tenant. This is a soft delete, and it is identical to `archiveTenant`.
-   *
-   * The tenant row and its data stay in the database, and the archive is reversible.
-   * To remove the tenant data permanently, call `purgeTenant`.
-   *
-   * @deprecated The name suggests that the data is removed. Use `archiveTenant` for
-   * a soft delete, or `purgeTenant` for an irreversible hard delete.
-   */
-  async deleteTenant(tenantId: string): Promise<void> {
-    warnDeprecated(
-      "STRATUM_DELETE_TENANT",
-      "deleteTenant is deprecated and will be removed in 2.0. Use archiveTenant for a soft delete, " +
-        "or purgeTenant for a permanent removal.",
-    );
-    await this.fetch<void>(`/api/v1/tenants/${pathSegment(tenantId)}`, {
-      method: "DELETE",
-    });
-    this.cache.invalidate(cacheKey(tenantId));
-  }
-
-  /**
    * Permanently remove the tenant and its Stratum records (GDPR Article 17). You cannot undo this.
    *
    * The control plane deletes the tenant row and the tenant's records in the Stratum tables:
@@ -322,7 +300,8 @@ export class StratumClient {
    *
    * @param tenantId - The id of the tenant to purge. The tenant must have no children.
    * @returns A promise that rejects when the control plane refuses the purge, for example
-   * because the tenant has children, or with `ForbiddenError` because the API key does not
+   * because the tenant has children, with `TenantNotFoundError` because no tenant has the id,
+   * or with `ForbiddenError` because the API key does not
    * have the `admin` scope. A rejection with a `TimeoutError` does not mean that the purge
    * failed: the control plane can complete it after the client stops waiting. Call
    * `getTenant` to find out whether the tenant still exists.

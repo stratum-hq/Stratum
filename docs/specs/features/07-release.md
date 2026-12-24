@@ -3,7 +3,7 @@ id: release
 feature: Release
 epic: "Epic 7: Release"
 status: issued
-issues: [694, 695, 696, 697, 698]
+issues: [694, 695, 696, 697, 698, 744, 762, 770]
 mockups: []
 ---
 
@@ -59,6 +59,9 @@ None.
 - The guide says that the way back is the backup, and that 1.11 with `adminPool` continues to run on the migrated database.
 - The guide has a table with each removed name and its replacement.
 - The changelog of each package links the guide.
+- The list of public exports is `scripts/public-exports.json`. `npm run exports:write` writes it.
+- In the Docker setups of the repository, the CLI and the quick start, a separate login owns the application tables. The application login creates no table.
+- When the login and the role of the application connection differ, `stratum doctor` and `stratum health` check both.
 - Only the maintainer approves a publish run and the tag `v2.0.0`.
 - The merge of `release/2.0` into `main` is a merge commit or a squash merge. It is never a force-push.
 
@@ -69,6 +72,7 @@ None.
 ## Interfaces
 
 - `website/src/content/docs/guides/v2-migration.mdx`
+- `scripts/public-exports.json`
 - Changesets prerelease mode: <https://github.com/changesets/changesets/blob/main/docs/prereleases.md>
 - The release procedure in `.claude/CLAUDE.md`, section 6
 

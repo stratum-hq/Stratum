@@ -183,16 +183,6 @@ describe("withSearchPath", () => {
   ])("fails the connection of a driver adapter with %s", async (_name, factory) => {
     await expect(connect(factory).connect()).rejects.toThrow(/cannot set search_path/);
   });
-
-  // Prisma before 6.6.0 does not call connect(). It calls these methods of the driver adapter.
-  it.each(["queryRaw", "executeRaw", "transactionContext"] as const)(
-    "refuses %s of a driver adapter without connect()",
-    async (method) => {
-      const statement = async () => "ran";
-      const adapter = { queryRaw: statement, executeRaw: statement, transactionContext: statement };
-      await expect(connect(adapter)[method as "queryRaw"]({ sql: "SELECT 1" })).rejects.toThrow(/cannot set search_path/);
-    },
-  );
 });
 
 // Prisma ends its own transactions: it sends COMMIT or ROLLBACK and calls commit() or rollback().
@@ -397,6 +387,9 @@ describe("extraSearchPath of the Prisma adapters", () => {
   type Factory = ReturnType<typeof driver>["factory"];
   class FakePrisma {
     constructor(readonly options: { adapter: Factory }) {}
+    $extends() {
+      return this;
+    }
     async $disconnect() {}
   }
   function fixture() {

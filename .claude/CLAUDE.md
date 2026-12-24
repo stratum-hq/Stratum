@@ -17,9 +17,9 @@ not an application.
 What it provides:
 
 - **Tenant hierarchy.** A tree of tenants stored in PostgreSQL with a materialized path in
-  an `ltree` column, plus a denormalized `depth` column. `pg_advisory_xact_lock` guards
+  the text column `ancestry_path`, plus a denormalized `depth` column. `pg_advisory_xact_lock` guards
   create and move so concurrent writes cannot corrupt the tree. See
-  `packages/lib/src/migrations/001_init.sql` and
+  `packages/lib/src/baseline.sql` and
   `packages/lib/src/services/tenant-service.ts`.
   Note: no depth limit is enforced in `packages/lib` or `packages/core`, and
   `stratum doctor` only reports tree depth as a check (it flags depths above its own
@@ -77,7 +77,7 @@ These carry real implementation. Treat changes here as load-bearing.
 | `@stratum-hq/control-plane` | `packages/control-plane` | Fastify v5 REST API over the library, with auth, scopes, OpenTelemetry, Redis rate limiting. |
 | `@stratum-hq/create` | `packages/create` | Project scaffolding, `npx @stratum-hq/create my-app`. |
 | `@stratum-hq/core` | `packages/core` | Shared types, Zod schemas, error classes. Everything else depends on it. |
-| `@stratum-hq/db-adapters` | `packages/db-adapters` | PostgreSQL adapters: raw pg, Prisma, Sequelize, Drizzle, plus RLS and schema / database isolation. |
+| `@stratum-hq/db-adapters` | `packages/db-adapters` | PostgreSQL adapters: raw pg, Prisma, Drizzle, plus RLS and schema / database isolation. |
 | `@stratum-hq/mysql` | `packages/mysql` | MySQL isolation with TypeORM / Knex / Sequelize helpers. |
 | `@stratum-hq/mongodb` | `packages/mongodb` | MongoDB isolation with a Mongoose plugin. |
 | `@stratum-hq/sdk` | `packages/sdk` | HTTP client for the control plane, LRU cache, Express / Fastify middleware. |
@@ -112,7 +112,7 @@ Not workspace packages, but present at the repo root: `website/` (Starlight docs
 ```bash
 npm install          # or npm ci
 npm run build        # turbo build, 15 tasks
-npm test             # turbo test test:root, unit tests only, no database needed
+npm test             # turbo build, then turbo test test:root, unit tests only, no database needed
 npm run lint         # turbo lint lint:root, which is ESLint per package plus the root, 17 tasks
 npm run typecheck    # turbo typecheck, tsc --noEmit per package
 npm run verify       # lint + typecheck + test + build; the pre-push hook runs this
@@ -164,7 +164,7 @@ the public error surface. They are meaningful, and they are also not about the d
 What this means in practice:
 
 - A green `npm test` proves the SQL string was **built** as expected. It does not prove the
-  query is valid, that the schema has those columns, that `ltree` behaves as assumed, that
+  query is valid, that the schema has those columns, that a prefix query matches the paths it should, that
   a transaction rolls back, that RLS actually isolates, or that a constraint fires.
 - A refactor that changes SQL text will fail these tests even when behavior is identical.
 - A change that keeps the SQL text identical but breaks the schema will pass them.
@@ -209,8 +209,8 @@ these steps:
 1. **Version on a branch.** On a branch off up-to-date `main`, run `npx changeset version`,
    check the resulting version bumps and CHANGELOG entries, and open a
    `chore: version packages` pull request. Squash-merge it only once it is green.
-   Run `npx changeset version` on Node 22.11 or later: the release tool needs it, while
-   the library itself still supports Node >= 20.
+   Run `npx changeset version` on Node 22.13 or later: a package of the release tool
+   needs it, while the library itself supports Node >= 22.12.
 2. **Gate on the merged commit.** On the merged `main` commit, run `npm run verify`,
    `npm run lint:secrets`, `npm run lint:deps`, and the integration suites, and read the
    output. Do not tag a commit you have not verified.
@@ -345,7 +345,7 @@ not checked against section 5.
 
 ## 8. Conventions
 
-- **TypeScript throughout.** Avoid `any`. Node >= 20.
+- **TypeScript throughout.** Avoid `any`. Node >= 22.12.
 - **Conventional commits**: `feat:`, `fix:`, `chore:`, `docs:`, `refactor:`, `test:`.
 - **Changesets** for anything user-visible in a published package. `npm run changeset`,
   commit the generated file. Adding the changeset is your job; publishing is not.

@@ -1,4 +1,5 @@
 import pg from "pg";
+import { STRATUM_TABLES } from "@stratum-hq/lib";
 
 /**
  * Helpers for the tests of the control-role model (migration 032).
@@ -89,4 +90,43 @@ export async function errorCode(fn: () => Promise<unknown>): Promise<string> {
   } catch (err) {
     return (err as { code?: string }).code ?? String(err);
   }
+}
+
+/**
+ * Create a login that is a member of the control role of the database of `db`,
+ * not a superuser, as the admin login of the library is. Its password is its name.
+ *
+ * @returns The URL of the database of `db` for that login.
+ */
+export async function createControlLogin(db: pg.Pool, role: string): Promise<string> {
+  await db.query(`DO $$ BEGIN
+    CREATE ROLE "${role}" LOGIN PASSWORD '${role}' NOSUPERUSER NOBYPASSRLS;
+  EXCEPTION WHEN duplicate_object THEN NULL; END $$`);
+  const { rows } = await db.query<{ control: string }>(
+    "SELECT DISTINCT r::text AS control FROM pg_policies p, unnest(p.roles) r WHERE p.policyname = 'stratum_control_plane'",
+  );
+  await db.query(`GRANT "${rows[0].control}" TO "${role}" WITH INHERIT TRUE, SET TRUE`);
+  return urlFor({ user: role, password: role });
+}
+
+/**
+ * Make `login` the owner of each Stratum table and function of public, and
+ * remove the control-plane policies: the state of an install that one
+ * application login owns and that has no control role. `db` is a superuser.
+ */
+export async function giveStratumObjectsTo(db: pg.Pool, login: string): Promise<void> {
+  const { rows } = await db.query<{ sql: string }>(
+    `SELECT format('ALTER TABLE public.%I OWNER TO %I', tablename, $1::text) AS sql
+       FROM pg_tables WHERE schemaname = 'public' AND tablename = ANY ($2::text[])
+     UNION ALL
+     SELECT format('ALTER FUNCTION %s OWNER TO %I', p.oid::regprocedure, $1::text)
+       FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+        AND (p.proname LIKE '%stratum%' OR p.proname IN
+             ('update_updated_at_column', 'refuse_tenant_parent_cycle', 'refuse_tenant_tree_column_change'))
+     UNION ALL
+     SELECT format('DROP POLICY stratum_control_plane ON public.%I', tablename)
+       FROM pg_policies WHERE schemaname = 'public' AND policyname = 'stratum_control_plane'`,
+    [login, [...STRATUM_TABLES]],
+  );
+  for (const row of rows) await db.query(row.sql);
 }

@@ -9,14 +9,13 @@ import {
   SchemaRawAdapter,
   drizzleWithTenant,
   prismaWithTenant,
-  sequelizeWithTenantScope,
   setSchemaSearchPath,
-  withRlsBypass,
   withTenantContext,
 } from "@stratum-hq/db-adapters";
 import { getPool, closePool, runMigrations, cleanTestData } from "./helpers/db.js";
 import { APP_READ_TABLES, BASE_URL, ROLE_PREFIX } from "./helpers/role-model.js";
-import { PrismaStandIn } from "./helpers/prisma-standin.js";
+import { PrismaStandIn, StandInDriverAdapter } from "./helpers/prisma-standin.js";
+import { loadSequelizeGuide } from "./helpers/sequelize-guide.js";
 
 /**
  * Tenant isolation through PgBouncer with pool_mode = transaction and a pool of
@@ -152,19 +151,6 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
         );
       }
     });
-  }
-
-  /** Runs `fn` with two root tenants in the registry, as fixtures of the superuser. */
-  async function withTwoTenants(fn: (firstId: string) => Promise<void>): Promise<void> {
-    const res = await admin.query<{ id: string }>(
-      `INSERT INTO tenants (name, slug, ancestry_path)
-       VALUES ('p1', 'pooler_t1', 'pooler_t1'), ('p2', 'pooler_t2', 'pooler_t2') RETURNING id`,
-    );
-    try {
-      await fn(res.rows[0].id);
-    } finally {
-      await admin.query("DELETE FROM tenants WHERE id = ANY($1)", [res.rows.map((r) => r.id)]);
-    }
   }
 
   async function dropFixtures(): Promise<void> {
@@ -311,13 +297,14 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
     await expectNoContextDuringAndAfter("pooler_item", () => read(TENANT_A));
   });
 
-  it("sequelizeWithTenantScope keeps each tenant to its own rows", async () => {
+  it("the Sequelize pattern of the migration guide keeps each tenant to its own rows", async () => {
     const sequelize = new Sequelize(poolerUrl(APP_ROLE), { dialect: "postgres", logging: false, pool: { max: 3 } });
     try {
-      const read = async (tenantId: string) => {
-        const scoped = sequelizeWithTenantScope(sequelize as never, () => tenantId, appPool);
-        return names((await scoped.query("SELECT name FROM pooler_item", { type: QueryTypes.SELECT })) as unknown[]);
-      };
+      const { withTenantScope } = await loadSequelizeGuide();
+      const read = (tenantId: string) =>
+        withTenantScope(sequelize, tenantId, async (transaction) =>
+          names(await sequelize.query("SELECT name FROM pooler_item", { type: QueryTypes.SELECT, transaction })),
+        );
       await expectEachTenantSeesOwnRows(read);
       await expectNoContextDuringAndAfter("pooler_item", () => read(TENANT_A));
     } finally {
@@ -326,7 +313,9 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
   });
 
   it("prismaWithTenant keeps each tenant to its own rows", async () => {
-    const prisma = new PrismaStandIn({ datasources: { db: { url: `${poolerUrl(APP_ROLE)}?schema=pooler_prisma` } } });
+    const prisma = new PrismaStandIn({
+      adapter: new StandInDriverAdapter({ connectionString: poolerUrl(APP_ROLE) }, { schema: "pooler_prisma" }),
+    });
     try {
       const read = async (tenantId: string) => {
         const db = prismaWithTenant(prisma as never, () => tenantId, appPool) as unknown as PrismaStandIn;
@@ -340,7 +329,9 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
   });
 
   it.each(["callback", "array"])("prismaWithTenant keeps the context in the %s form of $transaction", async (form) => {
-    const prisma = new PrismaStandIn({ datasources: { db: { url: `${poolerUrl(APP_ROLE)}?schema=pooler_prisma` } } });
+    const prisma = new PrismaStandIn({
+      adapter: new StandInDriverAdapter({ connectionString: poolerUrl(APP_ROLE) }, { schema: "pooler_prisma" }),
+    });
     try {
       const db = prismaWithTenant(prisma as never, () => TENANT_A, appPool) as unknown as {
         widget: { findMany(): PromiseLike<unknown[]> };
@@ -381,25 +372,6 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
       }
     });
     expect(names(rows)).toEqual(["a-seed"]);
-  });
-
-  it("withRlsBypass keeps the bypass in its transaction", async () => {
-    await withTwoTenants(async () => {
-      const rows = await expectNoContextDuringAndAfter("public.tenants", () =>
-        withRlsBypass(appPool, async (c) => (await c.query("SELECT slug AS name FROM tenants ORDER BY slug")).rows),
-      );
-      // The setting has an effect on this login.
-      expect(names(rows)).toEqual(["pooler_t1", "pooler_t2"]);
-    });
-  });
-
-  it("the library without adminPool keeps the bypass in its transaction", async () => {
-    await withTwoTenants(async (firstId) => {
-      const stratum = new Stratum({ pool: appPool });
-      // The read finds the tenant only because the setting has an effect on this login.
-      const tenant = await expectNoContextDuringAndAfter("public.tenants", () => stratum.getTenant(firstId));
-      expect(tenant.slug).toBe("pooler_t1");
-    });
   });
 
   it("withPinnedSearchPath keeps the search_path in its transaction", async () => {
@@ -467,11 +439,29 @@ describe.skipIf(!POOLER_URL)("tenant isolation through PgBouncer in transaction 
   });
 
   it.each([
-    ["options", { options: `-c app.current_tenant_id=${TENANT_A}` }, " in options: app.current_tenant_id"],
+    ["options with app.current_tenant_id", { options: `-c app.current_tenant_id=${TENANT_A}` }, " in options: app.current_tenant_id"],
     ["statement_timeout", { statement_timeout: 5000 }, ": statement_timeout"],
   ])("refuses the startup parameter %s", async (_parameter, config, message) => {
     await expect(
       withPgClient({ connectionString: poolerUrl(APP_ROLE), ...config }, async () => {}),
     ).rejects.toThrow(`unsupported startup parameter${message}`);
+  });
+
+  // PgBouncer restores `search_path` for each client only when the server
+  // reports it, which PostgreSQL does from 18.
+  it("accepts search_path in options, and keeps it for each client on PostgreSQL 18", async (ctx) => {
+    const version = await admin.query<{ v: string }>("SELECT current_setting('server_version_num') AS v");
+    ctx.skip(Number(version.rows[0].v) < 180000);
+    const connect = (schema: string) => ({
+      connectionString: poolerUrl(APP_ROLE),
+      options: `-c search_path=${schema}`,
+    });
+    const path = async (client: pg.Client) => (await client.query("SHOW search_path")).rows[0].search_path;
+    await withPgClient(connect("path_a"), (a) =>
+      withPgClient(connect("path_b"), async (b) => {
+        const seen = [await path(a), await path(b), await path(a), await path(b)];
+        expect(seen).toEqual(["path_a", "path_b", "path_a", "path_b"]);
+      }),
+    );
   });
 });

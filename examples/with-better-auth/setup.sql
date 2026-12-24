@@ -1,8 +1,5 @@
 -- Run one time as a superuser, on an empty database.
 -- Replace both passwords before you use this outside your machine.
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "ltree";
-
 -- The control role of Stratum. Only its members read across tenants.
 CREATE ROLE stratum_control NOLOGIN NOSUPERUSER NOBYPASSRLS;
 GRANT USAGE, CREATE ON SCHEMA public TO stratum_control;

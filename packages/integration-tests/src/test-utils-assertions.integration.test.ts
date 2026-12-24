@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import pg from "pg";
 import { Stratum } from "@stratum-hq/lib";
 import { assertIsolation, assertConfigInheritance } from "@stratum-hq/test-utils";
-import { getPool, closePool, runMigrations } from "./helpers/db.js";
+import { getPool, closePool, runMigrations, getAppPool, getAdminPool } from "./helpers/db.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 /**
@@ -46,7 +46,7 @@ beforeAll(async () => {
   await pool.query(`
     DROP TABLE IF EXISTS tu_orders;
     CREATE TABLE tu_orders (
-      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       tenant_id UUID NOT NULL,
       note TEXT
     );
@@ -74,7 +74,7 @@ beforeAll(async () => {
 
   appPool = new pg.Pool({ connectionString: appUrl, max: 2 });
 
-  stratum = new Stratum({ pool });
+  stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
   const parent = await stratum.createTenant({ name: "TU parent", slug: uniqueSlug("tu_parent") });
   const child = await stratum.createTenant({ name: "TU child", slug: uniqueSlug("tu_child"), parent_id: parent.id });
   parentId = parent.id;

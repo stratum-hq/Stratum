@@ -11,19 +11,19 @@ import {
   controlRoleName,
   dropTestRole,
   errorCode,
+  giveStratumObjectsTo,
   scratchDatabase,
   urlFor,
 } from "./helpers/role-model.js";
 
 /**
- * `stratum db roles`, `db lock` / `db unlock`, and the role-model checks of
- * `doctor` and `health`, on real PostgreSQL.
+ * `stratum db roles`, the role-model checks of `doctor` and `health`, and the
+ * commands that need the admin login, on real PostgreSQL.
  *
- * The database starts as a legacy single-role install: the application
- * login (not a superuser, no CREATEROLE) ran the migrations, so it owns every
- * Stratum table, and migration 032 could not apply the control role. It also
- * owns an application table. The operator then creates an admin login and
- * runs `stratum db roles --apply` as a superuser.
+ * The database starts as a single-role install: the application login (not a
+ * superuser, no CREATEROLE) owns every Stratum table, and the control role is
+ * not applied. It also owns an application table. The operator then creates an
+ * admin login and runs `stratum db roles --apply` as a superuser.
  */
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -60,11 +60,6 @@ function line(out: string, label: string): string {
   return out.split("\n").find((l) => l.includes(label)) ?? `(no line for ${label})\n${out}`;
 }
 
-async function legacySwitch(): Promise<boolean> {
-  const res = await suPool.query("SELECT legacy_guc_bypass FROM stratum_security");
-  return res.rows[0].legacy_guc_bypass;
-}
-
 beforeAll(async () => {
   su = new pg.Client({ connectionString: BASE_URL });
   await su.connect();
@@ -76,17 +71,16 @@ beforeAll(async () => {
   await su.query(`CREATE DATABASE "${DB}"`);
   suPool = new pg.Pool({ connectionString: suUrl, max: 2 });
   control = await controlRoleName(suPool);
-  await suPool.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
-  await suPool.query(`CREATE EXTENSION IF NOT EXISTS ltree`);
   // The grants older setups gave the application login (docker/init-db.sql before 1.8).
   await suPool.query(`GRANT ALL ON SCHEMA public TO "${APP}"`);
 
+  await migrate({ pool: suPool });
+  const stratum = new Stratum({ pool: suPool, adminPool: suPool, logger: noopLogger });
+  tenantId = (await stratum.createTenant({ name: "Roles A", slug: "cli_roles_a" })).id;
+  await stratum.createTenant({ name: "Roles A1", slug: "cli_roles_a1", parent_id: tenantId });
+  await giveStratumObjectsTo(suPool, APP);
   const appPool = new pg.Pool({ connectionString: appUrl, max: 2 });
   try {
-    await migrate({ pool: appPool });
-    const stratum = new Stratum({ pool: appPool, logger: noopLogger });
-    tenantId = (await stratum.createTenant({ name: "Roles A", slug: "cli_roles_a" })).id;
-    await stratum.createTenant({ name: "Roles A1", slug: "cli_roles_a1", parent_id: tenantId });
     await appPool.query("CREATE TABLE notes (id serial PRIMARY KEY, body text)");
     await appPool.query("INSERT INTO notes (body) VALUES ('one'), ('two')");
   } finally {
@@ -101,24 +95,19 @@ afterAll(async () => {
   await su.end();
 });
 
-describe("before stratum db roles: a legacy install owned by the application login", () => {
-  it("has no control policies, because the migrating login could not create the control role", async () => {
-    const res = await suPool.query("SELECT 1 FROM pg_policies WHERE policyname = 'stratum_control_plane'");
-    expect(res.rows).toEqual([]);
-  });
-
-  it("doctor warns that the hardening is not active", () => {
-    const { out } = runCli(["doctor", "--database-url", appUrl]);
+describe("before stratum db roles: an install owned by the application login", () => {
+  it("doctor fails and reports that the hardening is not active", () => {
+    const { code, out } = runCli(["doctor", "--database-url", appUrl, "--admin-database-url", suUrl]);
+    expect(code, out).toBe(1);
     expect(line(out, "Control role")).toMatch(/Hardening not active/);
     expect(out).toContain("stratum db roles --apply");
-    expect(line(out, "Stratum policies")).toMatch(/match the Stratum policies/);
+    expect(line(out, "Stratum policies")).toMatch(/difference/);
   });
 
-  it("db lock refuses while the control role is not applied, and leaves the switch on", async () => {
-    const { code, out } = runCli(["db", "lock", "--database-url", suUrl]);
+  it.each(["lock", "unlock"])("db %s is an unknown command", (command) => {
+    const { code, out } = runCli(["db", command, "--database-url", suUrl]);
     expect(code).toBe(1);
-    expect(out).toMatch(/hardening not active/i);
-    expect(await legacySwitch()).toBe(true);
+    expect(out).toContain(`Unknown command: db ${command}`);
   });
 
   it("db roles without --apply prints the bootstrap SQL and changes nothing", async () => {
@@ -193,13 +182,13 @@ describe("stratum db roles --apply as a superuser", () => {
 
 describe("after stratum db roles --apply", () => {
   it("doctor with --admin-database-url passes the role-model checks and reads tenants as the control role", () => {
-    const { out } = runCli(["doctor", "--database-url", appUrl, "--admin-database-url", adminUrl]);
+    const { code, out } = runCli(["doctor", "--database-url", appUrl, "--admin-database-url", adminUrl]);
+    expect(code, out).toBe(0);
     expect(line(out, "Control role")).toMatch(/Hardening active/);
     expect(line(out, "App role")).toMatch(/Not a member or owner/);
     expect(line(out, "Admin role")).toMatch(/Can act as the control plane/);
-    expect(line(out, "Legacy switch")).toMatch(/On:/);
     expect(line(out, "Stratum policies")).toMatch(/match the Stratum policies/);
-    expect(out).not.toContain("legacy app.bypass_rls path");
+    expect(line(out, "Legacy setting policies")).toMatch(/No policy/);
     const depth = out.match(/Tree depth\s+Max depth: (\d+)/);
     expect(depth, out).not.toBeNull();
     expect(Number(depth![1])).toBe(1);
@@ -211,30 +200,20 @@ describe("after stratum db roles --apply", () => {
     expect(out).toContain("App role: Not a member or owner");
   });
 
-  it("db lock refuses a login that is not a member of the control role, and leaves the switch on", async () => {
-    const { code, out } = runCli(["db", "lock", "--database-url", appUrl]);
+  it("doctor without an admin login exits 1, names DATABASE_ADMIN_URL and prints no connection string", () => {
+    const { code, out } = runCli(["doctor", "--database-url", appUrl]);
     expect(code).toBe(1);
-    expect(out).toContain("cannot change the legacy switch");
-    expect(await legacySwitch()).toBe(true);
+    expect(out).toContain("DATABASE_ADMIN_URL");
+    expect(out).toContain("https://docs.stratum-hq.org/guides/hardening-roles/");
+    expect(out).not.toContain(PASSWORD);
+    expect(out).not.toContain("passed");
   });
 
-  it("db lock as the admin login turns the legacy switch off", async () => {
-    const { code, out } = runCli(["db", "lock", "--admin-database-url", adminUrl]);
-    expect(code, out).toBe(0);
-    expect(await legacySwitch()).toBe(false);
-  });
-
-  it("doctor reports the switch as off", () => {
-    const { out } = runCli(["doctor", "--database-url", appUrl, "--admin-database-url", adminUrl]);
-    expect(line(out, "Legacy switch")).toMatch(/Off:/);
-  });
-
-  it("doctor without an admin connection reports its data checks as not run instead of a pass, once locked", () => {
-    const { out } = runCli(["doctor", "--database-url", appUrl]);
-    expect(out).toContain("using the legacy app.bypass_rls path");
+  it("doctor fails when the admin login is not a member of the control role", () => {
+    const { code, out } = runCli(["doctor", "--database-url", appUrl, "--admin-database-url", appUrl]);
+    expect(code, out).toBe(1);
+    expect(line(out, "Admin role")).toMatch(/cannot act as the control plane/);
     expect(line(out, "Tree depth")).toMatch(/Could not query/);
-    expect(line(out, "Tenant parent cycles")).toMatch(/Could not query/);
-    expect(out).toContain("legacy app.bypass_rls path is closed");
   });
 
   it("generate api-key with an admin connection inserts the key as the control role", async () => {
@@ -244,15 +223,15 @@ describe("after stratum db roles --apply", () => {
       "--database-url", appUrl, "--admin-database-url", adminUrl,
     ]);
     expect(code, out).toBe(0);
-    expect(out).not.toContain("legacy app.bypass_rls path");
     const row = await suPool.query("SELECT tenant_id FROM api_keys WHERE name = $1", [name]);
     expect(row.rows).toEqual([{ tenant_id: tenantId }]);
   });
 
-  it("generate api-key without an admin connection fails once locked, and inserts nothing", async () => {
-    const name = "cli_roles_legacy_key";
-    const { code } = runCli(["generate", "api-key", "--name", name, "--database-url", appUrl]);
+  it("generate api-key without an admin login names DATABASE_ADMIN_URL and inserts nothing", async () => {
+    const name = "cli_roles_no_admin_key";
+    const { code, out } = runCli(["generate", "api-key", "--name", name, "--database-url", appUrl]);
     expect(code).toBe(1);
+    expect(out).toContain("DATABASE_ADMIN_URL");
     const row = await suPool.query("SELECT 1 FROM api_keys WHERE name = $1", [name]);
     expect(row.rows).toEqual([]);
   });
@@ -286,7 +265,14 @@ describe("after stratum db roles --apply", () => {
     expect(col.rows).toEqual([]);
   });
 
-  it("migrate --tenant looks the tenant up as the control role once locked, after db roles --grant-references", async () => {
+  it("migrate --tenant without an admin login names DATABASE_ADMIN_URL before it changes anything", () => {
+    const { code, out } = runCli(["migrate", "notes", "--tenant", tenantId, "--database-url", appUrl]);
+    expect(code).toBe(1);
+    expect(out).toContain("DATABASE_ADMIN_URL");
+    expect(out).not.toContain("Add tenant_id");
+  });
+
+  it("migrate --tenant looks the tenant up as the control role, after db roles --grant-references", async () => {
     const granted = runCli([
       "db", "roles", "--apply", "--grant-references", "--database-url", suUrl, "--admin-role", ADMIN, "--app-role", APP,
     ]);
@@ -313,9 +299,85 @@ describe("after stratum db roles --apply", () => {
     }
   });
 
-  it("db unlock as the admin login turns the legacy switch back on", async () => {
-    const { code, out } = runCli(["db", "unlock", "--admin-database-url", adminUrl]);
-    expect(code, out).toBe(0);
-    expect(await legacySwitch()).toBe(true);
+  it("doctor warns, and exits 0, about a policy on a Stratum table that is not from Stratum", async () => {
+    await suPool.query("CREATE POLICY cli_roles_extra ON public.tenants AS RESTRICTIVE USING (true)");
+    try {
+      const { code, out } = runCli(["doctor", "--database-url", appUrl, "--admin-database-url", adminUrl]);
+      expect(code, out).toBe(0);
+      expect(line(out, "Stratum policies")).toContain("⚠");
+    } finally {
+      await suPool.query("DROP POLICY cli_roles_extra ON public.tenants");
+    }
+  });
+
+  it("doctor fails when a Stratum table has no forced row-level security", async () => {
+    await suPool.query("ALTER TABLE public.tenants NO FORCE ROW LEVEL SECURITY");
+    try {
+      const { code, out } = runCli(["doctor", "--database-url", appUrl, "--admin-database-url", adminUrl]);
+      expect(code, out).toBe(1);
+      expect(line(out, "Stratum policies")).toContain("✗");
+    } finally {
+      await suPool.query("ALTER TABLE public.tenants FORCE ROW LEVEL SECURITY");
+    }
+  });
+
+  it("doctor fails on a policy of the user that reads the legacy setting, and migrate refuses it", async () => {
+    // A table in the application's own schema, and without a tenant_id column.
+    const table = `"${APP}".cli_roles_old`;
+    await suPool.query(`CREATE TABLE ${table} (id int)`);
+    await suPool.query(`ALTER TABLE ${table} OWNER TO "${APP}"`);
+    await suPool.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+    await suPool.query(
+      `CREATE POLICY old_bypass ON ${table} USING (current_setting('app.bypass_rls', true) = 'on')`,
+    );
+    const policies = () => suPool.query("SELECT qual FROM pg_policies WHERE tablename = 'cli_roles_old'");
+    try {
+      const before = (await policies()).rows;
+      const doctor = runCli(["doctor", "--database-url", appUrl, "--admin-database-url", adminUrl]);
+      expect(doctor.code, doctor.out).toBe(1);
+      expect(line(doctor.out, "Legacy setting policies")).toContain("✗");
+      expect(doctor.out).toContain(`${APP}.cli_roles_old: policy "old_bypass"`);
+      const migrated = runCli(["migrate", "cli_roles_old", "--database-url", appUrl], "y\n");
+      expect(migrated.code, migrated.out).toBe(1);
+      expect(migrated.out).toContain('policy "old_bypass"');
+      expect((await policies()).rows).toEqual(before);
+    } finally {
+      await suPool.query(`DROP TABLE ${table}`);
+    }
+  });
+
+  it("doctor fails when the application login is a superuser, or the admin login", () => {
+    const superuser = runCli(["doctor", "--database-url", suUrl, "--admin-database-url", adminUrl]);
+    expect(superuser.code, superuser.out).toBe(1);
+    expect(line(superuser.out, "Application login")).toContain("✗");
+    expect(superuser.out).toContain("is a superuser");
+
+    const same = runCli(["doctor", "--database-url", adminUrl, "--admin-database-url", adminUrl]);
+    expect(same.code, same.out).toBe(1);
+    expect(same.out).toContain("same login as the admin login");
+    expect(same.out).toContain("member of the control role");
+  });
+
+  it("doctor fails when the application login has BYPASSRLS", async () => {
+    await suPool.query(`ALTER ROLE "${APP}" BYPASSRLS`);
+    try {
+      const { code, out } = runCli(["doctor", "--database-url", appUrl, "--admin-database-url", adminUrl]);
+      expect(code, out).toBe(1);
+      expect(out).toContain("has BYPASSRLS");
+    } finally {
+      await suPool.query(`ALTER ROLE "${APP}" NOBYPASSRLS`);
+    }
+  });
+
+  it("doctor fails about a permissive policy on a Stratum table that does not filter by tenant", async () => {
+    await suPool.query("CREATE POLICY cli_roles_open ON public.tenants USING (true)");
+    try {
+      const { code, out } = runCli(["doctor", "--database-url", appUrl, "--admin-database-url", adminUrl]);
+      expect(code, out).toBe(1);
+      expect(line(out, "Stratum policies")).toContain("✗");
+      expect(out).toContain("policy cli_roles_open is permissive and does not filter by tenant");
+    } finally {
+      await suPool.query("DROP POLICY cli_roles_open ON public.tenants");
+    }
   });
 });

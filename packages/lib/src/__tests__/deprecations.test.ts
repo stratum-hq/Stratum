@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type pg from "pg";
+import * as apiKeyService from "../services/api-key-service.js";
 import * as auditService from "../services/audit-service.js";
 import * as eventService from "../services/event-service.js";
 import * as tenantService from "../services/tenant-service.js";
 import { Stratum } from "../stratum.js";
 import { noopLogger } from "../logger.js";
 
+vi.mock("../services/api-key-service.js");
 vi.mock("../services/audit-service.js");
 vi.mock("../services/event-service.js");
 vi.mock("../services/tenant-service.js");
@@ -35,47 +37,30 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("new Stratum() without adminPool", () => {
-  it("warns one time for two instances", () => {
-    new Stratum({ pool, logger: noopLogger });
-    new Stratum({ pool, logger: noopLogger });
-    expect(codes()).toEqual(["STRATUM_NO_ADMIN_POOL"]);
-  });
-});
-
-describe("allowLegacyKeyHashes not set", () => {
-  it("warns one time for two instances when the HMAC secret exists", () => {
-    vi.stubEnv("STRATUM_API_KEY_HMAC_SECRET", "s".repeat(32));
-    create();
-    create({ allowLegacyKeyHashes: undefined });
-    expect(codes()).toEqual(["STRATUM_LEGACY_KEY_HASHES_DEFAULT"]);
-    expect(emitWarning.mock.calls[0][0]).not.toContain("s".repeat(32));
-  });
-
-  it.each([true, false])("does not warn when the option is %s", (allowLegacyKeyHashes) => {
+describe("allowLegacyKeyHashes", () => {
+  it.each([undefined, true, false])("emits no deprecation warning when the option is %s", (allowLegacyKeyHashes) => {
     vi.stubEnv("STRATUM_API_KEY_HMAC_SECRET", "s".repeat(32));
     create({ allowLegacyKeyHashes });
     expect(codes()).toEqual([]);
   });
 
-  it("does not warn without the HMAC secret", () => {
-    create();
-    expect(codes()).toEqual([]);
+  it.each([
+    [undefined, false],
+    [false, false],
+    [true, true],
+  ])("passes the option %s to the key validation as %s", async (allowLegacyKeyHashes, allowLegacyHashes) => {
+    await create({ allowLegacyKeyHashes }).validateApiKey("presented-key");
+    expect(apiKeyService.validateApiKey).toHaveBeenCalledWith(
+      expect.anything(), "presented-key", expect.objectContaining({ allowLegacyHashes }),
+    );
   });
 });
 
-describe("deleteTenant", () => {
-  it("warns one time for two calls", async () => {
-    const stratum = create();
-    await stratum.deleteTenant("t-1");
-    await stratum.deleteTenant("t-2");
-    expect(codes()).toEqual(["STRATUM_DELETE_TENANT"]);
-  });
-
-  it("has an internal form that deletes, emits tenant.deleted, audits and does not warn", async () => {
+describe("archiveTenantAsDeleted", () => {
+  it("archives, emits tenant.deleted, audits and does not warn", async () => {
     await create().archiveTenantAsDeleted("t-1", AUDIT);
     expect(codes()).toEqual([]);
-    expect(tenantService.deleteTenant).toHaveBeenCalledWith(expect.anything(), "t-1");
+    expect(tenantService.archiveTenant).toHaveBeenCalledWith(expect.anything(), "t-1");
     expect(eventService.emitEvent).toHaveBeenCalledWith(
       expect.anything(), "tenant.deleted", "t-1", { tenant_id: "t-1" },
     );

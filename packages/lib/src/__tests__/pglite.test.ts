@@ -1,11 +1,14 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { PGlite } from "@electric-sql/pglite";
 import { createPglitePool, createRestrictedPool, type PglitePool } from "@stratum-hq/db-adapters/pglite";
 import { withTenantContext } from "@stratum-hq/db-adapters";
 import { ConfigLockedError, PermissionLockedError, PermissionMode } from "@stratum-hq/core";
 import { Stratum } from "../stratum.js";
 import { bootstrapRolesSql } from "../role-model.js";
+import { MIGRATIONS_1X } from "../migration-names.js";
+import { migrate } from "../migrate.js";
 import type { StratumLogger } from "../logger.js";
 
 // This suite runs the library against a real PostgreSQL engine in process
@@ -13,13 +16,28 @@ import type { StratumLogger } from "../logger.js";
 // Concurrency, pooling and server roles are out of scope here; the
 // integration-tests package covers them against a PostgreSQL server.
 
+describe("the 2.0 schema on a server that has no extension to load", () => {
+  it("applies", async () => {
+    // This instance loads neither ltree nor uuid_ossp, so neither is available to it.
+    const pool = await createPglitePool(new PGlite());
+    try {
+      await expect(pool.query("CREATE EXTENSION ltree")).rejects.toThrow();
+      await migrate({ pool });
+      const { rows } = await pool.query("SELECT 1 FROM pg_extension WHERE extname <> 'plpgsql'");
+      expect(rows).toEqual([]);
+    } finally {
+      await pool.pglite.close();
+    }
+  }, 60_000);
+});
+
 describe("Stratum on PGlite", () => {
   let pool: PglitePool;
   let stratum: Stratum;
 
   beforeAll(async () => {
     pool = await createPglitePool();
-    stratum = new Stratum({ pool, autoMigrate: true });
+    stratum = new Stratum({ adminPool: pool, pool: await createRestrictedPool(pool), autoMigrate: true });
     await stratum.initialize();
   }, 60_000);
 
@@ -27,13 +45,13 @@ describe("Stratum on PGlite", () => {
     await pool.end();
   });
 
-  it("applies every lib migration", async () => {
+  it("records the name of each 1.x migration and each 2.x file", async () => {
     const files = fs
       .readdirSync(path.resolve(__dirname, "../migrations"))
       .filter((f) => f.endsWith(".sql"))
       .sort();
     const { rows } = await pool.query<{ name: string }>("SELECT name FROM _migrations ORDER BY name");
-    expect(rows.map((r) => r.name)).toEqual(files);
+    expect(rows.map((r) => r.name)).toEqual([...MIGRATIONS_1X, ...files]);
   });
 
   it("builds a tenant hierarchy with depth, ancestors and descendants", async () => {
@@ -376,9 +394,8 @@ describe("Stratum on PGlite with adminPool and a restricted application pool", (
     expect(warnings.join("\n")).toMatch(/app role "stratum_app" can write Stratum tables/);
   });
 
-  it("passes the strict check once the bootstrap SQL limits the application role and the legacy switch is off", async () => {
+  it("passes the strict check once the bootstrap SQL limits the application role", async () => {
     await adminPool.query(bootstrapRolesSql({ appRole: "stratum_app" }));
-    await adminPool.query("UPDATE stratum_security SET legacy_guc_bypass = false");
     const strict: string[] = [];
     await new Stratum({
       adminPool,

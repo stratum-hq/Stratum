@@ -25,7 +25,10 @@ import {
   runMigrations,
   cleanTestData,
   getAdminPool,
+  getAppPool,
+  useControlPlaneLogins,
 } from "./helpers/db.js";
+import { publishedSdk1x } from "./helpers/published-1x.js";
 import { uniqueSlug } from "./helpers/fixtures.js";
 
 // Runs the SDK against the real control-plane app over HTTP, backed by a real
@@ -46,12 +49,15 @@ let parentId: string;
 let childId: string;
 let adminKey: string;
 
+let restoreLogins: () => void;
+
 describe("SDK against the real control plane (integration)", () => {
   beforeAll(async () => {
     await runMigrations();
-    stratum = new Stratum({ pool: getPool(), adminPool: getAdminPool() });
+    stratum = new Stratum({ pool: getAppPool(), adminPool: getAdminPool() });
     const cpApp: ControlPlaneApp = await import("../../control-plane/dist/app.js");
     cpDb = await import("../../control-plane/dist/db/connection.js");
+    restoreLogins = useControlPlaneLogins();
     app = await cpApp.buildApp();
     app.log.level = "silent";
     baseUrl = await app.listen({ port: 0, host: "127.0.0.1" });
@@ -62,6 +68,7 @@ describe("SDK against the real control plane (integration)", () => {
     await cpDb.closePool();
     await cleanTestData();
     await closePool();
+    restoreLogins();
   });
 
   beforeEach(async () => {
@@ -134,13 +141,17 @@ describe("SDK against the real control plane (integration)", () => {
   // A scoped key cannot see past a descendant that is not active: the scope
   // check fails closed with 403 FORBIDDEN first. An operator key reaches the
   // tenant lookup, so it receives the tenant state errors.
-  async function operatorClient(): Promise<StratumClient> {
+  async function operatorKey(): Promise<{ apiKey: string }> {
     const key = await stratum.createApiKey(parentId);
     await getPool().query("UPDATE api_keys SET tenant_id = NULL, scopes = $2 WHERE id = $1", [
       key.id,
       ["read", "write", "admin"],
     ]);
-    return new StratumClient({ controlPlaneUrl: baseUrl, apiKey: key.plaintext_key, cache: { enabled: false } });
+    return { apiKey: key.plaintext_key };
+  }
+
+  async function operatorClient(): Promise<StratumClient> {
+    return new StratumClient({ controlPlaneUrl: baseUrl, ...(await operatorKey()), cache: { enabled: false } });
   }
 
   it("maps a suspended tenant to TenantSuspendedError, and the middleware answers 403", async () => {
@@ -173,22 +184,57 @@ describe("SDK against the real control plane (integration)", () => {
     expect(status).toBe(403);
   });
 
-  it("answers DELETE /api/v1/tenants/:id with no deprecation warning", async () => {
-    delete (globalThis as Record<symbol, unknown>)[Symbol.for("stratum.emitted-warnings")];
-    const emitWarning = vi.spyOn(process, "emitWarning");
-    try {
-      const res = await app.inject({
-        method: "DELETE",
-        url: `/api/v1/tenants/${childId}`,
-        headers: { "x-api-key": adminKey },
-      });
-      expect(res.statusCode).toBe(204);
-      expect(emitWarning).not.toHaveBeenCalled();
-    } finally {
-      emitWarning.mockRestore();
+  it("answers DELETE /api/v1/tenants/:id with 204, one tenant.deleted delivery and one audit entry", async () => {
+    const hook = await stratum.createWebhook({
+      tenant_id: childId,
+      url: "https://example.com/deleted",
+      secret: "integration-test-webhook-secret",
+      events: ["tenant.deleted"],
+    });
+
+    const res = await app.inject({
+      method: "DELETE",
+      url: `/api/v1/tenants/${childId}`,
+      headers: { "x-api-key": adminKey },
+    });
+    expect(res.statusCode).toBe(204);
+    expect(res.body).toBe("");
+
+    await vi.waitFor(async () => expect(await stratum.listWebhookDeliveries(hook.id)).toHaveLength(1), 10_000);
+    const events = await stratum.listWebhookEvents({ tenantId: childId, type: "tenant.deleted" });
+    expect(events).toHaveLength(1);
+    const audit = await getPool().query(
+      "SELECT action FROM audit_logs WHERE resource_id = $1 AND action LIKE 'tenant.%'",
+      [childId],
+    );
+    expect(audit.rows).toEqual([{ action: "tenant.deleted" }]);
+  });
+
+  it("answers 400 to a webhook that names the removed event tenant.purged, for create and change", async () => {
+    const hook = await stratum.createWebhook({
+      tenant_id: parentId,
+      url: "https://example.com/hook",
+      secret: "integration-test-webhook-secret",
+      events: ["tenant.created"],
+    });
+    const requests = [
+      {
+        method: "POST" as const,
+        url: "/api/v1/webhooks",
+        payload: {
+          tenant_id: parentId,
+          url: "https://example.com/purged",
+          secret: "integration-test-webhook-secret",
+          events: ["tenant.purged"],
+        },
+      },
+      { method: "PATCH" as const, url: `/api/v1/webhooks/${hook.id}`, payload: { events: ["tenant.purged"] } },
+    ];
+    for (const request of requests) {
+      const res = await app.inject({ ...request, headers: { "x-api-key": adminKey } });
+      expect(res.statusCode).toBe(400);
     }
-    const audit = await getPool().query("SELECT action FROM audit_logs WHERE resource_id = $1", [childId]);
-    expect(audit.rows).toContainEqual({ action: "tenant.deleted" });
+    expect((await stratum.listWebhooks(parentId)).map((w) => w.events)).toEqual([["tenant.created"]]);
   });
 
   // The control plane rejects a JSON content type with an empty body, so these
@@ -200,10 +246,17 @@ describe("SDK against the real control plane (integration)", () => {
       expect((await stratum.getTenant(childId, true)).status).toBe("archived");
     });
 
-    it("archives a tenant through deleteTenant", async () => {
-      const client = await operatorClient();
+    it("archives a tenant through deleteTenant of the published 1.11 SDK", async () => {
+      const { StratumClient: PublishedClient } = await publishedSdk1x();
+      const { apiKey } = await operatorKey();
+      const client = new PublishedClient({ controlPlaneUrl: baseUrl, apiKey, cache: { enabled: false } });
       await client.deleteTenant(childId);
       expect((await stratum.getTenant(childId, true)).status).toBe("archived");
+    });
+
+    it("maps a purge of a tenant that does not exist to TenantNotFoundError", async () => {
+      const client = await operatorClient();
+      await expect(client.purgeTenant("00000000-0000-4000-8000-000000000000")).rejects.toBeInstanceOf(TenantNotFoundError);
     });
 
     it("purges a tenant through purgeTenant", async () => {

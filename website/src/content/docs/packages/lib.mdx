@@ -42,7 +42,10 @@ const nextConfig = {
   output: "standalone",
   serverExternalPackages: ["@stratum-hq/lib", "@stratum-hq/db-adapters", "@stratum-hq/sdk"],
   outputFileTracingIncludes: {
-    "/*": ["./node_modules/@stratum-hq/lib/dist/migrations/*.sql"],
+    "/*": [
+      "./node_modules/@stratum-hq/lib/dist/baseline.sql",
+      "./node_modules/@stratum-hq/lib/dist/migrations/*.sql",
+    ],
   },
 };
 ```
@@ -67,8 +70,9 @@ In a monorepo, change the path to the directory where your package manager insta
 import { Pool } from "pg";
 import { Stratum } from "@stratum-hq/lib";
 
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const stratum = new Stratum({ pool });
+const adminPool = new Pool({ connectionString: process.env.DATABASE_ADMIN_URL }); // member of stratum_control
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });            // the application login
+const stratum = new Stratum({ adminPool, pool });
 
 const tenant = await stratum.createTenant({
   name: "Acme Corp",
@@ -84,33 +88,33 @@ const permissions = await stratum.resolvePermissions(tenant.id);
 
 ```typescript
 const stratum = new Stratum({
-  pool: pgPool,              // Required: pg.Pool instance (the application login)
-  adminPool: adminPgPool,    // Optional in 1.x: the admin login, a member of the control role (see below)
+  pool: pgPool,              // Required: pg.Pool of the application login; initialize() checks it
+  adminPool: adminPgPool,    // Required: pg.Pool of the admin login, a member of the control role
   controlRole: "stratum_control", // Optional: the control role (default: the database's, else stratum_control)
-  allowLegacyKeyHashes: true, // Optional: accept SHA-256 API key hashes while an HMAC secret is set (default: true in 1.x)
+  allowLegacyKeyHashes: false, // Optional: accept SHA-256 API key hashes while an HMAC secret is set (default: false)
   keyPrefix: "sk_live_",     // Optional: API key prefix (default: "sk_live_")
   logger: myLogger,          // Optional: StratumLogger (default: defaultLogger)
   autoMigrate: false,        // Optional: run migrations on initialize() (default: false)
-  enforceRls: false,         // Optional: hard-fail initialize() and migrations if the PG role has BYPASSRLS (default: false)
+  enforceRls: false,         // Optional: initialize() throws when the application login is not safe (default: false)
 });
 ```
 
-The pool is **borrowed, not owned**: Stratum never creates or closes the pool. You manage the pool lifecycle.
+The pools are **borrowed, not owned**: Stratum never creates or closes a pool. You manage the pool lifecycle.
 
-With `adminPool`, every library query and `autoMigrate` run on the admin login, as a member of the control role of migration 032, and the library sets no `app.bypass_rls`. `initialize()` checks both logins against the role model and warns about each problem (with `enforceRls: true`, a problem with the application login throws). Without `adminPool`, the library uses the legacy `app.bypass_rls` path and emits one `STRATUM_NO_ADMIN_POOL` [deprecation warning](/guides/deprecations/) per process; `adminPool` becomes required in 2.0. See [Hardening: separate admin and app roles](/guides/hardening-roles/).
+Every library query and `autoMigrate` run on `adminPool`, as a member of the control role. The library runs none of its own work on `pool`: `initialize()` reads it to check the application login. `initialize()` checks both logins against the role model and warns about each problem (with `enforceRls: true`, a problem with the application login throws). Without `adminPool`, `new Stratum()` throws an error. See [Hardening: separate admin and app roles](/guides/hardening-roles/).
 
 ```typescript
 stratum.initialize(): Promise<void>
 ```
 
-Call `initialize()` once before using any other method. When `autoMigrate` is enabled it runs migrations (with an advisory lock so concurrent calls are safe); with `autoMigrate: false` it is a cheap no-op that still marks the instance ready. It is safe to call concurrently; every caller awaits the same promise. Set `enforceRls: true` in every deployment other than development and test so `initialize()` and migrations refuse to run under a `BYPASSRLS` role. The role is checked on every `initialize()`, with or without `autoMigrate`, and on every `migrate()` call, not only when a migration is applied. `initialize()` logs a warning when `autoMigrate` is on and `enforceRls` is off there.
+Call `initialize()` once before using any other method. When `autoMigrate` is enabled it runs migrations (with an advisory lock so concurrent calls are safe); with `autoMigrate: false` it is a cheap no-op that still marks the instance ready. It is safe to call concurrently; every caller awaits the same promise. Set `enforceRls: true` in every deployment other than development and test, so that `initialize()` throws for an application login that is not safe: for example a superuser, a login with `BYPASSRLS`, a member of the control role, or a login that writes a Stratum table (see [the role model](/guides/hardening-roles/#the-role-model)). The login is checked on every `initialize()`, with or without `autoMigrate`. `initialize()` logs a warning when `autoMigrate` is on and `enforceRls` is off there. `initialize()` does not compare the policies of the Stratum tables: `stratum doctor` and `stratum health` do. The `enforceRls` option of `migrate()` refuses a migrating role with `BYPASSRLS`.
 
-`migrate()` and `migrateAllSchemas()` make no change to a schema that is on 2.0. Such a schema has both of these:
+`migrate()` and `migrateAllSchemas()` create the 2.0 schema in a new database, and bring a 1.11 schema to 2.0. On a schema that is on 2.0, they apply only the later 2.x migrations that it does not have. A schema is on 2.0 when it has both of these:
 
 - a name in `_migrations` that starts with three digits from 100 to 999 and an underscore, such as `100_`
-- a table `tenants` without the column `ancestry_ltree`, which the 2.0 migration removes
+- a table `tenants` without the path column of 1.x, which the 2.0 migration removes
 
-A name alone is not sufficient, so your own names in `_migrations` do not stop the migrations. For each schema that is on 2.0, the two functions give no error and log one line that names the schema and the migration, so an application on 1.11 or a later 1.x release does not change a 2.0 schema. `migrateAllSchemas()` lists such a schema in `succeeded`. `is20Schema(db, schema)` reports whether a schema is on 2.0.
+`is20Schema(db, schema)` reports whether a schema is on 2.0. `migrateAllSchemas()` migrates one schema at a time. See [Upgrade to 2.0](/guides/v2-migration/).
 
 ## API reference
 
@@ -140,7 +144,6 @@ stratum.getTenant(id, includeArchived?): Promise<TenantNode>
 stratum.getTenantBySlug(slug, includeArchived?): Promise<TenantNode>
 stratum.listTenants(pagination): Promise<PaginatedResult<TenantNode>>
 stratum.updateTenant(id, patch, audit?): Promise<TenantNode>
-stratum.deleteTenant(id, audit?): Promise<void>
 stratum.moveTenant(id, newParentId, audit?): Promise<TenantNode>
 stratum.getAncestors(id): Promise<TenantNode[]>
 stratum.getRoot(id): Promise<TenantNode>
@@ -168,11 +171,10 @@ stratum.activateTenant(id, audit?): Promise<TenantNode>
 ```
 
 - `suspendTenant`: a reversible block on access. Rejects if the tenant is not active or has active children (suspend leaf-first). Reverse with `resumeTenant`.
-- `archiveTenant`: a reversible soft delete. Accepts an active or suspended tenant; rejects if already archived or it has active children. Reverse with `resumeTenant`. This is the canonical name for what `deleteTenant` does.
+- `archiveTenant`: a reversible soft delete. Accepts an active or suspended tenant; rejects if already archived or it has active children. Reverse with `resumeTenant`.
 - `resumeTenant`: returns a suspended or archived tenant to active. Rejects if the tenant is already active or its parent is not active (resume top-down).
 - `activateTenant`: moves a `pending` tenant, created with its own schema or database, to active once its storage exists.
 - The control plane has a route only for archiving (`DELETE /api/v1/tenants/:id`). It has no route to suspend, resume or activate a tenant, so call these methods from the library. (`POST /api/v1/tenants` activates a tenant itself once it has provisioned the storage.)
-- `deleteTenant(id, audit?)` is retained as a **deprecated alias of `archiveTenant`**; prefer `archiveTenant`.
 
 See the [tenant lifecycle guide](/guides/tenant-lifecycle/) for the full state machine and descendant rules.
 
@@ -350,6 +352,8 @@ stratum.purgeTenant(tenantId, audit?): Promise<void>
 stratum.purgeExpiredData(retentionDays?): Promise<{ deleted_count: number }>
 ```
 
+`purgeTenant` throws `TenantNotFoundError` (code `TENANT_NOT_FOUND`, HTTP 404) when no tenant has the ID, and changes nothing. A second purge of the same tenant gets this error.
+
 ### Regions
 
 ```typescript
@@ -524,8 +528,6 @@ import {
   bootstrapRolesSql,   // bootstrapRolesSql({ adminRole?, appRole?, controlRole?, schema? }): role setup SQL
   inspectRoleModel,    // inspectRoleModel({ appPool?, adminPool? }): the role-model checks as data
   adminLoginIssues,    // adminLoginIssues(pool, controlRole): why the login cannot act as the control plane
-  stratumSchemas,      // stratumSchemas(client): the schemas that have Stratum tables
-  migrationNames,      // migrationNames(): the migrations of this release
   runScopedJob,        // runScopedJob(pool, tenantId, fn): tenant-scoped background job
   verifyWebhookSignature,
   signWebhookPayload,
@@ -559,7 +561,7 @@ await withTransaction(pool, async (client) => {
 
 ## Prerequisites
 
-`@stratum-hq/lib` needs PostgreSQL with the `uuid-ossp` and `ltree` extensions, and the Stratum tables. Create the extensions as a superuser (or your provider's administrative login). Then create the tables in one of these ways:
+`@stratum-hq/lib` needs PostgreSQL 16 or later and the Stratum tables. It needs no extension, and no superuser for one. Create the tables in one of these ways:
 
 ```typescript
 import { migrate } from "@stratum-hq/lib";

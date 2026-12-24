@@ -1,6 +1,6 @@
 ---
 title: "@stratum-hq/mysql"
-description: MySQL tenant isolation with three strategies, ORM integrations, and View utilities.
+description: MySQL tenant isolation with three strategies and ORM integrations.
 ---
 
 `@stratum-hq/mysql` adds multi-tenant row isolation for applications using MySQL. Three isolation strategies are available: shared table, table-per-tenant, and database-per-tenant. Includes integrations for TypeORM, Knex, and Sequelize.
@@ -29,10 +29,9 @@ await adapter.scopedInsert("acme", "users", { name: "Alice" });
 
 - **Three isolation strategies**: shared table, table-per-tenant, database-per-tenant
 - **Structured query methods**: `scopedSelect`, `scopedInsert`, `scopedUpdate`, `scopedDelete` with automatic tenant_id injection
-- **TypeORM subscriber**: auto-injects tenant_id on insert via AsyncLocalStorage
+- **TypeORM subscriber**: auto-injects tenant_id on insert via AsyncLocalStorage. TypeORM 1.x requires Node.js `^20.19.0 || ^22.13.0 || >=24.11.0`, so use the subscriber on Node.js 22.13 or a later 22 release, or on Node.js 24.11 or later
 - **Knex helper**: `withTenantScope()` wraps query builders with automatic WHERE clause
 - **Sequelize adapter**: `withMysqlTenantScope()` with try/finally session variable cleanup
-- **MySQL View utilities**: `createTenantView()` is deprecated and throws, because MySQL views cannot read session variables; `dropTenantView()` and `setTenantSession()` are deprecated, and 2.0 removes them
 - **GDPR purge**: `purgeTenantData()` across all three strategies
 - **LRU pool manager**: active query tracking, idle timeout, configurable eviction
 

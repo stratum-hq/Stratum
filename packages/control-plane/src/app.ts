@@ -65,9 +65,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     routerOptions: { maxParamLength: 254 },
   });
 
-  // With DATABASE_ADMIN_URL the library runs on the admin login, as the
-  // control role of migration 032, and sets no app.bypass_rls. Without it,
-  // everything runs on DATABASE_URL as in earlier releases.
+  // The library runs on the admin login, as a member of the control role.
   const adminPool = getAdminPool();
   const stratum = new Stratum({
     pool: getPool(),
@@ -75,19 +73,13 @@ export async function buildApp(): Promise<FastifyInstance> {
     controlRole: config.controlRole,
     allowLegacyKeyHashes: config.allowLegacyKeyHashes,
     keyPrefix: config.nodeEnv === "production" ? "sk_live_" : "sk_test_",
+    // Only local development and test runs start with an unsafe application login.
+    enforceRls: config.nodeEnv !== "development" && config.nodeEnv !== "test",
   });
-  // Checks the logins against the role model and logs each problem: both
-  // logins with DATABASE_ADMIN_URL, else whether the DATABASE_URL login is a
-  // member of the control role. Migrations run separately (db/migrate.ts).
-  if (adminPool) {
-    await stratum.initialize();
-  } else {
-    // As before 1.8, the server starts without the admin login even when
-    // the check cannot read the database yet.
-    await stratum.initialize().catch((err: unknown) => {
-      app.log.warn(`Could not check the database role model: ${err instanceof Error ? err.message : String(err)}`);
-    });
-  }
+  // Checks both logins against the role model and logs each problem. With
+  // enforceRls, a problem of the application login stops the start.
+  // Migrations run separately (db/migrate.ts).
+  await stratum.initialize();
 
   await app.register(helmet, {
     contentSecurityPolicy: {

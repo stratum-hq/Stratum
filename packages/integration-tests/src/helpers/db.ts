@@ -1,9 +1,5 @@
 import pg from "pg";
-import path from "node:path";
-import fs from "node:fs";
-import { fileURLToPath } from "node:url";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { APP_READ_TABLES, migrate } from "@stratum-hq/lib";
 
 const TEST_DATABASE_URL =
   process.env.DATABASE_URL ||
@@ -12,55 +8,89 @@ const TEST_DATABASE_URL =
 let pool: pg.Pool | null = null;
 
 /**
- * Admin mode (STRATUM_IT_ADMIN_POOL=1): the suites pass `adminPool` to
- * Stratum, a login that is NOT a superuser and has no BYPASSRLS, and that
- * reaches the Stratum tables only as a member of the control role
- * (migration 032). The library then sets no app.bypass_rls of its own, so
- * every library call proves the control role is enough. getPool() stays the
- * superuser connection the suites use for fixtures and assertions.
+ * The suites pass Stratum two logins, neither a superuser nor BYPASSRLS:
  *
- * The admin login is `<STRATUM_IT_ROLE_PREFIX>lib_admin` (default prefix
- * stratum_it_). runMigrations() creates it and grants it the control role.
- * Roles are cluster-wide; drop it after the run.
+ * - getAdminPool(): the admin login, which reaches the Stratum tables only as a
+ *   member of the control role. Every library call then proves that the control
+ *   role is enough.
+ * - getAppPool(): the application login, which row-level security limits and
+ *   which may only read the read-list tables.
+ *
+ * getPool() stays the superuser connection the suites use for fixtures and
+ * assertions. The logins are `<STRATUM_IT_ROLE_PREFIX>lib_admin` and
+ * `..._lib_app` (default prefix stratum_it_). runMigrations() creates them.
+ * Roles are cluster-wide; drop them after the run.
  */
-const ADMIN_MODE = process.env.STRATUM_IT_ADMIN_POOL === "1";
-const ADMIN_ROLE = `${process.env.STRATUM_IT_ROLE_PREFIX || "stratum_it_"}lib_admin`;
-const ADMIN_PASSWORD = "lib_admin_pw";
+const PREFIX = process.env.STRATUM_IT_ROLE_PREFIX || "stratum_it_";
+const ADMIN = { role: `${PREFIX}lib_admin`, password: "lib_admin_pw" };
+const APP = { role: `${PREFIX}lib_app`, password: "lib_app_pw" };
 let adminPool: pg.Pool | null = null;
-let adminReady = false;
+let appPool: pg.Pool | null = null;
+let rolesReady = false;
 
-/** The admin pool in admin mode, otherwise undefined (Stratum's legacy single-pool mode). */
-export function getAdminPool(): pg.Pool | undefined {
-  if (!ADMIN_MODE) return undefined;
-  if (!adminReady) {
-    throw new Error("STRATUM_IT_ADMIN_POOL=1: call runMigrations() before getAdminPool()");
-  }
-  if (!adminPool) {
-    const u = new URL(TEST_DATABASE_URL);
-    u.username = ADMIN_ROLE;
-    u.password = ADMIN_PASSWORD;
-    adminPool = new pg.Pool({ connectionString: u.toString(), max: 5, idleTimeoutMillis: 5000 });
-  }
+function loginUrl(login: { role: string; password: string }): string {
+  const u = new URL(TEST_DATABASE_URL);
+  u.username = login.role;
+  u.password = login.password;
+  return u.toString();
+}
+
+function loginPool(login: { role: string; password: string }): pg.Pool {
+  if (!rolesReady) throw new Error("call runMigrations() before getAdminPool() or getAppPool()");
+  return new pg.Pool({ connectionString: loginUrl(login), max: 5, idleTimeoutMillis: 5000 });
+}
+
+export function getAdminPool(): pg.Pool {
+  adminPool ??= loginPool(ADMIN);
   return adminPool;
 }
 
-/** Creates the admin login and makes it a member of the control role. */
-async function prepareAdminRole(p: pg.Pool): Promise<void> {
+export function getAppPool(): pg.Pool {
+  appPool ??= loginPool(APP);
+  return appPool;
+}
+
+/**
+ * Points the environment of the control plane at the two logins. Call it after
+ * runMigrations() and before buildApp(). Call the returned function to restore
+ * the environment.
+ */
+export function useControlPlaneLogins(): () => void {
+  const saved = { DATABASE_URL: process.env.DATABASE_URL, DATABASE_ADMIN_URL: process.env.DATABASE_ADMIN_URL };
+  process.env.DATABASE_URL = loginUrl(APP);
+  process.env.DATABASE_ADMIN_URL = loginUrl(ADMIN);
+  return () => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  };
+}
+
+/** Creates a login that is neither a superuser nor BYPASSRLS. */
+async function createLogin(p: pg.Pool, login: { role: string; password: string }, attributes = ""): Promise<void> {
+  await p.query(`DO $$ BEGIN
+    CREATE ROLE "${login.role}" LOGIN PASSWORD '${login.password}' NOSUPERUSER NOBYPASSRLS ${attributes};
+  EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);
+}
+
+/** Creates the two logins, and gives each its share of the role model. */
+async function prepareRoles(p: pg.Pool): Promise<void> {
   const db = new URL(TEST_DATABASE_URL).pathname.slice(1);
   const control = await p.query<{ role: string }>(
     `SELECT DISTINCT r::text AS role FROM pg_policies p, unnest(p.roles) r
       WHERE p.policyname = 'stratum_control_plane'`,
   );
   if (control.rows.length !== 1) {
-    throw new Error("STRATUM_IT_ADMIN_POOL=1 needs migration 032 and exactly one control role");
+    throw new Error("the integration tests need exactly one control role");
   }
-  await p.query(`DO $$ BEGIN
-    CREATE ROLE "${ADMIN_ROLE}" LOGIN PASSWORD '${ADMIN_PASSWORD}' NOSUPERUSER NOBYPASSRLS CREATEDB;
-  EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);
-  await p.query(`GRANT "${control.rows[0].role}" TO "${ADMIN_ROLE}" WITH INHERIT TRUE, SET TRUE`);
+  await createLogin(p, ADMIN, "CREATEDB");
+  await p.query(`GRANT "${control.rows[0].role}" TO "${ADMIN.role}" WITH INHERIT TRUE, SET TRUE`);
   // Schema-per-tenant isolation creates schemas in this database.
-  await p.query(`GRANT CREATE ON DATABASE "${db}" TO "${ADMIN_ROLE}"`);
-  adminReady = true;
+  await p.query(`GRANT CREATE ON DATABASE "${db}" TO "${ADMIN.role}"`);
+  await createLogin(p, APP);
+  await p.query(`GRANT SELECT ON ${APP_READ_TABLES.join(", ")} TO "${APP.role}"`);
+  rolesReady = true;
 }
 
 export function getPool(): pg.Pool {
@@ -79,6 +109,10 @@ export async function closePool(): Promise<void> {
     await adminPool.end();
     adminPool = null;
   }
+  if (appPool) {
+    await appPool.end();
+    appPool = null;
+  }
   if (pool) {
     await pool.end();
     pool = null;
@@ -86,65 +120,13 @@ export async function closePool(): Promise<void> {
 }
 
 /**
- * Run all migrations against the test database.
- * Mirrors the control-plane migration runner logic.
+ * Bring the test database to the newest schema, with migrate() of the workspace
+ * library, and create the admin and application logins.
  */
 export async function runMigrations(): Promise<void> {
   const p = getPool();
-
-  // Create extensions required by Stratum
-  await p.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
-  await p.query(`CREATE EXTENSION IF NOT EXISTS "ltree"`);
-
-  // Create _migrations table if not exists
-  await p.query(`
-    CREATE TABLE IF NOT EXISTS _migrations (
-      name TEXT PRIMARY KEY,
-      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    )
-  `);
-
-  // Find migration files
-  const migrationsDir = path.resolve(
-    __dirname,
-    "../../../../packages/lib/src/migrations",
-  );
-
-  const files = fs
-    .readdirSync(migrationsDir)
-    .filter((f) => f.endsWith(".sql"))
-    .sort();
-
-  for (const file of files) {
-    // Check if already applied
-    const applied = await p.query(
-      "SELECT 1 FROM _migrations WHERE name = $1",
-      [file],
-    );
-    if (applied.rows.length > 0) continue;
-
-    const sql = fs.readFileSync(path.join(migrationsDir, file), "utf-8");
-
-    // Skip empty / comment-only migrations (like the neutered 011)
-    const meaningful = sql
-      .split("\n")
-      .filter(
-        (line) => !line.trim().startsWith("--") && line.trim().length > 0,
-      );
-
-    if (meaningful.length > 0) {
-      // Skip the BYPASSRLS check in 001_init.sql for test user
-      const safeSql = sql.replace(
-        /DO \$\$ BEGIN[\s\S]*?END \$\$;/,
-        "-- BYPASSRLS check skipped in test environment",
-      );
-      await p.query(safeSql);
-    }
-
-    await p.query("INSERT INTO _migrations (name) VALUES ($1)", [file]);
-  }
-
-  if (ADMIN_MODE && !adminReady) await prepareAdminRole(p);
+  await migrate({ pool: p });
+  if (!rolesReady) await prepareRoles(p);
 }
 
 /**
@@ -185,7 +167,7 @@ export async function cleanTestData(): Promise<void> {
   ];
   for (const table of tables) {
     await p.query(`DELETE FROM "${table}" WHERE 1=1`).catch(() => {
-      // Table may not exist yet (e.g., abac_policies before migration 017)
+      // Table may not exist yet
     });
   }
 }

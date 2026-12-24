@@ -42,18 +42,21 @@ Every SaaS team starts with `tenant_id` on every table. It works until the produ
 - A compliance audit lands, and you scramble to add audit logging, data export, and purge.
 - A large customer demands data isolation, and you migrate off shared tables to schema-per-tenant while it's live.
 
-We built Stratum so none of those turn into a rewrite. Tenants are a tree in PostgreSQL, stored as an `ltree` path, with advisory locks around create and move. Config resolves root to leaf, and a parent can lock a key for its whole subtree. Permissions flow down the tree as LOCKED, INHERITED, or DELEGATED, with cascade revocation, and ABAC policies resolve deny-overrides-allow. You can start flat: an organization is just a root tenant, so you add children under it when you need them.
+We built Stratum so none of those turn into a rewrite. Tenants are a tree in PostgreSQL, stored as a path of ids, with advisory locks around create and move. Config resolves root to leaf, and a parent can lock a key for its whole subtree. Permissions flow down the tree as LOCKED, INHERITED, or DELEGATED, with cascade revocation, and ABAC policies resolve deny-overrides-allow. You can start flat: an organization is just a root tenant, so you add children under it when you need them.
 
 Around that core: three PostgreSQL isolation strategies (shared tables with RLS, schema-per-tenant, database-per-tenant) chosen per tenant, with parallel strategies for MongoDB and MySQL. There's also AES-256-GCM field encryption with key rotation, an audit log with before/after state, GDPR export (Article 20) and hard purge (Article 17), signed webhooks with retries and a dead letter queue, scoped API keys, and multi-region. We built it for B2B SaaS and MSP/MSSP products, where tenants nest.
 
 ## Requirements
 
-- **Node.js 20 or later.**
-- **PostgreSQL 16 or later**, with the `uuid-ossp` and `ltree` extensions. Stratum's own tables always live here, even when your application data is in MongoDB or MySQL. The first migration creates both extensions if its role is allowed to.
+- **Node.js 22.12 or later.**
+- **PostgreSQL 16 or later**. Stratum needs no extension, and no superuser for one. Stratum's own tables always live here, even when your application data is in MongoDB or MySQL.
 - **MongoDB 6.0 or later**, only for `@stratum-hq/mongodb`. Its `watchDeletes` change-stream option needs a replica set or a sharded cluster.
 - **MySQL 8**, only for `@stratum-hq/mysql`.
 
 ## Install
+
+> [!NOTE]
+> This branch is Stratum 2.0, which is a release candidate. Install it with the tag `next`: `npm install @stratum-hq/lib@next pg`. Without the tag, npm installs 1.11, whose code and docs are at [v1.11.1](https://github.com/stratum-hq/Stratum/tree/v1.11.1).
 
 ```bash
 npm install @stratum-hq/lib pg
@@ -63,33 +66,54 @@ To start a new project instead, `npx @stratum-hq/create my-app` scaffolds one wi
 
 ## Quick start
 
-```typescript
+Stratum uses two PostgreSQL logins. The **admin login** is for Stratum only: it creates the Stratum tables and reads them across tenants. The **application login** is for your own queries: row-level security applies to it, and it cannot write the Stratum tables. The [quick start in the docs](https://docs.stratum-hq.org/getting-started/quick-start/) has a `compose.yaml` that starts PostgreSQL and creates both logins with one command. For your own database, see [Set up the roles](https://docs.stratum-hq.org/guides/hardening-roles/#set-up-the-roles).
+
+```js
 import { Pool } from "pg";
 import { Stratum } from "@stratum-hq/lib";
 
-const stratum = new Stratum({
-  pool: new Pool({ connectionString: process.env.DATABASE_URL }),
-  autoMigrate: true,
-});
+// The admin login: only Stratum uses it.
+const adminPool = new Pool({ connectionString: process.env.DATABASE_ADMIN_URL });
+// The application login: your queries use it, under row-level security.
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+// autoMigrate creates the Stratum tables on the first run.
+const stratum = new Stratum({ adminPool, pool, autoMigrate: true });
 await stratum.initialize();
 
-const org = await stratum.createOrganization({ name: "Acme Corp", slug: "acme" });
-await stratum.setConfig(org.id, "seat_limit", { value: 25 });
+// Create a parent tenant and a child tenant. A second run finds both.
+const msp = await stratum.getTenantBySlug("northstar").catch(() =>
+  stratum.createTenant({ name: "NorthStar MSP", slug: "northstar" }),
+);
+const client = await stratum.getTenantBySlug("client_alpha").catch(() =>
+  stratum.createTenant({
+    name: "Client Alpha",
+    slug: "client_alpha",
+    parent_id: msp.id,
+  }),
+);
 
-const config = await stratum.resolveConfig(org.id);
-console.log(config.seat_limit.value); // 25
+// Set a value on the parent. The child inherits it.
+await stratum.setConfig(msp.id, "max_seats", { value: 500 });
+const config = await stratum.resolveConfig(client.id);
+console.log(config.max_seats.value); // 500
+
+await Promise.all([pool.end(), adminPool.end()]);
 ```
 
-`autoMigrate: true` creates Stratum's tables on the first `initialize()`. There's no CLI step and no Docker requirement, only a PostgreSQL connection string. Pass it as `connectionString`: a bare `new Pool()` reads only the `PG*` variables (`PGHOST`, `PGUSER`, `PGDATABASE`, and so on), not `DATABASE_URL`.
+Save the program as `quickstart.mjs`, set the two connection strings, and run it:
 
-The first run logs a warning that Stratum was created without `adminPool` and uses the legacy `app.bypass_rls` path. That's normal for a single pool in 1.x. `adminPool` becomes required in 2.0, and [Hardening: separate admin and app roles](https://docs.stratum-hq.org/guides/hardening-roles/) shows how to set it up. Outside `NODE_ENV=development` or `test`, Stratum also refuses to start without `STRATUM_ENCRYPTION_KEY` and `STRATUM_HKDF_SALT`; see [environment variables](https://docs.stratum-hq.org/getting-started/installation/#environment-variables).
+```bash
+export DATABASE_ADMIN_URL=postgres://stratum_admin:admin_dev@localhost:5432/app
+export DATABASE_URL=postgres://stratum_app:app_dev@localhost:5432/app
+node quickstart.mjs
+```
 
-When you're ready for parent and child tenants:
+`autoMigrate: true` creates Stratum's tables on the first `initialize()`. Pass each connection string as `connectionString`: a bare `new Pool()` reads only the `PG*` variables (`PGHOST`, `PGUSER`, `PGDATABASE`, and so on), not `DATABASE_URL`. `new Stratum()` throws an error without `adminPool`. Outside `NODE_ENV=development` or `test`, Stratum also refuses to start without `STRATUM_ENCRYPTION_KEY` and `STRATUM_HKDF_SALT`; see [environment variables](https://docs.stratum-hq.org/getting-started/installation/#environment-variables).
+
+A parent can also lock a key:
 
 ```typescript
-const msp = await stratum.createTenant({ name: "NorthStar MSP", slug: "northstar" });
-const client = await stratum.createTenant({ name: "Client Alpha", slug: "client_alpha", parent_id: msp.id });
-
 await stratum.setConfig(msp.id, "max_seats", { value: 500, locked: true });
 const resolved = await stratum.resolveConfig(client.id);
 // resolved.max_seats → { value: 500, inherited: true, locked: true, source_tenant_id: msp.id }

@@ -45,7 +45,7 @@ describe("scan --generate", () => {
   it("generates a policy that reads the tenant setting with NULLIF", async () => {
     (connectDb as Mock).mockResolvedValue(fakePool());
     (scanTables as Mock).mockResolvedValue([
-      { table_name: "orders", has_tenant_id: true, rls_enabled: false, rls_forced: false, has_policy: false },
+      { table_name: "orders", schema_name: "public", relname: "orders", has_tenant_id: true, rls_enabled: false, rls_forced: false, has_policy: false },
     ]);
 
     await scan([], { generate: true });
@@ -59,8 +59,8 @@ describe("scan --generate", () => {
   it("writes only SQL to stdout and the report to stderr", async () => {
     (connectDb as Mock).mockResolvedValue(fakePool());
     (scanTables as Mock).mockResolvedValue([
-      { table_name: "orders", has_tenant_id: false, rls_enabled: false, rls_forced: false, has_policy: false },
-      { table_name: "invoices", has_tenant_id: true, rls_enabled: true, rls_forced: true, has_policy: true },
+      { table_name: "orders", schema_name: "public", relname: "orders", has_tenant_id: false, rls_enabled: false, rls_forced: false, has_policy: false },
+      { table_name: "invoices", schema_name: "public", relname: "invoices", has_tenant_id: true, rls_enabled: true, rls_forced: true, has_policy: true },
     ]);
 
     await scan([], { generate: true });
@@ -80,7 +80,7 @@ describe("scan --generate", () => {
   it("keeps the report on stdout without --generate", async () => {
     (connectDb as Mock).mockResolvedValue(fakePool());
     (scanTables as Mock).mockResolvedValue([
-      { table_name: "orders", has_tenant_id: false, rls_enabled: false, rls_forced: false, has_policy: false },
+      { table_name: "orders", schema_name: "public", relname: "orders", has_tenant_id: false, rls_enabled: false, rls_forced: false, has_policy: false },
     ]);
 
     await scan([], {});
@@ -93,7 +93,7 @@ describe("scan --generate", () => {
   it("adds tenant_id without a foreign key when the tenants table does not exist", async () => {
     (connectDb as Mock).mockResolvedValue(fakePool(false));
     (scanTables as Mock).mockResolvedValue([
-      { table_name: "orders", has_tenant_id: false, rls_enabled: false, rls_forced: false, has_policy: false },
+      { table_name: "orders", schema_name: "public", relname: "orders", has_tenant_id: false, rls_enabled: false, rls_forced: false, has_policy: false },
     ]);
 
     await scan([], { generate: true });
@@ -105,11 +105,26 @@ describe("scan --generate", () => {
   it("references tenants(id) when the tenants table exists", async () => {
     (connectDb as Mock).mockResolvedValue(fakePool(true));
     (scanTables as Mock).mockResolvedValue([
-      { table_name: "orders", has_tenant_id: false, rls_enabled: false, rls_forced: false, has_policy: false },
+      { table_name: "orders", schema_name: "public", relname: "orders", has_tenant_id: false, rls_enabled: false, rls_forced: false, has_policy: false },
     ]);
 
     await scan([], { generate: true });
 
     expect(stdout()).toContain('ALTER TABLE "orders" ADD COLUMN tenant_id UUID REFERENCES tenants(id);');
+  });
+
+  it("names a table outside public with its schema", async () => {
+    (connectDb as Mock).mockResolvedValue(fakePool(true));
+    (scanTables as Mock).mockResolvedValue([
+      {
+        table_name: "shop.orders", schema_name: "shop", relname: "orders",
+        has_tenant_id: false, rls_enabled: false, rls_forced: false, has_policy: false,
+      },
+    ]);
+
+    await scan([], { generate: true });
+
+    expect(stdout()).toContain('ALTER TABLE "shop"."orders" ENABLE ROW LEVEL SECURITY;');
+    expect(stdout()).toContain('CREATE INDEX "idx_orders_tenant" ON "shop"."orders"(tenant_id);');
   });
 });

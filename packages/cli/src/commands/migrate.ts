@@ -4,7 +4,9 @@ import {
   connectAdminDb,
   controlRoleFlag,
   crossTenantRunner,
+  findStratumSchema,
   quoteIdent,
+  requireAdminConnectionString,
   scanTables,
   type TableInfo,
 } from "../utils/db.js";
@@ -50,16 +52,23 @@ export function parseTenantFlag(flags: Record<string, string | boolean>): string
 /** Whether a tenant id is a row of Stratum's tenants table. */
 type TenantLookup = (tenantId: string) => Promise<boolean>;
 
-/** Throws unless `tenantId` is a row in the tenants table, when that table exists. */
+/** Whether the schema `schema` has a tenants table. */
+async function hasTenantsTable(db: import("pg").Pool | import("pg").PoolClient, schema: string): Promise<boolean> {
+  const res = await db.query(
+    "SELECT 1 FROM pg_catalog.pg_tables WHERE schemaname = $1 AND tablename = 'tenants'",
+    [schema],
+  );
+  return res.rows.length > 0;
+}
+
+/** Throws unless `tenantId` is a row in the tenants table of `schema`, when that table exists. */
 async function assertTenantExists(
   client: import("pg").PoolClient,
   tenantId: string,
   tenantExists: TenantLookup,
+  schema: string,
 ): Promise<void> {
-  const hasTenants = await client.query(
-    "SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants'",
-  );
-  if (hasTenants.rows.length === 0) return;
+  if (!(await hasTenantsTable(client, schema))) return;
 
   if (!(await tenantExists(tenantId))) {
     throw new Error(`Tenant "${tenantId}" does not exist in the tenants table.`);
@@ -93,6 +102,7 @@ async function migrateTable(
   info: TableInfo,
   tenantId: string | undefined,
   tenantExists: TenantLookup,
+  stratumSchema: string,
 ): Promise<void> {
   const safe = validateTableName(tableName);
   const client = await pool.connect();
@@ -127,7 +137,7 @@ async function migrateTable(
         // The column starts nullable so that existing rows get a real tenant, not a placeholder.
         await client.query(`ALTER TABLE ${table} ADD COLUMN tenant_id UUID`);
         if (rowCount > 0) {
-          await assertTenantExists(client, tenantId as string, tenantExists);
+          await assertTenantExists(client, tenantId as string, tenantExists, stratumSchema);
           await client.query(`UPDATE ${table} SET tenant_id = $1 WHERE tenant_id IS NULL`, [
             tenantId,
           ]);
@@ -173,21 +183,20 @@ async function migrateTable(
     }
 
     // Add FK to tenants table if it exists
-    const hasTenants = await client.query(
-      "SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants'",
-    );
-    if (hasTenants.rows.length > 0) {
+    if (await hasTenantsTable(client, stratumSchema)) {
+      const tenants = `${quoteIdent(stratumSchema)}.tenants`;
       const fkName = `fk_${safe}_tenant_id`;
       const hasFk = await client.query(
         "SELECT 1 FROM information_schema.table_constraints WHERE constraint_name = $1",
         [fkName],
       );
       if (hasFk.rows.length === 0) {
-        // The role model of migration 032 grants the application login
+        // The role model grants the application login
         // SELECT on tenants, not REFERENCES, so a foreign key to it needs a
         // grant that the operator chooses to give.
         const canReference = await client.query(
-          "SELECT has_column_privilege('public.tenants', 'id', 'REFERENCES') AS ok",
+          "SELECT has_column_privilege($1, 'id', 'REFERENCES') AS ok",
+          [tenants],
         );
         if (canReference.rows[0]?.ok !== true) {
           throw new Error(
@@ -198,7 +207,7 @@ async function migrateTable(
         }
         await client.query(
           `ALTER TABLE ${table} ADD CONSTRAINT ${fkName}
-           FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE NOT VALID`,
+           FOREIGN KEY (tenant_id) REFERENCES ${tenants}(id) ON DELETE CASCADE NOT VALID`,
         );
         await client.query(`ALTER TABLE ${table} VALIDATE CONSTRAINT ${fkName}`);
         log.success(`Foreign key ${fkName} created`);
@@ -242,19 +251,29 @@ export async function migrate(
     throw err;
   }
   // Stratum's tenants table has FORCE RLS, so the lookup runs as the control
-  // role on the admin login, or under the legacy administrative bypass, on a
-  // connection of its own: nothing of it reaches the migration's transaction.
+  // role on the admin login, on a connection of its own: nothing of it
+  // reaches the migration's transaction.
+  let stratumSchema: string | null = null;
   const tenantExists: TenantLookup = async (id) => {
-    const run = await crossTenantRunner(pool, adminPool, controlRole);
+    // The check before the modes refuses a run without the admin login.
+    const run = await crossTenantRunner(adminPool as import("pg").Pool, controlRole, stratumSchema);
     const found = await run((client, schema) => client.query(`SELECT 1 FROM ${schema}.tenants WHERE id = $1`, [id]));
     return found.rows.length > 0;
   };
 
   try {
+    stratumSchema = await findStratumSchema(pool, flags, adminPool);
+    const schema = stratumSchema ?? "public";
+    // --tenant makes the command read Stratum's tenants table. Refuse before
+    // the first prompt or change.
+    if (tenantId && !adminPool && !flags["scan"] && (await hasTenantsTable(pool, schema))) {
+      requireAdminConnectionString(flags);
+    }
+
     if (flags["scan"]) {
       // Scan mode
       log.heading("Database Table Scan");
-      const tables = await scanTables(pool, controlRole);
+      const tables = await scanTables(pool, controlRole, undefined, schema);
 
       if (tables.length === 0) {
         log.info("No user tables found in the public schema.");
@@ -303,7 +322,7 @@ export async function migrate(
     } else if (flags["all"]) {
       // Migrate all unmigrated tables
       log.heading("Migrate All Tables");
-      const tables = await scanTables(pool, controlRole);
+      const tables = await scanTables(pool, controlRole, undefined, schema);
       const unmigrated = tables.filter(
         (t) => !t.has_tenant_id || !t.rls_enabled || !t.rls_forced || !t.has_policy,
       );
@@ -353,7 +372,7 @@ export async function migrate(
       for (const table of migratable) {
         console.log();
         log.heading(`Migrating: ${table.table_name}`);
-        await migrateTable(pool, "public", table.table_name, table, tenantId, tenantExists);
+        await migrateTable(pool, "public", table.table_name, table, tenantId, tenantExists, schema);
       }
 
       console.log();
@@ -370,9 +389,9 @@ export async function migrate(
       }
       log.heading(`Migrate: ${tableName}`);
 
-      const schema = await resolveTableSchema(pool, validateTableName(tableName));
-      const [info] = await scanTables(pool, controlRole, { schema, table: tableName });
-      if (!info) throw new Error(`Table "${tableName}" does not exist in schema "${schema}"`);
+      const tableSchema = await resolveTableSchema(pool, validateTableName(tableName));
+      const [info] = await scanTables(pool, controlRole, { schema: tableSchema, table: tableName }, schema);
+      if (!info) throw new Error(`Table "${tableName}" does not exist in schema "${tableSchema}"`);
 
       if (info.has_tenant_id && info.rls_enabled && info.rls_forced && info.has_policy) {
         log.success(`${tableName} is already fully migrated.`);
@@ -392,7 +411,7 @@ export async function migrate(
         return;
       }
 
-      await migrateTable(pool, schema, tableName, info, tenantId, tenantExists);
+      await migrateTable(pool, tableSchema, tableName, info, tenantId, tenantExists, schema);
     } else {
       console.error("Usage: stratum migrate <table> | --scan | --all [--tenant <uuid>]");
       process.exit(1);

@@ -2,7 +2,7 @@
 id: prisma-and-names
 feature: Prisma and removed names
 epic: "Epic 6: Prisma and removed names"
-status: issued
+status: built
 issues: [690, 691, 692, 693]
 mockups: []
 ---
@@ -51,8 +51,11 @@ None.
 
 ### Prisma
 
-- `PrismaAdapter`, `SchemaPrismaAdapter` and `DatabasePrismaAdapter` accept a Prisma 7 client. A client without `$extends` gets an error that names Prisma 7 and links the recipe.
-- The recipe for Prisma 8 sets the tenant in a transaction and runs the queries on this transaction. It uses only the documented API: <https://www.prisma.io/docs/orm>. A test in CI runs the code of the recipe against a real PostgreSQL with row-level security.
+- `PrismaAdapter`, `SchemaPrismaAdapter` and `DatabasePrismaAdapter` accept a Prisma 7 client. A client without `$extends` gets an error that names Prisma 7 and links the recipe. `PrismaAdapter` cannot tell a Prisma 5 or 6 client from a Prisma 7 client, so the migration guide says to upgrade first.
+- `SchemaPrismaAdapter` and `DatabasePrismaAdapter` need the option `driverAdapter`.
+- Each statement of a tenant client of `SchemaPrismaAdapter` runs with `search_path` set to the tenant schema, also raw SQL. `DatabasePrismaAdapter` does the same when the URL has a `schema` parameter. A statement outside a transaction takes four round trips.
+- `@stratum-hq/db-adapters` declares no peer range for Prisma, because the adapters do not import it. CI runs the isolation tests with Prisma 7.0.0 and the latest 7.
+- The recipe for Prisma 8 sets the tenant in a transaction and runs the queries on this transaction. It uses only the documented API: <https://www.prisma.io/docs/orm>. A test in CI runs the code of the recipe against a real PostgreSQL with row-level security. Prisma 8 needs Node.js 22.18, 24.11 or 26, which is more than the minimum of Stratum.
 - `@stratum-hq/create` generates Prisma 7 projects.
 
 ### Removed names
@@ -67,6 +70,8 @@ None.
 | `createTenantView`, `dropTenantView`, `setTenantSession` | mysql | The scoped methods of the shared adapter |
 | `deleteTenant` | lib, sdk | `archiveTenant` or `purgeTenant` |
 
+- A test in CI runs the Sequelize pattern from the text of the migration guide. The guide says that PostgreSQL does not apply row-level security to `TRUNCATE`.
+- `warnDeprecated` of `core` stays, because it is a public export for later deprecations.
 - [2.0 schema](03-schema.md) removes `tenant.purged` from the stored webhooks.
 - The audit action `tenant.purged` stays. `purgeTenant` writes it.
 - `DELETE /api/v1/tenants/:id` stays. It archives the tenant, returns 204, and emits the webhook event and the audit action `tenant.deleted`, as in 1.x (see Q3 in `spec.md`). For this, the class `Stratum` keeps one method that has the tag `@internal` and is not in the docs. Only the control plane calls it.

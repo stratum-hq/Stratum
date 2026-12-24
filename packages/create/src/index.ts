@@ -158,17 +158,16 @@ function generatePackageJson(projectName: string, template: Template): string {
       scripts:
         template === "nextjs"
           ? { dev: "next dev", build: "next build", start: "next start" }
-          : // Node 20 cannot run a .ts file, so dev runs the source through tsx.
+          : // Node.js 22.12 cannot run a .ts file without a flag, so dev uses tsx.
             { dev: "tsx watch --env-file=.env src/index.ts", build: "tsc", start: "node dist/index.js" },
       dependencies: deps,
       devDependencies: {
         typescript: "^5.3.0",
-        "@types/node": "^20.11.0",
+        "@types/node": "^22.12.0",
         ...(template === "nextjs" ? {} : { tsx: "^4.19.3", "@types/pg": "^8.11.0" }),
       },
       engines: {
-        // Next.js 16 needs Node.js 20.9 or later.
-        node: template === "nextjs" ? ">=20.9.0" : ">=20.0.0",
+        node: ">=22.12.0",
       },
     },
     null,
@@ -208,12 +207,7 @@ volumes:
 function generateInitSql(projectName: string): string {
   const dbName = databaseName(projectName, "postgres");
   return `-- Initialize ${projectName} database
--- Enable required extensions for Stratum multi-tenancy
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "ltree";
-
--- The ltree extension enables hierarchical tenant trees
--- uuid-ossp provides uuid_generate_v4() for tenant IDs
+-- Stratum needs no PostgreSQL extension.
 COMMENT ON DATABASE "${dbName}" IS 'Multi-tenant database for ${projectName}';
 ${postgresAppRoleSql(dbName)}`;
 }
@@ -301,7 +295,7 @@ npm run dev
 ${projectName}/
 ├── src/              # Application source
 ├── docker-compose.yml
-├── init.sql          # DB extensions (uuid-ossp, ltree)
+├── init.sql          # Database setup
 ├── .env.example
 ${template === "nextjs" ? "" : "├── tsconfig.json\n"}└── package.json
 \`\`\`
@@ -341,7 +335,7 @@ export function createProject(
   // docker-compose.yml
   writeFile(path.join(targetDir, "docker-compose.yml"), generateDockerCompose(projectName));
 
-  // init.sql (DB extensions)
+  // init.sql (database setup)
   writeFile(path.join(targetDir, "init.sql"), generateInitSql(projectName));
 
   // .env.example

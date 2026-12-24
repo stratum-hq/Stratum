@@ -8,6 +8,13 @@ export interface DbSetupFile {
 
 export function generateDbSetup(preset: StackPreset): DbSetupFile[] {
   const files = ormSetup(preset);
+  if (preset.database === "postgres") {
+    files.push({ filename: "scripts/stratum-migrate.mjs", content: STRATUM_MIGRATE });
+    files.push({ filename: "scripts/create-tenant.mjs", content: CREATE_TENANT });
+    // The Prisma and Drizzle rls presets keep their tables outside public.
+    const appSchema = preset.strategy === "rls" && (preset.orm === "prisma" || preset.orm === "drizzle");
+    files.push({ filename: "scripts/stratum-doctor.mjs", content: stratumDoctorScript(appSchema) });
+  }
   if (preset.framework !== "nextjs") return files;
   // The bundler of Next.js does not resolve a `.js` specifier to a `.ts` file.
   // Node needs the `.js` in the other frameworks, so they keep it.
@@ -18,11 +25,12 @@ export function generateDbSetup(preset: StackPreset): DbSetupFile[] {
 }
 
 /**
- * Report whether the generated code constructs `Stratum` of @stratum-hq/lib.
- * Such a project needs the key material of the library in production.
+ * Report whether the generated code imports @stratum-hq/lib. The library
+ * refuses to load in production without its key material, so such a project
+ * needs it.
  */
-export function constructsStratum(preset: StackPreset): boolean {
-  return generateDbSetup(preset).some((file) => file.content.includes("new Stratum("));
+export function importsStratumLib(preset: StackPreset): boolean {
+  return generateDbSetup(preset).some((file) => file.content.includes('from "@stratum-hq/lib"'));
 }
 
 function ormSetup(preset: StackPreset): DbSetupFile[] {
@@ -198,6 +206,85 @@ const PRISMA_RLS_SQL = `-- Row-level security for the tenant-scoped tables of pr
 -- has no BYPASSRLS, so the policy applies to it.
 ${tenantIsolationPolicySql(`${PRISMA_APP_SCHEMA}.notes`)}`;
 
+const STRATUM_MIGRATE = `// Creates Stratum's tables, or updates them after an upgrade of
+// @stratum-hq/lib. Run it with: npm run stratum:migrate
+//
+// It connects with Stratum's own login, STRATUM_ADMIN_DATABASE_URL (see
+// init.sql), which then owns the tables. Never run it as the superuser: the
+// app role would get write access to them.
+import pg from "pg";
+import { migrate } from "@stratum-hq/lib";
+
+const url = process.env.STRATUM_ADMIN_DATABASE_URL;
+if (!url) throw new Error("STRATUM_ADMIN_DATABASE_URL must be set (see .env.example)");
+
+const pool = new pg.Pool({ connectionString: url });
+try {
+  await migrate({ pool, applyControlRole: true });
+} finally {
+  await pool.end();
+}
+console.log("Stratum's tables are up to date");
+`;
+
+const CREATE_TENANT = `// Creates a tenant with Stratum. Run npm run stratum:migrate first, then:
+//   npm run tenant:create -- <slug> [name]
+import pg from "pg";
+import { Stratum } from "@stratum-hq/lib";
+
+const [slug, name = slug] = process.argv.slice(2);
+if (!slug) {
+  console.error("Usage: npm run tenant:create -- <slug> [name]");
+  process.exit(1);
+}
+for (const key of ["DATABASE_URL", "STRATUM_ADMIN_DATABASE_URL"]) {
+  if (!process.env[key]) throw new Error(\`\${key} must be set (see .env.example)\`);
+}
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const adminPool = new pg.Pool({ connectionString: process.env.STRATUM_ADMIN_DATABASE_URL });
+try {
+  const tenant = await new Stratum({ pool, adminPool }).createTenant({ name, slug });
+  console.log(\`Created tenant \${slug} with ID \${tenant.id}\`);
+} finally {
+  await pool.end();
+  await adminPool.end();
+}
+`;
+
+/** scripts/stratum-doctor.mjs. With \`appSchema\`, the doctor also checks the tables in that schema. */
+function stratumDoctorScript(appSchema: boolean): string {
+  const searchPath = appSchema
+    ? `
+// stratum doctor checks the schemas on the search path of the app login. Your
+// tables are in the ${PRISMA_APP_SCHEMA} schema, so the doctor, and only the doctor, gets it
+// on its search path.
+const databaseUrl = new URL(process.env.DATABASE_URL);
+const options = databaseUrl.searchParams.get("options") ?? process.env.PGOPTIONS;
+databaseUrl.searchParams.set("options", [options, "-c search_path=public,${PRISMA_APP_SCHEMA}"].filter(Boolean).join(" "));
+`
+    : "";
+  return `// Runs stratum doctor with the two logins of .env: npm run stratum:doctor
+//
+// The CLI reads the admin login from DATABASE_ADMIN_URL.
+import { spawnSync } from "node:child_process";
+
+for (const key of ["DATABASE_URL", "STRATUM_ADMIN_DATABASE_URL"]) {
+  if (!process.env[key]) throw new Error(\`\${key} must be set (see .env.example)\`);
+}
+${searchPath}
+const result = spawnSync("npx", ["stratum", "doctor"], {
+  stdio: "inherit",
+  env: {
+    ...process.env,${appSchema ? `
+    DATABASE_URL: databaseUrl.toString(),` : ""}
+    DATABASE_ADMIN_URL: process.env.STRATUM_ADMIN_DATABASE_URL,
+  },
+});
+process.exitCode = result.status ?? 1;
+`;
+}
+
 const DRIZZLE_RLS_SQL = `-- Row-level security for the tenant-scoped tables of src/schema.ts.
 -- npm run db:push applies this file as the superuser after drizzle-kit push.
 -- These statements define the policy and force it. Add them for every
@@ -297,6 +384,7 @@ const TENANT_SLUG_LOOKUP = `// Maps a verified tenant ID to the slug that names 
 // (tenant_{slug}) or database (stratum_tenant_{slug}), as npm run
 // tenant:provision recorded it in ${PROVISIONED_TENANTS}.
 import { Pool } from "pg";
+import { withTenantContext } from "@stratum-hq/db-adapters";
 import { Stratum } from "@stratum-hq/lib";
 
 // The app role in DATABASE_URL, which reads ${PROVISIONED_TENANTS} (see init.sql).
@@ -320,9 +408,10 @@ export const stratum = new Stratum({
  */
 export async function tenantSlug(tenantId: string): Promise<string> {
   await stratum.getTenant(tenantId);
-  const { rows } = await appPool.query<{ slug: string }>(
-    "SELECT slug FROM ${PROVISIONED_TENANTS} WHERE tenant_id = $1",
-    [tenantId],
+  // The row-level security policy of ${PROVISIONED_TENANTS} shows only the row of
+  // the tenant that this transaction sets.
+  const { rows } = await withTenantContext(appPool, tenantId, (client) =>
+    client.query<{ slug: string }>("SELECT slug FROM ${PROVISIONED_TENANTS} WHERE tenant_id = $1", [tenantId]),
   );
   if (rows.length === 0) throw new Error(\`No provisioned tenant has the ID \${tenantId}\`);
   return rows[0].slug;
@@ -708,12 +797,6 @@ export { pool };
     content: drizzleSchema(preset),
   });
 
-  if (preset.database === "postgres") {
-    files.push({ filename: "sql/rls.sql", content: DRIZZLE_RLS_SQL });
-    files.push({ filename: "scripts/db-push.mjs", content: DRIZZLE_DB_PUSH });
-    files.push({ filename: "scripts/check-push.mjs", content: DRIZZLE_CHECK_PUSH });
-  }
-
   // drizzle-kit creates tables, so on PostgreSQL it connects as the superuser
   // in DATABASE_SUPERUSER_URL, kept for migrations. A table the app role owned
   // would not be subject to its own RLS policies; init.sql grants the app role
@@ -734,6 +817,12 @@ export default {
 } satisfies Config;
 `,
   });
+
+  if (preset.database === "postgres") {
+    files.push({ filename: "sql/rls.sql", content: DRIZZLE_RLS_SQL });
+    files.push({ filename: "scripts/db-push.mjs", content: DRIZZLE_DB_PUSH });
+    files.push({ filename: "scripts/check-push.mjs", content: DRIZZLE_CHECK_PUSH });
+  }
 
   return files;
 }

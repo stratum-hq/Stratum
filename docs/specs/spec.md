@@ -290,7 +290,7 @@ Risks:
 | Role model only | #653 | #680, #681, #682, #683, #684 |
 | Platforms | #654 | #685, #686, #687, #688, #689 |
 | Prisma and removed names | #655 | #690, #691, #692, #693 |
-| Release | #656 | #694, #695, #696, #697, #698 |
+| Release | #656 | #694, #695, #696, #697, #698, #744, #762, #770 |
 
 | Requirement | Issues |
 |---|---|
@@ -385,3 +385,8 @@ Risks:
 - 2026-12-23: the readiness check for legacy key hashes fails when `STRATUM_API_KEY_HMAC_SECRET` is not set and an active key has a legacy hash. Before, it passed.
 - 2026-12-23: the readiness checks and the preconditions are more exact, after three independent checks of #669: when the control role is applied, which objects need the correct owner, which names in `_migrations` are from Stratum, and which schemas are Stratum schemas.
 - 2026-12-23: the guard for 2.0 schemas also needs that `tenants` has no column `ancestry_ltree`, and the PostgreSQL patch table includes version 15. Both come from the combined review of Epic 2.
+- 2026-12-23: Epic 3 is built. The preconditions of the 2.0 migration have two more rows, the CLI of 2.0 has no readiness checks, and tenant schemas migrate one after the other.
+- 2026-12-23: Epic 4 is built. `stratum doctor` fails when the setup does not isolate tenants, the four checks use one definition of a safe application login (#746), `purgeTenant` reports an unknown tenant (#741), and the search of AC2 permits the code that compares a 1.x schema.
+- 2026-12-24: Epic 5 is built. Knex starts at 3.0.1, because 3.0.0 does not load. CI reads the peer rows from `scripts/peer-rows.json`. The ranges of `@stratum-hq/core` and `@stratum-hq/sdk` move to #696.
+- 2026-12-24: Epic 6 is built. The Prisma adapters have no peer range, and two of them need the option `driverAdapter`. The Prisma 8 recipe needs a newer Node.js than Stratum. `stratum init` and `stratum scaffold prisma` write Prisma 7 clients.
+- 2026-12-24: the first part of Epic 7 is built: the guide "Upgrade to 2.0" (#694) and the list of public exports (#695). It also has three additions. A new PostgreSQL project sets up and checks its database with its own scripts (#744). In the Docker setups, the application login owns no table (#762). `stratum doctor` checks the login and the role of a session (#770). The release candidate, the recorded upgrade and 2.0.0 follow (#696, #697, #698).

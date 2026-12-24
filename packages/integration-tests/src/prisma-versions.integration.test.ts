@@ -9,10 +9,10 @@ import { getDatabaseName, tenantSchemaName } from "@stratum-hq/db-adapters";
 import { ROLE_PREFIX, dropTestRole, urlFor } from "./helpers/role-model.js";
 
 /**
- * Runs the Prisma helpers of @stratum-hq/db-adapters with real generated Prisma
- * clients against real Postgres: Prisma 6 with the datasource URL, and Prisma 6
- * and Prisma 7 with PrismaPg from @prisma/adapter-pg as the driver adapter.
- * Each tenant must reach only its own schema, its own database, or its own rows.
+ * Runs the Prisma helpers of @stratum-hq/db-adapters with real generated
+ * Prisma 7 clients against real Postgres: the first 7 release and the latest
+ * one. The clients connect through PrismaPg from @prisma/adapter-pg. Each
+ * tenant must reach only its own schema, its own database, or its own rows.
  * Raw SQL has no schema name, so it must reach the schema of the tenant even
  * when the settings of the login name `public`, which has a table of the same
  * name.
@@ -21,10 +21,10 @@ import { ROLE_PREFIX, dropTestRole, urlFor } from "./helpers/role-model.js";
  * transaction mode (see pgbouncer/). Without it, the pooler tests are skipped.
  *
  * Each Prisma version installs in a temporary project, so the test needs
- * network access to the npm registry. Prisma 6 also downloads its query
- * engine. A child process in that project runs the workspace build of
- * @stratum-hq/db-adapters and prints what each tenant client saw. Databases and
- * roles are cluster-wide, so every name carries the test prefix.
+ * network access to the npm registry. A child process in that project runs the
+ * workspace build of @stratum-hq/db-adapters and prints what each tenant client
+ * saw. Databases and roles are cluster-wide, so every name carries the test
+ * prefix.
  */
 
 const BASE_URL =
@@ -37,30 +37,23 @@ const POOLER_URL = process.env.PGBOUNCER_URL;
 const TENANT_A = "0a0a0a0a-0000-4000-8000-00000000000a";
 const TENANT_B = "0b0b0b0b-0000-4000-8000-00000000000b";
 
-// `id` names the test objects. `driverAdapter` selects the form of the adapters.
-const VERSIONS = [
-  { id: "p6u", major: 6, version: "6.19.3", driverAdapter: false },
-  { id: "p6a", major: 6, version: "6.19.3", driverAdapter: true },
-  { id: "p7", major: 7, version: "7.10.0", driverAdapter: true },
-].map((v) => ({
-  ...v,
-  packages: ["prisma", "@prisma/client", ...(v.driverAdapter ? ["@prisma/adapter-pg"] : [])].map(
-    (name) => `${name}@${v.version}`,
-  ),
+// The first 7 release and the latest 7 release. `id` names the test objects.
+const VERSIONS = ["7.0.0", "7"].map((version, i) => ({
+  id: `p7${"ab"[i]}`,
+  version,
+  packages: [`prisma@${version}`, `@prisma/client@${version}`, `@prisma/adapter-pg@${version}`],
 }));
 
 const ORDERS_TABLE = "CREATE TABLE orders (id text PRIMARY KEY, tenant_id text NOT NULL)";
 
-function schemaFile(major: number): string {
-  // Prisma 7 reads the connection URL from prisma.config.ts, not from the schema.
-  const url = major >= 7 ? "" : '\n  url      = env("DATABASE_URL")';
-  return `generator client {
+// Prisma 7 reads the connection URL from prisma.config.ts, not from the schema.
+const SCHEMA_FILE = `generator client {
   provider = "prisma-client-js"
   output   = "./client"
 }
 
 datasource db {
-  provider = "postgresql"${url}
+  provider = "postgresql"
 }
 
 model Order {
@@ -76,19 +69,17 @@ model Tag {
   @@map("tags")
 }
 `;
-}
 
 // The application code under test.
 const CHECK = `
 const { PrismaClient } = require("./client");
 const { SchemaPrismaAdapter, DatabasePrismaAdapter, prismaWithTenant } = require(process.env.DB_ADAPTERS);
-const PrismaPg = process.env.DRIVER_ADAPTER === "true" ? require("@prisma/adapter-pg").PrismaPg : undefined;
+const { PrismaPg } = require("@prisma/adapter-pg");
 const [mode, url, a, b] = process.argv.slice(2);
 
 function rlsClient(url) {
   const parsed = new URL(url);
   const schema = parsed.searchParams.get("schema");
-  if (!PrismaPg) return new PrismaClient({ datasources: { db: { url } } });
   parsed.searchParams.delete("schema");
   parsed.searchParams.set("options", "-c search_path=" + schema);
   return new PrismaClient({ adapter: new PrismaPg({ connectionString: parsed.toString() }, { schema }) });
@@ -502,10 +493,10 @@ async function extensions(url, a, extra) {
 }
 
 async function main() {
-  const options = PrismaPg ? { driverAdapter: PrismaPg } : 50;
+  const options = { driverAdapter: PrismaPg };
   let seen;
   if (mode === "legacy") {
-    // The Prisma 5 and 6 form, as a caller without types can write it for Prisma 7.
+    // The Prisma 5 and 6 form, as a caller without types can write it.
     // a is a schema slug and b is a database slug.
     seen = {};
     const attempts = {
@@ -628,8 +619,8 @@ afterAll(async () => {
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-for (const { id, major, version, driverAdapter, packages } of VERSIONS) {
-  describe(`Prisma ${version}, ${driverAdapter ? "driverAdapter" : "datasource URL"} form`, () => {
+for (const { id, version, packages } of VERSIONS) {
+  describe(`Prisma ${version}`, () => {
     let dir: string;
     const schemaSlugs = [`${PREFIX}${id}_sa`, `${PREFIX}${id}_sb`];
     const dbSlugs = [`${PREFIX}${id}_da`, `${PREFIX}${id}_db`];
@@ -651,7 +642,6 @@ for (const { id, major, version, driverAdapter, packages } of VERSIONS) {
         ...process.env,
         DATABASE_URL: BASE_URL,
         DB_ADAPTERS,
-        DRIVER_ADAPTER: String(driverAdapter),
         ...env,
       });
       const line = out.split("\n").find((l) => l.startsWith("SEEN "));
@@ -668,13 +658,6 @@ for (const { id, major, version, driverAdapter, packages } of VERSIONS) {
       return url.toString();
     }
 
-    /** The URL with the schema, for the datasource URL form. */
-    function withSchema(base: string, schema: string): string {
-      const url = new URL(base);
-      url.searchParams.set("schema", schema);
-      return url.toString();
-    }
-
     /** The base URL of a tenant client, on the login without SUPERUSER. */
     function loginUrl(server: string): string {
       const url = new URL(server);
@@ -684,9 +667,7 @@ for (const { id, major, version, driverAdapter, packages } of VERSIONS) {
     }
 
     /** What `rawUse` returns for a tenant that reaches only its own table. */
-    function rawResult(schema: string, outer: boolean) {
-      // The query engine of the datasource URL form sets the path with quotes.
-      const path = driverAdapter ? schema : `"${schema}"`;
+    function rawResult(path: string, outer: boolean) {
       const ids = ["-array", "-callback", ...(outer ? ["-outer"] : []), "-plain", "-unsafe"];
       return { path, plain: ids, unsafe: ids, array: ids, callback: ids, extension: ["$queryRaw"] };
     }
@@ -699,8 +680,7 @@ for (const { id, major, version, driverAdapter, packages } of VERSIONS) {
 
       const [a, b] = schemaSlugs;
       for (const slug of schemaSlugs) await admin.query(`TRUNCATE "${tenantSchemaName(slug)}".orders`);
-      const settings = driverAdapter ? withPublicSettings : withSchema;
-      const url = settings(loginUrl(server), "public");
+      const url = withPublicSettings(loginUrl(server), "public");
       expect(check("raw-schema", url, a, b, env)).toEqual({
         [a]: rawResult(tenantSchemaName(a), outer),
         [b]: rawResult(tenantSchemaName(b), outer),
@@ -722,7 +702,7 @@ for (const { id, major, version, driverAdapter, packages } of VERSIONS) {
         clients.push(client);
       }
       try {
-        expect(check("raw-database", settings(loginUrl(server), "app"), c, d, env)).toEqual({
+        expect(check("raw-database", withPublicSettings(loginUrl(server), "app"), c, d, env)).toEqual({
           [c]: rawResult("app", outer),
           [d]: rawResult("app", outer),
           mixed: [],
@@ -826,7 +806,7 @@ for (const { id, major, version, driverAdapter, packages } of VERSIONS) {
       fs.mkdirSync(dir);
       run("npm", ["init", "-y"], dir);
       run("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", ...packages], dir);
-      fs.writeFileSync(path.join(dir, "schema.prisma"), schemaFile(major));
+      fs.writeFileSync(path.join(dir, "schema.prisma"), SCHEMA_FILE);
       run("npx", ["prisma", "generate", "--schema", "schema.prisma"], dir, {
         ...process.env,
         DATABASE_URL: BASE_URL,
@@ -896,21 +876,21 @@ for (const { id, major, version, driverAdapter, packages } of VERSIONS) {
       await expectRawUseStaysWithTheTenant(BASE_URL, true);
     });
 
-    it.skipIf(!POOLER_URL || !driverAdapter)("runs raw SQL in the tenant schema through PgBouncer in transaction mode", async () => {
+    it.skipIf(!POOLER_URL)("runs raw SQL in the tenant schema through PgBouncer in transaction mode", async () => {
       // PgBouncer has one server connection for each login and database.
       await expectRawUseStaysWithTheTenant(POOLER_URL!, false);
     });
 
-    it.runIf(driverAdapter)("keeps the limits, errors and extensions of a Prisma client", async () => {
+    it("keeps the limits, errors and extensions of a Prisma client", async () => {
       await expectUnchangedClientBehavior(BASE_URL, 40);
     }, 120_000);
 
-    it.skipIf(!POOLER_URL || !driverAdapter)("keeps them through PgBouncer in transaction mode", async () => {
+    it.skipIf(!POOLER_URL)("keeps them through PgBouncer in transaction mode", async () => {
       // One server connection runs the statements in turn, so fewer of them wait.
       await expectUnchangedClientBehavior(POOLER_URL!, 8);
     }, 120_000);
 
-    it.runIf(driverAdapter)("commits no work of a statement that reached the client time limit", async () => {
+    it("commits no work of a statement that reached the client time limit", async () => {
       const [a, b] = schemaSlugs;
       const orders = `"${tenantSchemaName(a)}".orders`;
       await admin.query(`TRUNCATE ${orders}`);
@@ -922,15 +902,15 @@ for (const { id, major, version, driverAdapter, packages } of VERSIONS) {
       expect(rows.rows.map((r) => r.id)).toEqual(["late-next", "slow-next"]);
     });
 
-    it.runIf(driverAdapter)("commits no write of a $transaction that Prisma rolls back", async () => {
+    it("commits no write of a $transaction that Prisma rolls back", async () => {
       await expectNoCommitOfAFailedTransaction(BASE_URL, true);
     }, 120_000);
 
-    it.skipIf(!POOLER_URL || !driverAdapter)("commits none of those writes through PgBouncer", async () => {
+    it.skipIf(!POOLER_URL)("commits none of those writes through PgBouncer", async () => {
       await expectNoCommitOfAFailedTransaction(POOLER_URL!, false);
     }, 120_000);
 
-    it.runIf(driverAdapter)("keeps the writes of other callers when a transaction reaches its time limit", async () => {
+    it("keeps the writes of other callers when a transaction reaches its time limit", async () => {
       const [a, b] = schemaSlugs;
       for (const slug of schemaSlugs) await admin.query(`TRUNCATE "${tenantSchemaName(slug)}".orders`);
       const seen = check("late-ends", tenantUrl, a, b) as unknown as {
@@ -950,7 +930,7 @@ for (const { id, major, version, driverAdapter, packages } of VERSIONS) {
       expect((await admin.query("SELECT id FROM public.orders")).rows).toEqual([{ id: "public-seed" }]);
     }, 60_000);
 
-    it.runIf(driverAdapter)("keeps its server connection when a transaction ends in a normal way", async () => {
+    it("keeps its server connection when a transaction ends in a normal way", async () => {
       const [a, b] = schemaSlugs;
       const table = `"${tenantSchemaName(a)}".dedup`;
       await admin.query(`CREATE TABLE ${table} (v int UNIQUE DEFERRABLE INITIALLY DEFERRED)`);
@@ -967,7 +947,7 @@ for (const { id, major, version, driverAdapter, packages } of VERSIONS) {
       }
     }, 60_000);
 
-    it.runIf(driverAdapter)("uses the extensions and functions of `public` with extraSearchPath", async () => {
+    it("uses the extensions and functions of `public` with extraSearchPath", async () => {
       const [a, b] = schemaSlugs;
       const schema = `"${tenantSchemaName(a)}"`;
       const existing = await admin.query("SELECT 1 FROM pg_extension WHERE extname = 'citext'");
@@ -998,17 +978,17 @@ for (const { id, major, version, driverAdapter, packages } of VERSIONS) {
       }
     });
 
-    it.runIf(driverAdapter)("runs a driver adapter that has #private members", () => {
+    it("runs a driver adapter that has #private members", () => {
       const [a, b] = schemaSlugs;
       expect(check("private", tenantUrl, a, b)).toEqual({ schema: [tenantSchemaName(a)], open: ["0"] });
     });
 
-    it.runIf(driverAdapter)("keeps the process when the server ends a connection", () => {
+    it("keeps the process when the server ends a connection", () => {
       const [a, b] = schemaSlugs;
       expect(check("lost", tenantUrl, a, b)).toEqual({ schema: [tenantSchemaName(a)], someFailed: ["true"] });
     });
 
-    it.runIf(major >= 7)("refuses the datasource URL form with an error that names the driverAdapter option", async () => {
+    it("refuses the datasource URL form with an error that names the driverAdapter option", async () => {
       const countRows = async () => {
         let n = 0;
         for (const slug of schemaSlugs) {

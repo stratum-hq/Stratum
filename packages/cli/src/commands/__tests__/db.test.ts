@@ -42,6 +42,14 @@ describe("stratum db", () => {
     expect(firstLines.every((l) => l.startsWith("--"))).toBe(true);
   });
 
+  it("db roles prints all statements in one transaction", async () => {
+    await db(["roles"], { "admin-role": "acme_admin", "app-role": "acme_app", "grant-references": true });
+    const statements = output().split("\n").filter((l) => l !== "" && !l.startsWith("--"));
+    expect(statements[0]).toBe("BEGIN;");
+    expect(statements.at(-1)).toBe("COMMIT;");
+    expect(statements.filter((l) => l === "BEGIN;" || l === "COMMIT;")).toHaveLength(2);
+  });
+
   it("db roles tells a login that is not a superuser to name itself with --admin-role", async () => {
     await db(["roles"], {});
     const header = output().split("\n").filter((l) => l.startsWith("--"));
@@ -69,8 +77,11 @@ describe("stratum db", () => {
     await expect(db(["roles"], { "app-role": "app; DROP TABLE tenants" })).rejects.toThrow(/Invalid --app-role/);
   });
 
-  it("exits 1 for an unknown db command", async () => {
-    await expect(db(["explode"], {})).rejects.toBeInstanceOf(ExitError);
+  it.each(["lock", "unlock", "explode"])("db %s prints the unknown command error and exits 1", async (command) => {
+    await expect(db([command], {})).rejects.toBeInstanceOf(ExitError);
     expect(exitSpy).toHaveBeenCalledWith(1);
+    const errors = errSpy.mock.calls.flat().join("\n");
+    expect(errors).toContain(`Unknown command: db ${command}`);
+    expect(errors).toContain('Run "stratum help" for usage.');
   });
 });

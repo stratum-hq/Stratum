@@ -305,8 +305,7 @@ export async function deletePermission(
       case RevocationMode.CASCADE: {
         // Recursively delete from all descendants. Match descendants by the
         // stable, ID-based ancestry_path so revocation reaches all current
-        // descendants regardless of any slug rename. ancestry_ltree is derived
-        // from slugs and must not scope revocation. A prefix match lets
+        // descendants regardless of any slug rename. A prefix match lets
         // idx_tenant_ancestry_path_prefix (028) serve the query.
         const tenantRes = await client.query<{ ancestry_path: string }>(
           `SELECT ancestry_path FROM tenants WHERE id = $1`,

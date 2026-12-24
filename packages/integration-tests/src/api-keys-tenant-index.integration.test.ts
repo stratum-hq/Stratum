@@ -37,7 +37,7 @@ let admin: pg.Client;
 let scratch: pg.Pool;
 
 function runDoctor(): string {
-  const res = spawnSync(process.execPath, [CLI, "doctor", "--database-url", scratchUrl], {
+  const res = spawnSync(process.execPath, [CLI, "doctor", "--database-url", scratchUrl, "--admin-database-url", scratchUrl], {
     encoding: "utf8",
     env: { ...process.env, NODE_ENV: "test", NO_COLOR: "1", STRATUM_ENCRYPTION_KEY: "doctor-test-key" },
     timeout: 30000,
@@ -61,8 +61,6 @@ beforeAll(async () => {
   await admin.query(`DROP DATABASE IF EXISTS "${scratchDbName}"`);
   await admin.query(`CREATE DATABASE "${scratchDbName}"`);
   scratch = new pg.Pool({ connectionString: scratchUrl, max: 3 });
-  await scratch.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
-  await scratch.query(`CREATE EXTENSION IF NOT EXISTS "ltree"`);
   await migrate({ pool: scratch, controlRole: CONTROL_ROLE });
 });
 

@@ -7,8 +7,8 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 
 ## Prerequisites
 
-- **Node.js** >= 20
-- **PostgreSQL** 16+ (with `uuid-ossp` and `ltree` extensions). Stratum's own tables live here even when your application data is in MongoDB or MySQL.
+- **Node.js** >= 22.12
+- **PostgreSQL** 16+. Stratum's own tables live here even when your application data is in MongoDB or MySQL. Stratum needs no PostgreSQL extension, and no superuser for one.
 - **npm** >= 10
 - **MongoDB** 6.0+, only for `@stratum-hq/mongodb`. Its `watchDeletes` option needs a replica set or a sharded cluster; see [MongoDB](/guides/mongodb/#change-streams-and-delete-events).
 - **MySQL** 8, only for `@stratum-hq/mysql`
@@ -51,7 +51,7 @@ npx @stratum-hq/create my-app
 Install these as needed:
 
 ```bash
-# Database adapters (RLS, Prisma, Sequelize integration)
+# Database adapters (RLS, Prisma, Drizzle integration)
 npm install @stratum-hq/db-adapters pg
 
 # NestJS integration (guard, @Tenant() decorator, DI module)
@@ -61,7 +61,7 @@ npm install @stratum-hq/nestjs
 npm install @stratum-hq/hono
 
 # MongoDB tenant isolation (shared collection, collection or database per tenant)
-npm install @stratum-hq/mongodb mongodb
+npm install @stratum-hq/mongodb mongodb@7
 
 # MySQL tenant isolation (shared table, table or database per tenant)
 npm install @stratum-hq/mysql mysql2
@@ -80,28 +80,18 @@ npx @stratum-hq/cli init
 
 ## Database setup
 
+Stratum needs two database logins:
+
+- The **admin login** is for Stratum only: it creates the Stratum tables and reads them across tenants. It is a member of the control role, `stratum_control`.
+- The **application login** is for your own queries: row-level security applies to it, and it cannot write the Stratum tables.
+
 ### Option A: Docker (recommended)
 
-The fastest way to get PostgreSQL running with the required extensions:
+The [quick start](/getting-started/quick-start/#1-start-postgresql) has a `compose.yaml` that starts PostgreSQL and creates both logins with one command.
 
-```bash
-docker run -d \
-  --name stratum-db \
-  -e POSTGRES_USER=stratum \
-  -e POSTGRES_PASSWORD=stratum_dev \
-  -e POSTGRES_DB=stratum \
-  -p 127.0.0.1:5432:5432 \
-  postgres:16
-```
+### Option B: your own PostgreSQL
 
-Then enable extensions:
-
-```sql
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "ltree";
-```
-
-### Option B: local PostgreSQL
+Install PostgreSQL 16 or later and create a database. Then create both logins: see [Set up the roles](/guides/hardening-roles/#set-up-the-roles).
 
 ```bash
 # macOS
@@ -114,13 +104,6 @@ sudo apt install postgresql-16
 sudo -u postgres createdb stratum
 ```
 
-Enable extensions in your database:
-
-```sql
-psql -d stratum -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp";'
-psql -d stratum -c 'CREATE EXTENSION IF NOT EXISTS "ltree";'
-```
-
 ### Option C: Docker Compose (full stack)
 
 If you cloned the Stratum repository, use the included `docker-compose.yml`:
@@ -129,25 +112,32 @@ If you cloned the Stratum repository, use the included `docker-compose.yml`:
 docker compose up db -d
 ```
 
-This starts PostgreSQL 16 with all extensions pre-configured and creates three roles: `stratum_app` for the application, `stratum_admin` for the control plane's migrations and cross-tenant work, and the NOLOGIN control role `stratum_control`. See [Hardening: separate admin and app roles](/guides/hardening-roles/).
+This starts PostgreSQL 16 and creates three roles: `stratum_app` for the application, `stratum_admin` for the control plane's migrations and cross-tenant work, and the NOLOGIN control role `stratum_control`. See [Hardening: separate admin and app roles](/guides/hardening-roles/).
 
-The roles are created only when the database volume is created. If your volume is from before 1.8, recreate it with `docker compose down -v` (this deletes its data), or start the stack with `DATABASE_ADMIN_URL=` to keep the single-pool mode.
+`stratum_app` creates no table. The superuser `stratum` creates your application's tables: run your migrations with `DATABASE_SUPERUSER_URL=postgres://stratum:stratum_dev@localhost:5432/stratum`. `stratum_app` can read and write the rows of the tables that `stratum` creates in `public`.
+
+The roles are created only when the database volume is created. A volume from an earlier release keeps its old setup: to start with this one, recreate it with `docker compose down -v` (this deletes its data).
 
 ## Environment variables
 
 Set your database connection string:
 
 ```bash
-export DATABASE_URL="postgres://stratum:stratum_dev@localhost:5432/stratum"
+# The application login
+export DATABASE_URL="postgres://stratum_app:app_dev@localhost:5432/app"
+# The admin login of Stratum
+export DATABASE_ADMIN_URL="postgres://stratum_admin:admin_dev@localhost:5432/app"
 ```
 
-The control plane and the CLI read `DATABASE_URL`. The library reads no connection variable: pass the string to your pool, as in `new Pool({ connectionString: process.env.DATABASE_URL })`. A bare `new Pool()` reads only the `PG*` variables (`PGHOST`, `PGUSER`, `PGDATABASE`, and so on).
+These values are for the `compose.yaml` of the quick start (option A). With the repository's `docker-compose.yml` (option C), the password of both logins is `stratum_dev` and the database is `stratum`.
+
+The control plane and the CLI read both variables. The library reads no connection variable: pass each string to a pool, as in `new Pool({ connectionString: process.env.DATABASE_URL })`. A bare `new Pool()` reads only the `PG*` variables (`PGHOST`, `PGUSER`, `PGDATABASE`, and so on).
 
 For production, you should also set:
 
 | Variable | Description |
 |----------|-------------|
-| `DATABASE_ADMIN_URL` | Optional in 1.x: a separate admin login for Stratum's own cross-tenant work, a member of the control role. The control plane and the CLI read it; with the library, pass it as `adminPool`. See [Hardening: separate admin and app roles](/guides/hardening-roles/) |
+| `DATABASE_ADMIN_URL` | The admin login of Stratum, a member of the control role. The control plane does not start without it, and `stratum doctor` needs it. With the library, pass it as `adminPool`. See [Hardening: separate admin and app roles](/guides/hardening-roles/) |
 | `JWT_SECRET` | JWT signing secret (required whenever `NODE_ENV` is not `development` or `test`; at least 32 bytes, and not a placeholder such as `change-me-in-production`) |
 | `JWT_AUDIENCE` | Required `aud` claim for Bearer tokens, for example `stratum-control-plane` |
 | `STRATUM_ENCRYPTION_KEY` | AES-256-GCM key for field-level encryption (required, at least 32 bytes and not the built-in development key, whenever `NODE_ENV` is not `development` or `test`; an unset `NODE_ENV` counts as `development`) |
@@ -163,16 +153,28 @@ For production, you should also set:
 
 <Tabs>
   <TabItem label="Direct library">
-    ```typescript
+    Save this program as `verify.mjs`:
+
+    ```js title="verify.mjs"
     import { Pool } from "pg";
     import { Stratum } from "@stratum-hq/lib";
 
+    const adminPool = new Pool({ connectionString: process.env.DATABASE_ADMIN_URL });
     const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-    const stratum = new Stratum({ pool });
+    const stratum = new Stratum({ adminPool, pool, autoMigrate: true });
+    await stratum.initialize();
 
     // If this resolves without error, you're connected
     const tenants = await stratum.listTenants({ limit: 1 });
     console.log("Connected! Tenants:", tenants.data.length);
+
+    await Promise.all([pool.end(), adminPool.end()]);
+    ```
+
+    Then run it, with the two variables of [Environment variables](#environment-variables):
+
+    ```bash
+    node verify.mjs
     ```
   </TabItem>
   <TabItem label="Control plane">

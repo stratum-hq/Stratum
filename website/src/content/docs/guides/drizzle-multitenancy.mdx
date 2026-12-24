@@ -62,9 +62,7 @@ const orders = await tenantDb.execute(
 ```
 
 <Aside type="note">
-  The `drizzleWithTenant` function was previously named `drizzleWithTenantScope`.
-  The old name still works as a deprecated alias, but new code should use
-  `drizzleWithTenant` for consistency with the Prisma adapter (`prismaWithTenant`).
+  2.0 removes the old name `drizzleWithTenantScope`. Use `drizzleWithTenant`.
 </Aside>
 
 ## Full walkthrough
@@ -106,11 +104,8 @@ Write `init.sql` (the next step) before the first start. The image runs it only 
 
 ```sql
 -- init.sql
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "ltree";
-
 CREATE TABLE orders (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL,
   product TEXT NOT NULL,
   quantity INTEGER NOT NULL DEFAULT 1,

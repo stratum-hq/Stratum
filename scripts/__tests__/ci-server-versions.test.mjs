@@ -25,7 +25,8 @@ function images(text, repository) {
 it("runs the PostgreSQL integration job on PostgreSQL 16, 18 and 19, each in its own job", () => {
   expect(integration).toMatch(/^ {8}postgres: \["16", "18", "19"\]$/m);
   expect(integration).toMatch(/^ {6}fail-fast: false$/m);
-  expect(images(integration, "postgres")).toEqual(["${{ matrix.postgres }}-alpine"]);
+  // PostgreSQL 15 is for the one test that migrate() refuses it.
+  expect(images(integration, "postgres")).toEqual(["${{ matrix.postgres }}-alpine", "15-alpine"]);
 });
 
 it("runs the MySQL integration job on MySQL 8.4", () => {
@@ -36,6 +37,13 @@ it("runs each MongoDB server of the integration jobs on MongoDB 8", () => {
   expect(images(integration, "mongo")).toEqual(["8"]);
   // The service and the replica set.
   expect(images(mongoIntegration, "mongo")).toEqual(["8", "8"]);
+});
+
+it("starts MongoDB 8 for the peer rows, in each Docker Compose file and in the generated projects", () => {
+  expect(images(workflow("peer-ranges.yml"), "mongo")).toEqual(["8"]);
+  for (const path of ["docker-compose.yml", "packages/create/src/generators/docker-compose.ts"]) {
+    expect(images(readFileSync(join(ROOT, path), "utf8"), "mongo"), path).toEqual(["8"]);
+  }
 });
 
 it("runs the integration suite of @stratum-hq/mysql against the MySQL service, in one job of the matrix", () => {

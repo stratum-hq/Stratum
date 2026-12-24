@@ -13,7 +13,7 @@ npx @stratum-hq/create my-app
 This creates a `my-app/` directory containing:
 
 - `package.json` with `@stratum-hq/lib`, `pg`, `jose`, and your chosen framework
-- `docker-compose.yml` with PostgreSQL 16 and the `ltree` + `uuid-ossp` extensions pre-loaded
+- `docker-compose.yml` with PostgreSQL 16
 - `.env.example` with `DATABASE_URL` and other defaults
 - `.gitignore` that ignores `node_modules`, `.env` and `.env.*`, build output and logs, and keeps `.env.example`
 - A starter server with tenant middleware that takes the tenant from a verified JWT
@@ -36,7 +36,7 @@ npx @stratum-hq/create my-app [options]
 
 - **express** (default): Express server in `src/index.ts` with tenant middleware that resolves the tenant from a verified JWT, a tenant-aware `/tenants` route, and TypeScript config.
 - **fastify**: Fastify server in `src/index.ts` with an `onRequest` hook that resolves the tenant from a verified JWT, a tenant-aware `/tenants` route, and TypeScript config.
-- **nextjs**: Next.js 16 project with a proxy (`src/proxy.ts`, Node.js runtime) that resolves the tenant from a verified JWT. It needs Node.js 20.9 or later.
+- **nextjs**: Next.js 16 project with a proxy (`src/proxy.ts`, Node.js runtime) that resolves the tenant from a verified JWT. It needs Node.js 22.12 or later.
 
 ## Presets
 
@@ -60,12 +60,12 @@ npx @stratum-hq/create my-app --preset mysql-shared-knex-express
 
 Every combination in the table works with every framework: `express`, `fastify`, `nextjs`, `hono`, `nestjs`, or `none`. An invalid preset exits with an error before anything is written. The Drizzle presets write their table definitions to `src/schema.ts`, which `drizzle.config.ts` points at.
 
-The Prisma presets use Prisma 7, which needs Node.js 20.19, 22.12, or 24 and later. `npx prisma generate` writes the client to `src/generated/prisma`. `prisma.config.ts` reads the connection URL from `DATABASE_URL`. Each client connects through `PrismaPg` from `@prisma/adapter-pg`, and the schema and database presets pass `{ driverAdapter: PrismaPg }` to their adapter. A project that an earlier release generated keeps its Prisma version: see the [Prisma 7 upgrade guide](https://www.prisma.io/docs/orm/more/upgrade-guides/upgrading-versions/upgrading-to-prisma-7).
+The Prisma presets use Prisma 7, which needs Node.js 22.12 or a later 22 release, or Node.js 24 or later. `npx prisma generate` writes the client to `src/generated/prisma`. `prisma.config.ts` reads the connection URL from `DATABASE_URL`. Each client connects through `PrismaPg` from `@prisma/adapter-pg`, and the schema and database presets pass `{ driverAdapter: PrismaPg }` to their adapter. A project that an earlier release generated keeps its Prisma version: see the [Prisma 7 upgrade guide](https://www.prisma.io/docs/orm/more/upgrade-guides/upgrading-versions/upgrading-to-prisma-7).
 
 ### Tenant isolation on PostgreSQL
 
-- **rls**: all tenants share the tables. Every tenant-scoped table has a `tenant_id` column and a `tenant_isolation` row-level security policy, and the generated helper sets `app.current_tenant_id` for each tenant query. A table without a policy is not filtered by tenant. The preset creates an example table, `notes`, with its policy: in `init.sql` (pg, Knex, Sequelize), in `src/schema.ts` and `sql/rls.sql` (Drizzle), or in `prisma/rls.sql` (Prisma). With Drizzle and Prisma, `npm run db:push` creates the tables and then applies the SQL file. The Drizzle tables and the Prisma models are in their own schema, `app`, so `drizzle-kit push` and `prisma db push` never drop or alter Stratum's tables in `public`.
-- **schema** and **database**: each tenant's tables are in its own schema, `tenant_{slug}`, or its own database, `stratum_tenant_{slug}`, and the generated helper sends each query there with the `@stratum-hq/db-adapters` adapter for the strategy: `SchemaPrismaAdapter`, `SchemaRawAdapter`, `DatabasePrismaAdapter`, or `DatabaseRawAdapter`. These presets use no row-level security. Create each tenant with Stratum, then run `npm run tenant:provision -- <tenant-id> [slug]`, which creates the tenant's schema or database and its tables and records the tenant in `provisioned_tenants`, a table the app role can only read. The helper takes the tenant ID from the verified token and looks up the slug recorded for it there, and refuses a tenant that is not provisioned; it never takes the slug from the hostname or a header. The database presets give the pool manager `DATABASE_URL`, so its settings, such as `sslmode`, apply to every tenant database. Drizzle, Sequelize, and Knex have no schema or database adapter, so the generator offers them only with `rls`.
+- **rls**: all tenants share the tables. Every tenant-scoped table has a `tenant_id` column and a `tenant_isolation` row-level security policy, and the generated helper sets `app.current_tenant_id` for each tenant query. A table without a policy is not filtered by tenant. The preset creates an example table, `notes`, with its policy: in `init.sql` (pg, Knex, Sequelize), in `src/schema.ts` and `sql/rls.sql` (Drizzle), or in `prisma/rls.sql` (Prisma). With Drizzle and Prisma, `npm run db:push` creates the tables and then applies the SQL file. The Drizzle tables and the Prisma models are in their own schema, `app`, so a push never drops or alters Stratum's tables in `public`. `npm run stratum:migrate` creates Stratum's tables with Stratum's own login, `npm run tenant:create -- <slug>` creates a tenant, and `npm run stratum:doctor` checks the setup.
+- **schema** and **database**: each tenant's tables are in its own schema, `tenant_{slug}`, or its own database, `stratum_tenant_{slug}`, and the generated helper sends each query there with the `@stratum-hq/db-adapters` adapter for the strategy: `SchemaPrismaAdapter`, `SchemaRawAdapter`, `DatabasePrismaAdapter`, or `DatabaseRawAdapter`. The tenant tables of these presets use no row-level security. Create each tenant with Stratum (`npm run tenant:create -- <slug>`), then run `npm run tenant:provision -- <tenant-id> [slug]`, which creates the tenant's schema or database and its tables and records the tenant in `provisioned_tenants`, a table the app role can only read. That table has row-level security, so the app role sees only the row of the tenant that the lookup sets. The helper takes the tenant ID from the verified token and looks up the slug recorded for it there, and refuses a tenant that is not provisioned; it never takes the slug from the hostname or a header. The database presets give the pool manager `DATABASE_URL`, so its settings, such as `sslmode`, apply to every tenant database. Drizzle, Sequelize, and Knex have no schema or database adapter, so the generator offers them only with `rls`.
 - The name of a tenant's schema or database is fixed when the tenant is provisioned and does not follow a later change of its Stratum slug. Provisioning refuses a slug that names a provisioned schema or database, also when another tenant now has that slug in Stratum; pass another slug for the new tenant. A failed run removes what it created, so it can run again.
 
 Tables are created by the superuser in `DATABASE_SUPERUSER_URL`, never by the app role in `DATABASE_URL`, and Stratum's own tables by Stratum's login in `STRATUM_ADMIN_DATABASE_URL`.
@@ -96,7 +96,7 @@ cp .env.example .env   # npm run dev reads .env
 npm run dev            # run the app
 ```
 
-The generated starter code does not create Stratum's tables. To create them, construct `Stratum` with `autoMigrate: true` and call `initialize()` once at startup. The generated `README.md` lists the remaining setup steps of the preset, such as `npm run tenant:provision` for the schema and database presets.
+The generated starter code does not create Stratum's tables. To create them, construct `Stratum` with `adminPool` (Stratum's own login, `STRATUM_ADMIN_DATABASE_URL`), `pool` (the app role) and `autoMigrate: true`, and call `initialize()` once at startup. A PostgreSQL preset creates both logins in `init.sql`. The generated `README.md` lists the remaining setup steps of the preset, such as `npm run tenant:provision` for the schema and database presets.
 
 ## Tenant resolution
 
