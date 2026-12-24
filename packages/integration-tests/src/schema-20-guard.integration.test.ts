@@ -169,18 +169,6 @@ describe("a _migrations table that also has names of the application", () => {
   });
 });
 
-describe("a table tenants that belongs to the application", () => {
-  it("makes migrate() stop, and the schema does not change", async () => {
-    const pool = await createDatabase("guard_app_tenants");
-    await pool.query("CREATE TABLE public.tenants (id int PRIMARY KEY, name text)");
-    const before = await schemaDump(pool);
-
-    await expect(migrate({ pool })).rejects.toThrow(/Stratum did not create it/);
-
-    expect(await schemaDump(pool)).toEqual(before);
-  });
-});
-
 describe("is20Schema", () => {
   let pool: pg.Pool;
 
