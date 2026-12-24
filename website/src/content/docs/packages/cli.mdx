@@ -359,7 +359,10 @@ Generates:
 - `stratum-init-db.sql`: runs once, as the bootstrap superuser, when the database volume is created. It runs the same statements as `docker/init-db.sql` in the Stratum repository: it creates the roles of [the role model](/guides/hardening-roles/):
   - `stratum_control`: the NOLOGIN control role.
   - `stratum_admin`: the admin login, a member of `stratum_control`, neither superuser nor `BYPASSRLS`. It runs the migrations and owns the Stratum tables.
-  - `stratum_app`: the application login, without `BYPASSRLS`, with no privilege on the Stratum tables. It can create its own tables.
+  - `stratum_app`: the application login, without `BYPASSRLS`, with no privilege on the Stratum tables. It creates no table.
+  - `stratum`, the bootstrap superuser: it creates and owns your application's tables. Run your migrations with `DATABASE_SUPERUSER_URL=postgres://stratum:stratum_dev@localhost:5432/stratum`. `stratum_app` gets `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the tables that `stratum` creates in `public`, so give each tenant table a row-level security policy.
+
+The SQL runs only when the database volume is created. An existing volume does not change: start with a new volume.
 
 Once the control plane has migrated, give the application login read access to the read list:
 
@@ -376,6 +379,7 @@ Generates:
 
 - `.env.stratum`: all Stratum environment variables with defaults and descriptions:
   - `DATABASE_URL`, the application login, and `DATABASE_ADMIN_URL`, the admin login of the role model
+  - a commented `DATABASE_SUPERUSER_URL`, the login that creates your application's tables
   - `JWT_SECRET`, `STRATUM_ENCRYPTION_KEY`, `STRATUM_HKDF_SALT` and `STRATUM_API_KEY_HMAC_SECRET`, each with a new random value
   - the control plane URL and API key for `@stratum-hq/sdk`, and optional tuning
 

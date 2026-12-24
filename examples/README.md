@@ -33,6 +33,8 @@ export DATABASE_ADMIN_URL=postgres://stratum_admin:admin_dev@localhost:5432/app
 export DATABASE_URL=postgres://stratum_app:app_dev@localhost:5432/app
 ```
 
+`stratum_app` creates no table. Create your own tables as `postgres` (`DATABASE_SUPERUSER_URL=postgres://postgres:postgres_dev@localhost:5432/app`): `stratum_app` then reads and writes their rows.
+
 For your own PostgreSQL, see [Set up the roles](https://docs.stratum-hq.org/guides/hardening-roles/#set-up-the-roles).
 
 ## Quick start

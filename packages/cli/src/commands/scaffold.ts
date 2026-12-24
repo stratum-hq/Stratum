@@ -355,6 +355,10 @@ function scaffoldDocker(outDir: string, force: boolean): void {
 # Outside development, also set STRATUM_ENCRYPTION_KEY, STRATUM_HKDF_SALT and
 # STRATUM_API_KEY_HMAC_SECRET (see .env.stratum from: stratum scaffold env),
 # and replace the stratum_dev passwords in stratum-init-db.sql and below.
+#
+# Your application connects as stratum_app, which creates no table. Run the
+# migrations of your own tables as the bootstrap superuser:
+#   DATABASE_SUPERUSER_URL=postgres://stratum:stratum_dev@localhost:5432/stratum
 version: "3.8"
 
 services:
@@ -362,7 +366,8 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: stratum
-      # Bootstrap superuser. Used only by stratum-init-db.sql; it bypasses RLS.
+      # Bootstrap superuser. It runs stratum-init-db.sql and the migrations of
+      # your own tables. It bypasses RLS: your application never connects as it.
       POSTGRES_USER: stratum
       POSTGRES_PASSWORD: stratum_dev
     ports:
@@ -434,21 +439,28 @@ GRANT CONNECT, CREATE ON DATABASE stratum TO stratum_admin;
 GRANT USAGE, CREATE ON SCHEMA public TO stratum_admin;
 
 -- stratum_app: the application login (DATABASE_URL), without BYPASSRLS. It
--- is not a member of stratum_control, owns nothing of Stratum's, and cannot
--- write the Stratum tables. It cannot create objects in public, where the
--- Stratum tables live: it creates and owns the application's own tables in
--- its own schema, stratum_app, which is first on its default search path
--- ("$user", public), so unqualified CREATE TABLE statements land there and
--- unqualified names still find the Stratum tables in public. To let it read
--- the recommended read list (tenants, config_entries, ...; never api_keys,
--- webhooks or regions), run once the control plane has migrated:
+-- is not a member of stratum_control, owns nothing, creates no object in a
+-- schema, and cannot write the Stratum tables. To let it read the recommended
+-- read list (tenants, config_entries, ...; never api_keys, webhooks or
+-- regions), run once the control plane has migrated:
 --   stratum db roles --apply --admin-role stratum_admin --app-role stratum_app \\
 --     --database-url postgres://stratum:stratum_dev@localhost:5432/stratum
 -- Default privileges cannot name tables, so they cannot grant that list.
 CREATE ROLE stratum_app WITH LOGIN PASSWORD 'stratum_dev' NOSUPERUSER NOBYPASSRLS;
 GRANT CONNECT ON DATABASE stratum TO stratum_app;
 GRANT USAGE ON SCHEMA public TO stratum_app;
-CREATE SCHEMA stratum_app AUTHORIZATION stratum_app;
+
+-- The bootstrap superuser, stratum, creates and owns the application's own
+-- tables: run your migrations as it, never as the application login. Its
+-- connection string is DATABASE_SUPERUSER_URL:
+--   postgres://stratum:stratum_dev@localhost:5432/stratum
+-- The application login reads and writes the tables and sequences that stratum
+-- creates in public. Row-level security applies to it, so give each tenant
+-- table a policy. A table in another schema needs the same grants there.
+-- Never run the Stratum migrations as stratum: these default privileges would
+-- let the application login write the Stratum tables.
+ALTER DEFAULT PRIVILEGES FOR ROLE stratum IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO stratum_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE stratum IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO stratum_app;
 
 -- Only roles granted CREATE by name create objects in public. PostgreSQL 15
 -- and later already start this way; older versions grant it to PUBLIC.
@@ -460,6 +472,8 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
   log.info("Once the control plane has migrated, give the app login its read access:");
   log.dim("  stratum db roles --apply --admin-role stratum_admin --app-role stratum_app \\");
   log.dim("    --database-url postgres://stratum:stratum_dev@localhost:5432/stratum");
+  log.info("Run the migrations of your own tables as the superuser, not as stratum_app:");
+  log.dim("  DATABASE_SUPERUSER_URL=postgres://stratum:stratum_dev@localhost:5432/stratum");
   log.info("Control plane: http://localhost:3001");
   log.info("Swagger docs: http://localhost:3001/api/docs");
 }

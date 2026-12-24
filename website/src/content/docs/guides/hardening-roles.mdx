@@ -135,17 +135,20 @@ Policies are not part of the refusal, because the bootstrap re-creates all of th
 
 ### Your application's own tables
 
-The application login must not be able to create objects in the schema of the Stratum tables, because Stratum's functions and queries resolve names there. `stratum doctor`, `stratum health` and `initialize()` report an application login that can. With `enforceRls: true`, `initialize()` fails, also while the control role is not applied yet. Give your application's tables another schema instead. The least disruptive setup, which `docker/init-db.sql` and `stratum scaffold docker` use, is a schema named after the application login and owned by it:
+The application login must not be able to create objects in the schema of the Stratum tables, because Stratum's functions and queries resolve names there. `stratum doctor`, `stratum health` and `initialize()` report an application login that can. With `enforceRls: true`, `initialize()` fails, also while the control role is not applied yet. Let a separate login create your application's tables, and give the application login default privileges on what that login creates:
 
 ```sql
 GRANT USAGE ON SCHEMA public TO stratum_app;
-CREATE SCHEMA stratum_app AUTHORIZATION stratum_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE <creator> IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO stratum_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE <creator> IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO stratum_app;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 ```
 
-The default search path is `"$user", public`, so the application login creates its unqualified tables in its own schema and still finds the Stratum tables in `public` by their plain names. If another login creates your application's tables (as in projects from `@stratum-hq/create`, where the bootstrap superuser, in `DATABASE_SUPERUSER_URL`, runs your migrations and Stratum's own login, in `STRATUM_ADMIN_DATABASE_URL`, runs Stratum's), give the application login default privileges only on what that login creates (`ALTER DEFAULT PRIVILEGES FOR ROLE <creator> ...`), and run the Stratum migrations as Stratum's login, never as that creator. If they did run as the creator, `stratum db roles --apply --app-role <app login>` removes the privileges the application login received on the Stratum tables.
+`docker/init-db.sql`, the `compose.yaml` of the quick start, `stratum scaffold docker` and projects from `@stratum-hq/create` use this setup. The creator is the bootstrap superuser, and your migrations connect to it with `DATABASE_SUPERUSER_URL`. Stratum's own login runs the Stratum migrations: `stratum_admin` in the Docker setups and the quick start, `STRATUM_ADMIN_DATABASE_URL` in the projects. Never run the Stratum migrations as the creator. If they did run as the creator, `stratum db roles --apply --app-role <app login>` removes the privileges the application login received on the Stratum tables.
 
-The same `"$user"` entry works against the admin login when the application login has `CREATE` on the database: it could create a schema named after the admin login, which would then come first on the admin login's path. `stratum doctor` and `initialize()` warn about this. Set the admin login's path to the Stratum schema (`ALTER ROLE <admin login> IN DATABASE <database> SET search_path = <Stratum schema>;`), or do not grant the application login `CREATE ON DATABASE`.
+The default search path is `"$user", public`. This matters for the admin login when the application login has `CREATE` on the database: it could create a schema named after the admin login, which would then come first on the admin login's path. `stratum doctor` and `initialize()` warn about this. Set the admin login's path to the Stratum schema (`ALTER ROLE <admin login> IN DATABASE <database> SET search_path = <Stratum schema>;`), or do not grant the application login `CREATE ON DATABASE`.
 
 ### Managed PostgreSQL
 
@@ -194,7 +197,7 @@ Every library query and `autoMigrate` run on `adminPool`. Your application keeps
 | `STRATUM_CONTROL_ROLE` | The control role name, when it is not the default. |
 | `STRATUM_ALLOW_LEGACY_KEY_HASHES` | `false` by default. `true` accepts API keys with a legacy hash (see [API key hashes](#api-key-hashes)). |
 
-The repository's `docker-compose.yml` runs the control plane this way: `docker/init-db.sql` creates `stratum_control`, a `stratum_admin` login that is a member of it, and a `stratum_app` login with no privilege on the Stratum tables. `init-db.sql` runs only when the database volume is created. If your volume has no `stratum_admin` login, the control plane cannot connect. Recreate the volume, which deletes the data in it:
+The repository's `docker-compose.yml` runs the control plane this way: `docker/init-db.sql` creates `stratum_control`, a `stratum_admin` login that is a member of it, and a `stratum_app` login with no privilege on the Stratum tables, which creates no table. `init-db.sql` runs only when the database volume is created. If your volume has no `stratum_admin` login, the control plane cannot connect. Recreate the volume, which deletes the data in it:
 
 ```bash
 docker compose down -v
