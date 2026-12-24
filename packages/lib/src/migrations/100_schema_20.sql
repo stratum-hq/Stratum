@@ -155,7 +155,6 @@ DECLARE
   v_schema text := target_schema;
   v_context text;
   v_existing text[];
-  v_pg16 boolean := pg_catalog.current_setting('server_version_num')::int >= 160000;
   v_bootstrap text;
   v_table text;
   v_policy name;
@@ -191,10 +190,7 @@ BEGIN
   END IF;
 
   v_bootstrap := pg_catalog.format('CREATE ROLE %I NOLOGIN;', v_role) || E'\n' ||
-    CASE WHEN v_pg16
-      THEN pg_catalog.format('GRANT %I TO %I WITH INHERIT TRUE, SET TRUE;', v_role, current_user)
-      ELSE pg_catalog.format('GRANT %I TO %I;', v_role, current_user)
-    END || E'\n' ||
+    pg_catalog.format('GRANT %I TO %I WITH INHERIT TRUE, SET TRUE;', v_role, current_user) || E'\n' ||
     pg_catalog.format('SELECT %I.stratum_apply_control_role(%L, %L);', v_schema, v_role, v_schema);
 
   -- Roles are cluster-wide; serialize their creation within this database.
@@ -221,13 +217,9 @@ BEGIN
       USING ERRCODE = 'invalid_parameter_value';
   END IF;
 
-  IF NOT pg_catalog.pg_has_role(current_user, v_role, 'USAGE') OR (v_pg16 AND NOT pg_catalog.pg_has_role(current_user, v_role, 'SET')) THEN
+  IF NOT pg_catalog.pg_has_role(current_user, v_role, 'USAGE') OR NOT pg_catalog.pg_has_role(current_user, v_role, 'SET') THEN
     BEGIN
-      IF v_pg16 THEN
-        EXECUTE pg_catalog.format('GRANT %I TO %I WITH INHERIT TRUE, SET TRUE', v_role, current_user);
-      ELSE
-        EXECUTE pg_catalog.format('GRANT %I TO %I', v_role, current_user);
-      END IF;
+      EXECUTE pg_catalog.format('GRANT %I TO %I WITH INHERIT TRUE, SET TRUE', v_role, current_user);
     EXCEPTION WHEN insufficient_privilege THEN
       RAISE EXCEPTION E'role "%" is not a member of the Stratum control role "%" and cannot grant that itself. Run this once as a superuser:\n%',
         current_user, v_role, v_bootstrap
