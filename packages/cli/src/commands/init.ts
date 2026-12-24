@@ -170,12 +170,13 @@ export async function init(flags: Record<string, string | boolean>): Promise<voi
 
   const packages: string[] = ["@stratum-hq/core"];
   if (info.integrationPath === "lib") {
-    packages.push("@stratum-hq/lib", "pg");
+    packages.push("@stratum-hq/lib");
+    if (info.orm !== "prisma") packages.push("pg");
   } else {
     packages.push("@stratum-hq/sdk");
   }
   if (info.orm === "prisma") {
-    packages.push("@stratum-hq/db-adapters");
+    packages.push("@stratum-hq/db-adapters", "@prisma/client@7", "@prisma/adapter-pg@7", "pg");
   } else if (info.orm === "pg") {
     packages.push("@stratum-hq/db-adapters");
   }
@@ -193,6 +194,9 @@ export async function init(flags: Record<string, string | boolean>): Promise<voi
 
   log.info(`1. Install packages:`);
   log.dim(`   npm install ${packages.join(" ")}`);
+  if (info.orm === "prisma") {
+    log.dim(`   npm install -D prisma@7`);
+  }
   console.log();
   log.info(`2. Set up your database:`);
   log.dim(`   stratum health`);
@@ -615,14 +619,17 @@ function generateDbSetup(outDir: string, info: ProjectInfo, force: boolean): voi
     const content = `// stratum-prisma.ts
 // Prisma client with Stratum tenant-scoped queries
 
-import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { prismaWithTenant } from "@stratum-hq/db-adapters";
+// The output path of the client generator in prisma/schema.prisma. Change it
+// to yours.
+import { PrismaClient } from "./generated/prisma/client.js";
 ${info.integrationPath === "sdk"
   ? `import { getTenantContext } from "@stratum-hq/sdk";`
   : ``}
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
 });

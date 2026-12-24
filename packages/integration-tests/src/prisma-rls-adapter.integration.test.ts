@@ -2,11 +2,11 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import type pg from "pg";
 import { prismaWithTenant } from "@stratum-hq/db-adapters";
 import { getPool, closePool } from "./helpers/db.js";
-import { PrismaStandIn } from "./helpers/prisma-standin.js";
+import { PrismaStandIn, StandInDriverAdapter } from "./helpers/prisma-standin.js";
 
 /**
  * prismaWithTenant (SHARED_RLS) against real Postgres, through a Prisma
- * stand-in that reproduces Prisma 5's connection behavior (see
+ * stand-in that reproduces the connection behavior of Prisma (see
  * helpers/prisma-standin.ts). The client connects as a non-superuser,
  * NOBYPASSRLS role on a FORCE RLS table, so the tenant GUC must be set on the
  * same connection and transaction as the model query for anything to work.
@@ -22,7 +22,8 @@ let admin: pg.Pool;
 const clients: PrismaStandIn[] = [];
 
 function makeClient(opts: { connectionLimit?: number; poolTimeoutMs?: number } = {}) {
-  const c = new PrismaStandIn({ datasources: { db: { url: URL } }, role: APP_ROLE, ...opts });
+  const adapter = new StandInDriverAdapter({ connectionString: URL });
+  const c = new PrismaStandIn({ adapter, role: APP_ROLE, ...opts });
   clients.push(c);
   return c;
 }

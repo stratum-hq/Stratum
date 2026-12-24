@@ -307,12 +307,15 @@ export function useIsRootTenant(): boolean {
 
 function scaffoldPrisma(outDir: string, force: boolean): void {
   writeFile(path.join(outDir, "stratum-prisma.ts"), `// Tenant-scoped Prisma client
-import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { prismaWithTenant } from "@stratum-hq/db-adapters";
 import { getTenantContext } from "@stratum-hq/sdk";
+// The output path of the client generator in prisma/schema.prisma. Change it
+// to yours.
+import { PrismaClient } from "./generated/prisma/client.js";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 // All queries through tenantPrisma are automatically filtered by RLS
@@ -329,7 +332,8 @@ export const tenantPrisma = prismaWithTenant(
 export { prisma, pool };
 `, force);
 
-  log.info("Install: npm install @stratum-hq/db-adapters @prisma/client@7 pg");
+  log.info("Install: npm install @stratum-hq/db-adapters @prisma/client@7 @prisma/adapter-pg@7 pg");
+  log.info("Install: npm install -D prisma@7");
   log.info("Use tenantPrisma instead of prisma for tenant-scoped queries.");
 }
 

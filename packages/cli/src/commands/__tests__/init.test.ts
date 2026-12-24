@@ -145,6 +145,22 @@ describe("init", () => {
     expect(exists("use-tenant.ts")).toBe(true);
   });
 
+  it("generates a Prisma 7 client and names version 7 in each install command", async () => {
+    fs.writeFileSync(
+      path.join(detectDir, "package.json"),
+      JSON.stringify({ dependencies: { express: "*", "@prisma/client": "*" } }),
+      "utf8",
+    );
+    (select as Mock).mockResolvedValueOnce(0); // integration: lib
+    (confirm as Mock).mockResolvedValue(true);
+
+    await init({ out: outDir });
+
+    expect(read("stratum-prisma.ts")).toContain("new PrismaClient({ adapter: new PrismaPg(");
+    expect(output()).toContain("@prisma/client@7 @prisma/adapter-pg@7");
+    expect(output()).toContain("npm install -D prisma@7");
+  });
+
   it("writes nothing when the user declines the final confirmation", async () => {
     (select as Mock)
       .mockResolvedValueOnce(0)

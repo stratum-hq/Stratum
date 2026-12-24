@@ -31,12 +31,15 @@ export const prisma: ORMComparison = {
   ],
   codeExample: {
     filename: "prisma-with-stratum.ts",
-    code: `<span class="kw">import</span> { PrismaClient } <span class="kw">from</span> <span class="str">"@prisma/client"</span>;
+    code: `<span class="kw">import</span> { PrismaPg } <span class="kw">from</span> <span class="str">"@prisma/adapter-pg"</span>;
+<span class="kw">import</span> { PrismaClient } <span class="kw">from</span> <span class="str">"./generated/prisma/client"</span>;
 <span class="kw">import</span> { Pool } <span class="kw">from</span> <span class="str">"pg"</span>;
 <span class="kw">import</span> { Stratum } <span class="kw">from</span> <span class="str">"@stratum-hq/lib"</span>;
 
-<span class="cm">// Prisma handles your app schema</span>
-<span class="kw">const</span> prisma = <span class="kw">new</span> <span class="fn">PrismaClient</span>();
+<span class="cm">// Prisma 7 handles your app schema</span>
+<span class="kw">const</span> prisma = <span class="kw">new</span> <span class="fn">PrismaClient</span>({
+  adapter: <span class="kw">new</span> <span class="fn">PrismaPg</span>({ connectionString: process.env.DATABASE_URL }),
+});
 
 <span class="cm">// Stratum handles tenancy on the same database</span>
 <span class="cm">// The admin login: only Stratum uses it</span>

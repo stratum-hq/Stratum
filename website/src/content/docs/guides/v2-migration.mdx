@@ -51,6 +51,21 @@ PGlite has no database URL for the CLI. If you use PGlite, follow [PGlite](#pgli
 
 Hono 4 and Hono 5 both work with `@stratum-hq/hono`. Hono 5 and NestJS 12 are ESM only. Before you move to them, read the vendor pages: [Hono](https://github.com/honojs/hono/blob/main/docs/MIGRATION.md), [NestJS](https://docs.nestjs.com/migration-guide).
 
+## Prisma
+
+`@stratum-hq/db-adapters` 2.0 supports Prisma 7 only. It declares no peer range for Prisma, so `npm install` does not report an old version.
+
+| Your version | Action |
+|---|---|
+| Prisma 5 or 6 | Upgrade to Prisma 7 before you upgrade Stratum, or stay on Stratum 1.x. See the vendor guides to [Prisma 6](https://www.prisma.io/docs/guides/upgrade-prisma-orm/v6) and [Prisma 7](https://www.prisma.io/docs/guides/upgrade-prisma-orm/v7). |
+| Prisma 7 | Give `SchemaPrismaAdapter` and `DatabasePrismaAdapter` the `driverAdapter` option, if you do not give it now. |
+
+The third argument of the two adapters is now an options object. Replace `new SchemaPrismaAdapter(PrismaClient, url, 20)` with `new SchemaPrismaAdapter(PrismaClient, url, { driverAdapter: PrismaPg, maxClients: 20 })`. The type check reports the old form, and the constructor throws an error.
+
+`prismaWithTenant` and `PrismaAdapter` take the client that you make. A Prisma 5 or 6 client still passes the type check there, and no error reports it. 2.0 does not test it, so upgrade it too.
+
+Name the major version in each install command: `npm install @prisma/client@7 @prisma/adapter-pg@7` and `npm install -D prisma@7`. Without it, `npm install prisma` installs a later major version.
+
 ## Run the migration
 
 Upgrade all Stratum packages together, and run `migrate()` on the admin login. The packages `cli`, `create`, `mongodb`, `mysql` and `test-utils` keep a version below 1.0: install the release of each one that came with 2.0. With `autoMigrate` and `adminPool`, `initialize()` does it. For tenant schemas, also run `migrateAllSchemas()` on the admin login.

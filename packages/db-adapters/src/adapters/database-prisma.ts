@@ -1,8 +1,8 @@
 import { DatabasePoolManager } from "../database/pool-manager.js";
 import { getDatabaseName } from "../database/manager.js";
 import {
-  newDatasourceClient,
-  type PrismaDatasourceClientClass,
+  assertClientClass,
+  newPrismaClient,
   type PrismaDriverAdapterClientClass,
   type PrismaDriverAdapterOptions,
 } from "./prisma-driver-adapter.js";
@@ -17,17 +17,12 @@ interface PrismaClientLike {
  * Prisma adapter for DB_PER_TENANT isolation.
  *
  * Creates a Prisma client instance scoped to the tenant's dedicated database
- * by overriding the datasource URL with the per-tenant database name.
+ * by replacing the database name in the connection URL.
  *
- * Prisma 5 and 6 take the datasource URL:
- *   const adapter = new DatabasePrismaAdapter(poolManager, PrismaClient, baseUrl);
- *
- * Prisma 7 has no datasource URL option. Give the driver adapter class, and the
- * adapter passes it the tenant database URL:
+ * Give the Prisma 7 client class and the driver adapter class. The adapter
+ * passes the tenant database URL to the driver adapter:
  *   import { PrismaPg } from '@prisma/adapter-pg';
  *   const adapter = new DatabasePrismaAdapter(poolManager, PrismaClient, baseUrl, { driverAdapter: PrismaPg });
- *
- * Then, with either form:
  *   const prisma = adapter.getClient('acme_corp');
  *   const rows = await prisma.someModel.findMany();
  */
@@ -37,36 +32,19 @@ export class DatabasePrismaAdapter<C extends PrismaClientLike = PrismaClientLike
   private readonly createClient: (tenantUrl: string) => C;
 
   constructor(
-    poolManager: DatabasePoolManager,
-    PrismaClient: PrismaDatasourceClientClass<C>,
-    baseDatasourceUrl: string,
-    maxClients?: number,
-  );
-  constructor(
-    poolManager: DatabasePoolManager,
-    PrismaClient: PrismaDriverAdapterClientClass<C, A>,
-    baseDatasourceUrl: string,
-    options: PrismaDriverAdapterOptions<A>,
-  );
-  constructor(
     private readonly poolManager: DatabasePoolManager,
-    PrismaClient: PrismaDatasourceClientClass<C> | PrismaDriverAdapterClientClass<C, A>,
+    PrismaClient: PrismaDriverAdapterClientClass<C, A>,
     private readonly baseDatasourceUrl: string,
-    maxClientsOrOptions: number | PrismaDriverAdapterOptions<A> = 50,
+    options: PrismaDriverAdapterOptions<A>,
   ) {
-    if (typeof maxClientsOrOptions === "number") {
-      const Client = PrismaClient as PrismaDatasourceClientClass<C>;
-      this.maxClients = maxClientsOrOptions;
-      this.createClient = (url) => newDatasourceClient(Client, url);
-    } else {
-      const Client = PrismaClient as PrismaDriverAdapterClientClass<C, A>;
-      const { driverAdapter: DriverAdapter, maxClients = 50 } = maxClientsOrOptions;
-      this.maxClients = maxClients;
-      // Prisma 5 and 6 read the schema from the `schema` URL parameter. A driver
-      // adapter ignores that parameter and takes the schema as an option.
-      const schema = new URL(baseDatasourceUrl).searchParams.get("schema") ?? undefined;
-      this.createClient = (url) => new Client({ adapter: new DriverAdapter({ connectionString: url }, { schema }) });
-    }
+    assertClientClass("DatabasePrismaAdapter", PrismaClient, options);
+    const { driverAdapter: DriverAdapter, maxClients = 50 } = options;
+    this.maxClients = maxClients;
+    // A driver adapter ignores the `schema` URL parameter and takes the schema
+    // as an option.
+    const schema = new URL(baseDatasourceUrl).searchParams.get("schema") ?? undefined;
+    this.createClient = (url) =>
+      newPrismaClient(PrismaClient, new DriverAdapter({ connectionString: url }, { schema }));
   }
 
   /**

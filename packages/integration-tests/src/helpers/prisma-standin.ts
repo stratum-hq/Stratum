@@ -1,11 +1,11 @@
 import pg from "pg";
 
 /**
- * A minimal stand-in for a generated Prisma 5 client, used because running a
- * real Prisma client here would need the Prisma CLI, a generate step and the
- * native query-engine binaries. It reproduces the documented connection
- * behavior the db-adapters Prisma integrations depend on, verified against
- * @prisma/client 5.22.0:
+ * A minimal stand-in for a generated Prisma client, so that these tests need no
+ * Prisma install and no generate step. It takes a driver adapter, as a Prisma 7
+ * client does. prisma-versions.integration.test.ts runs the same helpers with
+ * real Prisma 7 clients. It reproduces this connection behavior, which the
+ * db-adapters Prisma integrations depend on:
  *
  *   - Model operations return lazy PrismaPromises. Awaited on their own they
  *     run on any free pooled connection, outside every transaction.
@@ -16,8 +16,8 @@ import pg from "pg";
  *     not inherit an interactive `tx`.
  *   - Batch `$transaction([p1, p2])` runs every PrismaPromise in order on one
  *     connection inside BEGIN / COMMIT, including those from `query(args)`.
- *   - Table names are schema-qualified with the datasource URL's `schema`
- *     parameter (default "public"), so `search_path` never routes them.
+ *   - Table names are schema-qualified with the driver adapter's `schema`
+ *     option (default "public"), so `search_path` never routes them.
  *
  *   - A `client` extension replaces `$transaction` on the extended client, and
  *     an operation of the extended client starts only when it is awaited.
@@ -65,8 +65,16 @@ type AllOperationsHook = (params: {
   query: (args: unknown) => PrismaPromise<unknown>;
 }) => Promise<unknown>;
 
+/** A driver adapter with the constructor of PrismaPg from @prisma/adapter-pg. */
+export class StandInDriverAdapter {
+  constructor(
+    readonly config: { connectionString: string },
+    readonly options: { schema?: string } = {},
+  ) {}
+}
+
 export interface StandInOptions {
-  datasources: { db: { url: string } };
+  adapter: StandInDriverAdapter;
   /** Role every pooled connection runs as, like connecting as that login role. */
   role?: string;
   /** Pool size, like Prisma's `connection_limit`. */
@@ -78,15 +86,11 @@ export interface StandInOptions {
 export class PrismaStandIn {
   readonly pool: pg.Pool;
   readonly schema: string;
-  readonly url: string;
 
   constructor(options: StandInOptions) {
-    this.url = options.datasources.db.url;
-    const parsed = new URL(this.url);
-    this.schema = parsed.searchParams.get("schema") ?? "public";
-    parsed.searchParams.delete("schema");
+    this.schema = options.adapter.options.schema ?? "public";
     this.pool = new pg.Pool({
-      connectionString: parsed.toString(),
+      connectionString: options.adapter.config.connectionString,
       max: options.connectionLimit ?? 5,
       connectionTimeoutMillis: options.poolTimeoutMs ?? 10_000,
       // The connection starts with the role, so no query runs before the caller's.
