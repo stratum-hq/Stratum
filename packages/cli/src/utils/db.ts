@@ -1,7 +1,6 @@
 import pg from "pg";
 import { PINNED_SEARCH_PATH, STRATUM_TABLES, pinnedQuery, schemaOfTable } from "@stratum-hq/lib";
 import { DEFAULT_CONTROL_ROLE, evaluatePolicies, type PolicyRow } from "./policy-check.js";
-import * as log from "./log.js";
 
 /** The connection string used when neither --database-url nor DATABASE_URL is given. */
 export const DEFAULT_DATABASE_URL = "postgres://stratum_app:stratum_dev@localhost:5432/stratum";
@@ -29,19 +28,35 @@ export async function connectDb(flags: Record<string, string | boolean>): Promis
 
 /**
  * The connection string of the admin login: the `--admin-database-url` flag,
- * else DATABASE_ADMIN_URL, else undefined. The admin login is the one behind
- * the library's adminPool: a member of the control role of migration 032.
+ * else DATABASE_ADMIN_URL, else undefined. An empty value counts as absent.
+ * The admin login is the one behind the library's adminPool: a member of the
+ * control role.
  */
 export function getAdminConnectionString(flags: Record<string, string | boolean>): string | undefined {
   const explicit = flags["admin-database-url"];
-  if (typeof explicit === "string") return explicit;
+  if (typeof explicit === "string" && explicit !== "") return explicit;
   return process.env.DATABASE_ADMIN_URL || undefined;
 }
 
-/** Connects to the admin login, or returns undefined when none is configured. */
-export async function connectAdminDb(flags: Record<string, string | boolean>): Promise<pg.Pool | undefined> {
+/** The error of a command that reads across tenants and has no admin login. It holds no connection string. */
+const ADMIN_LOGIN_REQUIRED =
+  "This command reads Stratum's tables across tenants, so it needs the admin login: " +
+  "a login that is a member of the control role.\n" +
+  "  Set DATABASE_ADMIN_URL or pass --admin-database-url <url>.\n" +
+  "  See https://docs.stratum-hq.org/guides/hardening-roles/";
+
+/**
+ * Return the connection string of the admin login.
+ *
+ * @throws Error - No admin login is configured.
+ */
+export function requireAdminConnectionString(flags: Record<string, string | boolean>): string {
   const connectionString = getAdminConnectionString(flags);
-  if (connectionString === undefined) return undefined;
+  if (connectionString === undefined) throw new Error(ADMIN_LOGIN_REQUIRED);
+  return connectionString;
+}
+
+async function openAdminDb(connectionString: string): Promise<pg.Pool> {
   const pool = new pg.Pool({ connectionString, max: 3 });
   try {
     const client = await pool.connect();
@@ -52,6 +67,21 @@ export async function connectAdminDb(flags: Record<string, string | boolean>): P
     throw new Error(`Admin database connection failed: ${msg}`);
   }
   return pool;
+}
+
+/** Connects to the admin login, or returns undefined when none is configured. */
+export async function connectAdminDb(flags: Record<string, string | boolean>): Promise<pg.Pool | undefined> {
+  const connectionString = getAdminConnectionString(flags);
+  return connectionString === undefined ? undefined : openAdminDb(connectionString);
+}
+
+/**
+ * Connect to the admin login.
+ *
+ * @throws Error - No admin login is configured, or the connection fails.
+ */
+export async function requireAdminDb(flags: Record<string, string | boolean>): Promise<pg.Pool> {
+  return openAdminDb(requireAdminConnectionString(flags));
 }
 
 const ROLE_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
@@ -72,7 +102,7 @@ export function roleFlag(flags: Record<string, string | boolean>, name: string):
 }
 
 /**
- * The control role of migration 032 that the policy checks accept: the
+ * The control role that the policy checks accept: the
  * `--control-role` flag, else the connection's stratum.control_role setting
  * (ALTER DATABASE ... SET), else stratum_control. Returns undefined for the
  * setting and default, which the queries read themselves.
@@ -116,11 +146,10 @@ export type CrossTenantFn<T> = (client: pg.PoolClient, schema: string) => Promis
 export type CrossTenantRunner = <T>(fn: CrossTenantFn<T>) => Promise<T>;
 
 /**
- * Whether `pool`'s login reaches every row of the Stratum tables without the
- * legacy setting: a superuser, a BYPASSRLS login, or a member (with INHERIT)
- * of the role that the stratum_control_plane policy on tenants names, which
- * exists once migration 032 has applied the control role. With
- * `controlRole`, only that role counts.
+ * Whether `pool`'s login reaches every row of the Stratum tables: a
+ * superuser, a BYPASSRLS login, or a member (with INHERIT) of the role that
+ * the stratum_control_plane policy on tenants names. With `controlRole`, only
+ * that role counts.
  */
 async function actsAsControlPlane(pool: pg.Pool, controlRole: string | undefined): Promise<boolean> {
   const res = await pinnedQuery<{ ok: boolean }>(
@@ -141,92 +170,28 @@ async function actsAsControlPlane(pool: pg.Pool, controlRole: string | undefined
 }
 
 /**
- * Returns how a command reads or writes Stratum's own tables across tenants.
+ * Return how a command reads or writes Stratum's own tables across tenants:
+ * on the admin login, which PostgreSQL admits by its role.
  *
- * The command runs on the admin connection (`--admin-database-url` or
- * DATABASE_ADMIN_URL), else on the database connection, whichever login
- * PostgreSQL admits by its role: a member of the control role, a superuser,
- * or a BYPASSRLS login. It then sets nothing.
- *
- * Otherwise the command falls back to the legacy app.bypass_rls setting, on
- * the admin connection when there is one, else on the database connection,
- * and prints a warning. That path works only while the legacy switch of
- * migration 032 is on; once `stratum db lock` turns it off, the runner
- * throws instead of returning rows the command never saw.
+ * @throws Error - The admin login is not a member of the control role.
  */
 export async function crossTenantRunner(
-  pool: pg.Pool,
-  adminPool: pg.Pool | undefined,
-  controlRole?: string,
+  adminPool: pg.Pool,
+  controlRole: string | undefined,
 ): Promise<CrossTenantRunner> {
-  for (const candidate of adminPool ? [adminPool, pool] : [pool]) {
-    if (await actsAsControlPlane(candidate, controlRole)) {
-      return (fn) => inTransaction(candidate, fn);
-    }
+  if (!(await actsAsControlPlane(adminPool, controlRole))) {
+    throw new Error(
+      "The admin login is not a member of the control role, so it cannot read Stratum's tables across tenants. " +
+        "Set DATABASE_ADMIN_URL (or --admin-database-url) to a member of the control role. " +
+        "See https://docs.stratum-hq.org/guides/hardening-roles/",
+    );
   }
-  log.warn(
-    adminPool
-      ? "The admin login is not a member of the control role; trying the legacy app.bypass_rls path, which only a 1.x schema has."
-      : "No --admin-database-url (DATABASE_ADMIN_URL); trying the legacy app.bypass_rls path, which only a 1.x schema has.",
-  );
-  return (fn) => withRlsBypass(adminPool ?? pool, fn);
+  return (fn) => inTransaction(adminPool, fn);
 }
 
 /** Quote a SQL identifier (table, index or policy name) for use in generated SQL. */
 export function quoteIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
-}
-
-/**
- * Run `fn` in a transaction with `app.bypass_rls` set for that transaction
- * only. Stratum's own tables (tenants, api_keys, ...) have FORCE RLS whose
- * policies admit rows only under a tenant context or this bypass, so an
- * administrative command that reads or writes them across tenants needs it.
- */
-export async function withRlsBypass<T>(pool: pg.Pool, fn: CrossTenantFn<T>): Promise<T> {
-  const schema = quoteIdent((await schemaOfTable(pool)) ?? "public");
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    await client.query(`SET LOCAL search_path = ${PINNED_SEARCH_PATH}`);
-    await client.query("SELECT set_config('app.bypass_rls', 'on', true)");
-    await assertLegacyBypassOpen(client);
-    const result = await fn(client, schema);
-    await client.query("COMMIT");
-    return result;
-  } catch (err) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw err;
-  } finally {
-    client.release();
-  }
-}
-
-/**
- * Throws when the session set app.bypass_rls and the setting admits nothing:
- * the legacy switch of a 1.x schema is off, or the schema is 2.0. A 2.0 schema
- * has the control-plane policy and no switch. A 1.x schema without the switch
- * and without that policy always accepts the setting.
- */
-async function assertLegacyBypassOpen(client: pg.PoolClient): Promise<void> {
-  const res = await client.query<{ has_switch: boolean; has_control_policy: boolean }>(
-    `SELECT to_regprocedure('public.stratum_legacy_bypass()') IS NOT NULL AS has_switch,
-            EXISTS (SELECT 1 FROM pg_policies
-                     WHERE schemaname = 'public' AND tablename = 'tenants'
-                       AND policyname = 'stratum_control_plane') AS has_control_policy`,
-  );
-  let open = res.rows[0]?.has_control_policy !== true;
-  // PostgreSQL refuses a statement that names a function which does not exist, also in an unused branch.
-  if (res.rows[0]?.has_switch) {
-    const bypass = await client.query<{ open: boolean }>("SELECT public.stratum_legacy_bypass() AS open");
-    open = bypass.rows[0]?.open === true;
-  }
-  if (!open) {
-    throw new Error(
-      "The legacy app.bypass_rls path is closed (stratum db lock, or a 2.0 schema). " +
-        "Pass --admin-database-url or set DATABASE_ADMIN_URL to a member of the control role.",
-    );
-  }
 }
 
 export interface TableInfo {
@@ -263,7 +228,7 @@ export async function scanTables(
   const result = await pinnedQuery<Row>(pool, `
     SELECT
       t.tablename AS table_name,
-      -- The control role of migration 032 (see doctor checkRLSPolicies).
+      -- The control role (see doctor checkRLSPolicies).
       COALESCE($2::text, NULLIF(current_setting('stratum.control_role', true), '')) AS control_role,
       EXISTS (
         SELECT 1 FROM information_schema.columns c

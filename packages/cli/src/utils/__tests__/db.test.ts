@@ -1,7 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type pg from "pg";
 import { STRATUM_TABLES } from "@stratum-hq/lib";
-import { controlRoleFlag, getAdminConnectionString, getConnectionString, scanTables } from "../db.js";
+import {
+  controlRoleFlag,
+  crossTenantRunner,
+  getAdminConnectionString,
+  getConnectionString,
+  requireAdminConnectionString,
+  scanTables,
+} from "../db.js";
 
 const DEFAULT = "postgres://stratum_app:stratum_dev@localhost:5432/stratum";
 
@@ -143,5 +150,56 @@ describe("admin connection and role flags", () => {
     expect(() => controlRoleFlag({ "control-role": true })).toThrow(/needs a value/);
     expect(() => controlRoleFlag({ "control-role": 'x"; DROP ROLE y; --' })).toThrow(/Invalid --control-role/);
     expect(() => controlRoleFlag({ "control-role": "Acme" })).toThrow(/Invalid --control-role/);
+  });
+});
+
+describe("requireAdminConnectionString", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ["no flag and no variable", undefined, {}],
+    ["an empty DATABASE_ADMIN_URL", "", {}],
+    ["an empty flag and no variable", "", { "admin-database-url": "" }],
+    ["a flag without a value", "", { "admin-database-url": true }],
+  ])("names both sources and the guide with %s", (_name, env, flags) => {
+    vi.stubEnv("DATABASE_ADMIN_URL", env);
+    vi.stubEnv("DATABASE_URL", "postgres://app:app-password@localhost/db");
+    let message = "";
+    try {
+      requireAdminConnectionString(flags as Record<string, string | boolean>);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain("DATABASE_ADMIN_URL");
+    expect(message).toContain("--admin-database-url");
+    expect(message).toContain("https://docs.stratum-hq.org/guides/hardening-roles/");
+    expect(message).not.toContain("app-password");
+  });
+
+  it("takes DATABASE_ADMIN_URL when the flag is empty", () => {
+    vi.stubEnv("DATABASE_ADMIN_URL", "postgres://env-admin");
+    expect(requireAdminConnectionString({ "admin-database-url": "" })).toBe("postgres://env-admin");
+  });
+});
+
+describe("crossTenantRunner", () => {
+  /** A pool whose login the role query reports as `member`. */
+  function pool(member: boolean): pg.Pool {
+    const client = {
+      query: (text: string) => Promise.resolve({ rows: text.includes("pg_has_role") ? [{ ok: member }] : [] }),
+      release: () => undefined,
+    };
+    return { connect: () => Promise.resolve(client), query: client.query } as unknown as pg.Pool;
+  }
+
+  it("refuses an admin login that is not a member of the control role", async () => {
+    await expect(crossTenantRunner(pool(false), undefined)).rejects.toThrow(/not a member of the control role/);
+  });
+
+  it("runs the function on the admin login and sets no legacy setting", async () => {
+    const run = await crossTenantRunner(pool(true), undefined);
+    await expect(run(async (_client, schema) => schema)).resolves.toBe('"public"');
   });
 });

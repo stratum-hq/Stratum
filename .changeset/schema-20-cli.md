@@ -9,7 +9,3 @@ command: `npx @stratum-hq/cli@0.12 doctor --target 2.0`.
 
 - `stratum health` no longer requires the extensions `ltree` and `uuid-ossp`. It
   fails on a server below PostgreSQL 16.
-- `stratum db lock` and `db unlock` exit with code 1 on a 2.0 schema, which has
-  no legacy switch.
-- On a 2.0 schema, a command that reads across tenants needs a superuser or a
-  member of the control role.

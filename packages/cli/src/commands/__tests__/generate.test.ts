@@ -60,3 +60,11 @@ describe("generate api-key refuses to widen a key to every tenant", () => {
     await expect(generateApiKey(parseArgs(["generate", "api-key", ...argv]).flags)).rejects.toThrow(message);
   });
 });
+
+describe("generate api-key without an admin login", () => {
+  it.each([["no", undefined], ["an empty", ""]])("names DATABASE_ADMIN_URL with %s variable", async (_name, value) => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.stubEnv("DATABASE_ADMIN_URL", value);
+    await expect(generateApiKey({ name: "svc" })).rejects.toThrow("DATABASE_ADMIN_URL");
+  });
+});

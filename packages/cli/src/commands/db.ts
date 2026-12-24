@@ -1,40 +1,34 @@
 import pg from "pg";
 import { bootstrapRolesSql, inspectRoleModel, pinnedQuery, STRATUM_CONTROL_ROLE } from "@stratum-hq/lib";
-import { connectDb, getAdminConnectionString, getConnectionString, quoteIdent, roleFlag } from "../utils/db.js";
+import { connectDb, getConnectionString, quoteIdent, roleFlag } from "../utils/db.js";
 import { roleModelChecks } from "../utils/role-model.js";
 import * as log from "../utils/log.js";
 
 /**
- * `stratum db roles | lock | unlock`: the role model of @stratum-hq/lib
- * migration 032.
+ * `stratum db roles`: the role model of @stratum-hq/lib.
  *
- * - `db roles` prints, or with --apply runs, the bootstrap SQL of
- *   bootstrapRolesSql(): the NOLOGIN control role, the admin login as its
- *   member, the Stratum tables and functions the application login owns moved
- *   to the admin login, the control role applied through
- *   stratum_apply_control_role(), and the application login limited to
- *   SELECT on the read-list tables. It touches Stratum's own objects only,
- *   never the application's tables. --grant-references adds REFERENCES on
- *   tenants(id) for the application login (opt-in).
- * - `db lock` turns the legacy app.bypass_rls switch off, `db unlock` turns it
- *   back on. They run as a member of the control role.
+ * `db roles` prints, or with --apply runs, the bootstrap SQL of
+ * bootstrapRolesSql(): the NOLOGIN control role, the admin login as its
+ * member, the Stratum tables and functions the application login owns moved
+ * to the admin login, the control role applied through
+ * stratum_apply_control_role(), and the application login limited to SELECT
+ * on the read-list tables. It touches Stratum's own objects only, never the
+ * application's tables. --grant-references adds REFERENCES on tenants(id) for
+ * the application login (opt-in).
  */
 export async function db(args: string[], flags: Record<string, string | boolean>): Promise<void> {
-  switch (args[0]) {
-    case "roles":
-      await roles(flags);
-      return;
-    case "lock":
-      await setLegacySwitch(flags, false);
-      return;
-    case "unlock":
-      await setLegacySwitch(flags, true);
-      return;
-    default:
-      console.error(args[0] ? `Unknown db command: ${args[0]}` : "Missing db command.");
-      console.error("Usage: stratum db roles [--apply] | db lock | db unlock");
-      process.exit(1);
+  if (args[0] === "roles") {
+    await roles(flags);
+    return;
   }
+  if (args[0]) {
+    console.error(`Unknown command: db ${args[0]}`);
+    console.error('Run "stratum help" for usage.');
+  } else {
+    console.error("Missing db command.");
+    console.error("Usage: stratum db roles [--apply]");
+  }
+  process.exit(1);
 }
 
 /** The `--schema` flag, default public; the schema of the Stratum tables. */
@@ -46,9 +40,9 @@ function schemaFlag(flags: Record<string, string | boolean>): string {
  * The control role for --apply: the --control-role flag, else the
  * connection's stratum.control_role setting, else the role this database's
  * stratum_control_plane policies already name, else stratum_control. This is
- * the order migration 032 uses.
+ * the order the migrations use.
  */
-async function resolveControlRole(pool: pg.Pool, flag: string | undefined): Promise<string> {
+export async function resolveControlRole(pool: pg.Pool, flag: string | undefined): Promise<string> {
   if (flag !== undefined) return flag;
   const res = await pinnedQuery<{ role: string | null }>(
     pool,
@@ -187,11 +181,7 @@ async function roles(flags: Record<string, string | boolean>): Promise<void> {
       log.fail("The control role is not applied; the hardening is not active.");
       process.exit(1);
     }
-    log.info(
-      report.legacyBypass === false
-        ? "Next: deploy with adminPool (DATABASE_ADMIN_URL)."
-        : "Next: deploy with adminPool (DATABASE_ADMIN_URL), then run `stratum db lock`.",
-    );
+    log.info("Next: deploy with adminPool (DATABASE_ADMIN_URL).");
     console.log();
   } finally {
     await pool.end();
@@ -211,133 +201,6 @@ async function withSchemaPool<T>(
   });
   try {
     return await fn(pool);
-  } finally {
-    await pool.end();
-  }
-}
-
-/**
- * The application login: --app-role, else, when an admin connection is
- * given, the user of --database-url (or DATABASE_URL). Undefined when it
- * cannot be told apart from the admin login.
- */
-function appLogin(flags: Record<string, string | boolean>): string | undefined {
-  const named = roleFlag(flags, "app-role");
-  if (named !== undefined) return named;
-  if (getAdminConnectionString(flags) === undefined) return undefined;
-  const explicit = flags["database-url"] || flags["d"];
-  const url = typeof explicit === "string" ? explicit : process.env.DATABASE_URL;
-  if (!url) return undefined;
-  try {
-    return decodeURIComponent(new URL(url).username) || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Refuses to lock while the application login is a member of the control
- * role: such a login passes every Stratum policy, so turning the legacy
- * switch off would not limit it.
- */
-async function refuseAppLoginInControlRole(
-  pool: pg.Pool,
-  flags: Record<string, string | boolean>,
-  schema: string,
-): Promise<void> {
-  const app = appLogin(flags);
-  if (app === undefined) return;
-  const res = await pinnedQuery<{ control: string; member: boolean }>(
-    pool,
-    `SELECT c.rolname::text AS control, NOT r.rolsuper AND pg_has_role(r.oid, c.oid, 'MEMBER') AS member
-       FROM pg_roles r, pg_roles c
-      WHERE r.rolname = $1
-        AND c.rolname IN (SELECT x::text FROM pg_policies p, unnest(p.roles) x
-                           WHERE p.schemaname = $2 AND p.tablename = 'tenants' AND p.policyname = 'stratum_control_plane')`,
-    [app, schema],
-  );
-  const hit = res.rows.find((r) => r.member);
-  if (hit) {
-    throw new Error(
-      `The application login "${app}" is a member of the control role "${hit.control}", so it passes every Stratum ` +
-        `policy and locking would not limit it. Remove it first (REVOKE ${quoteIdent(hit.control)} FROM ${quoteIdent(app)}), ` +
-        "and give the library a separate admin login.",
-    );
-  }
-}
-
-/**
- * Sets the legacy switch of migration 032 in one schema. The UPDATE runs as
- * the login of --admin-database-url (DATABASE_ADMIN_URL), else of
- * --database-url. Only a member of the control role (or a superuser) sees
- * the row, so for any other login the UPDATE matches nothing and the command
- * fails instead of reporting a change it did not make.
- */
-async function setLegacySwitch(flags: Record<string, string | boolean>, on: boolean): Promise<void> {
-  const schema = schemaFlag(flags);
-  log.heading(on ? "Stratum: unlock the legacy app.bypass_rls path" : "Stratum: lock the legacy app.bypass_rls path");
-  const connectionString = getAdminConnectionString(flags) ?? getConnectionString(flags);
-  const pool = new pg.Pool({ connectionString, max: 1 });
-  try {
-    const state = await pinnedQuery<{ migrated: boolean; on20: boolean; applied: boolean }>(
-      pool,
-      `SELECT to_regclass($1) IS NOT NULL AS migrated,
-              to_regclass($3) IS NOT NULL AND NOT EXISTS (
-                SELECT 1 FROM pg_attribute
-                 WHERE attrelid = to_regclass($3) AND attname = 'ancestry_ltree' AND NOT attisdropped) AS "on20",
-              EXISTS (SELECT 1 FROM pg_policies
-                       WHERE schemaname = $2 AND tablename = 'tenants' AND policyname = 'stratum_control_plane') AS applied`,
-      [`${quoteIdent(schema)}.stratum_security`, schema, `${quoteIdent(schema)}.tenants`],
-    );
-    if (state.rows[0]?.on20) {
-      throw new Error(
-        `Schema "${schema}" is on 2.0, which has no legacy switch: only the control role gives access across tenants.`,
-      );
-    }
-    if (!state.rows[0]?.migrated) {
-      throw new Error(`Migration 032 has not run in schema "${schema}": there is no legacy switch to set.`);
-    }
-    if (!on && !state.rows[0].applied) {
-      throw new Error(
-        "The control role is not applied (hardening not active), so the library still needs the legacy path. " +
-          "Run `stratum db roles --apply` first.",
-      );
-    }
-
-    if (!on) await refuseAppLoginInControlRole(pool, flags, schema);
-
-    let updated;
-    try {
-      updated = await pinnedQuery<{ legacy_guc_bypass: boolean }>(
-        pool,
-        `UPDATE ${quoteIdent(schema)}.stratum_security
-            SET legacy_guc_bypass = $1, updated_at = now()
-          RETURNING legacy_guc_bypass`,
-        [on],
-      );
-    } catch (err) {
-      const code = (err as { code?: string }).code;
-      if (code !== "42501") throw err;
-      updated = { rows: [] };
-    }
-    if (updated.rows.length === 0) {
-      throw new Error(
-        "This login cannot change the legacy switch. Connect as a member of the control role: " +
-          "--admin-database-url or DATABASE_ADMIN_URL.",
-      );
-    }
-
-    if (on) {
-      log.success(`Legacy switch on in schema "${schema}": a session that sets app.bypass_rls passes the tenant policies again.`);
-      log.warn("This reopens the legacy path. Turn it off again with `stratum db lock`.");
-    } else {
-      log.success(`Legacy switch off in schema "${schema}": app.bypass_rls admits nothing.`);
-      log.info(
-        "Clients that still use the legacy path (Stratum without adminPool, the CLI without " +
-          "--admin-database-url, withRlsBypass) no longer reach rows across tenants. Undo with `stratum db unlock`.",
-      );
-    }
-    console.log();
   } finally {
     await pool.end();
   }

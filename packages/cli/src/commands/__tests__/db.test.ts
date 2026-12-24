@@ -69,8 +69,11 @@ describe("stratum db", () => {
     await expect(db(["roles"], { "app-role": "app; DROP TABLE tenants" })).rejects.toThrow(/Invalid --app-role/);
   });
 
-  it("exits 1 for an unknown db command", async () => {
-    await expect(db(["explode"], {})).rejects.toBeInstanceOf(ExitError);
+  it.each(["lock", "unlock", "explode"])("db %s prints the unknown command error and exits 1", async (command) => {
+    await expect(db([command], {})).rejects.toBeInstanceOf(ExitError);
     expect(exitSpy).toHaveBeenCalledWith(1);
+    const errors = errSpy.mock.calls.flat().join("\n");
+    expect(errors).toContain(`Unknown command: db ${command}`);
+    expect(errors).toContain('Run "stratum help" for usage.');
   });
 });

@@ -9,12 +9,11 @@ function report(overrides: Partial<RoleModelReport>): RoleModelReport {
     controlRole: "stratum_control",
     adminIssues: [],
     appIssues: [],
-    legacyBypass: false,
     controlMembers: [{ role: "stratum_admin", login: true }],
     adminLogin: "stratum_admin",
     searchPathIssue: null,
     ...overrides,
-  };
+  } as RoleModelReport;
 }
 
 function members(r: RoleModelReport) {
@@ -55,5 +54,13 @@ describe("roleModelChecks: the admin login's search path", () => {
 
   it("has no line when there is no issue", () => {
     expect(roleModelChecks(report({})).find((c) => c.label === "Admin search path")).toBeUndefined();
+  });
+});
+
+describe("roleModelChecks: the 2.0 schema", () => {
+  it("has no line about a legacy switch and names no 1.x migration", () => {
+    const checks = [...roleModelChecks(report({})), ...roleModelChecks(report({ migrated: false }))];
+    expect(checks.find((c) => c.label === "Legacy switch")).toBeUndefined();
+    expect(JSON.stringify(checks)).not.toContain("032");
   });
 });

@@ -1,5 +1,12 @@
 import crypto from "crypto";
-import { connectDb, connectAdminDb, checkStratumTables, controlRoleFlag, crossTenantRunner } from "../utils/db.js";
+import {
+  connectDb,
+  requireAdminDb,
+  requireAdminConnectionString,
+  checkStratumTables,
+  controlRoleFlag,
+  crossTenantRunner,
+} from "../utils/db.js";
 import * as log from "../utils/log.js";
 import { parseTenantFlag } from "./migrate.js";
 
@@ -45,8 +52,9 @@ export async function generateApiKey(flags: Record<string, string | boolean>): P
   const tenantId = parseTenantFlag(flags) ?? null;
 
   const controlRole = controlRoleFlag(flags);
+  requireAdminConnectionString(flags);
   const pool = await connectDb(flags);
-  const adminPool = await connectAdminDb(flags).catch(async (err) => {
+  const adminPool = await requireAdminDb(flags).catch(async (err) => {
     await pool.end();
     throw err;
   });
@@ -70,8 +78,8 @@ export async function generateApiKey(flags: Record<string, string | boolean>): P
     const keyPrefix = plaintextKey.slice(0, 12);
 
     // api_keys has FORCE RLS, so the insert runs as the control role on the
-    // admin login, or under the legacy administrative bypass.
-    const run = await crossTenantRunner(pool, adminPool, controlRole);
+    // admin login.
+    const run = await crossTenantRunner(adminPool, controlRole);
     const result = await run((client, schema) =>
       client.query(
         `INSERT INTO ${schema}.api_keys (tenant_id, key_hash, key_prefix, name, hash_version)
@@ -97,6 +105,6 @@ export async function generateApiKey(flags: Record<string, string | boolean>): P
     console.log();
   } finally {
     await pool.end();
-    await adminPool?.end();
+    await adminPool.end();
   }
 }

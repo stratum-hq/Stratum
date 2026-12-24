@@ -6,6 +6,9 @@ import { confirm } from "../../utils/prompt.js";
 vi.mock("../../utils/db.js", () => ({
   connectDb: vi.fn(),
   connectAdminDb: vi.fn(() => Promise.resolve(undefined)),
+  requireAdminConnectionString: vi.fn(() => {
+    throw new Error("Set DATABASE_ADMIN_URL");
+  }),
   controlRoleFlag: vi.fn(() => undefined),
   crossTenantRunner: vi.fn(),
   quoteIdent: (name: string) => `"${name}"`,
@@ -63,9 +66,10 @@ function makeFakePool(
 
   const pool = {
     connect: vi.fn(() => Promise.resolve(client)),
-    query: vi.fn((sql: string) =>
-      Promise.resolve({ rows: sql.includes("to_regclass") && tableExists ? [{ nsp: "public" }] : [] }),
-    ),
+    query: vi.fn((sql: string) => {
+      if (sql.includes("pg_tables")) return Promise.resolve({ rows: tenantsExists ? [{ n: 1 }] : [] });
+      return Promise.resolve({ rows: sql.includes("to_regclass") && tableExists ? [{ nsp: "public" }] : [] });
+    }),
     end: vi.fn(() => Promise.resolve()),
   };
 
@@ -196,6 +200,17 @@ describe("migrate", () => {
   ])("rejects --tenant with %s before it connects", async (_label, tenant, message) => {
     await expect(migrate(["orders"], { tenant })).rejects.toThrow(message);
     expect(connectDb).not.toHaveBeenCalled();
+  });
+
+  it("refuses --tenant without an admin login when the database has Stratum's tenants table", async () => {
+    const { pool, queries } = makeFakePool({ tenantsExists: true, rowCount: 2 });
+    (connectDb as Mock).mockResolvedValue(pool);
+
+    await expect(migrate(["orders"], { tenant: "7c9e6679-7425-40de-944b-e07fc1f90ae7" })).rejects.toThrow(
+      "DATABASE_ADMIN_URL",
+    );
+    expect(queries).toEqual([]);
+    expect(pool.end).toHaveBeenCalled();
   });
 
   it("changes nothing when the target table does not exist", async () => {

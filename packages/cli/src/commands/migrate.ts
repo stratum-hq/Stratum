@@ -5,6 +5,7 @@ import {
   controlRoleFlag,
   crossTenantRunner,
   quoteIdent,
+  requireAdminConnectionString,
   scanTables,
   type TableInfo,
 } from "../utils/db.js";
@@ -183,7 +184,7 @@ async function migrateTable(
         [fkName],
       );
       if (hasFk.rows.length === 0) {
-        // The role model of migration 032 grants the application login
+        // The role model grants the application login
         // SELECT on tenants, not REFERENCES, so a foreign key to it needs a
         // grant that the operator chooses to give.
         const canReference = await client.query(
@@ -242,15 +243,25 @@ export async function migrate(
     throw err;
   }
   // Stratum's tenants table has FORCE RLS, so the lookup runs as the control
-  // role on the admin login, or under the legacy administrative bypass, on a
-  // connection of its own: nothing of it reaches the migration's transaction.
+  // role on the admin login, on a connection of its own: nothing of it
+  // reaches the migration's transaction.
   const tenantExists: TenantLookup = async (id) => {
-    const run = await crossTenantRunner(pool, adminPool, controlRole);
+    // The check before the modes refuses a run without the admin login.
+    const run = await crossTenantRunner(adminPool as import("pg").Pool, controlRole);
     const found = await run((client, schema) => client.query(`SELECT 1 FROM ${schema}.tenants WHERE id = $1`, [id]));
     return found.rows.length > 0;
   };
 
   try {
+    // --tenant makes the command read Stratum's tenants table. Refuse before
+    // the first prompt or change.
+    if (tenantId && !adminPool && !flags["scan"]) {
+      const tenants = await pool.query(
+        "SELECT 1 FROM pg_catalog.pg_tables WHERE schemaname = 'public' AND tablename = 'tenants'",
+      );
+      if (tenants.rows.length > 0) requireAdminConnectionString(flags);
+    }
+
     if (flags["scan"]) {
       // Scan mode
       log.heading("Database Table Scan");
