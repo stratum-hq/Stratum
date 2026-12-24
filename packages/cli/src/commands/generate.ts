@@ -4,6 +4,7 @@ import {
   requireAdminDb,
   requireAdminConnectionString,
   checkStratumTables,
+  findStratumSchema,
   controlRoleFlag,
   crossTenantRunner,
 } from "../utils/db.js";
@@ -12,7 +13,7 @@ import { parseTenantFlag } from "./migrate.js";
 
 const MIN_HMAC_SECRET_BYTES = 32;
 
-const API_KEY_FLAGS = new Set(["name", "tenant", "database-url", "d", "admin-database-url", "control-role"]);
+const API_KEY_FLAGS = new Set(["name", "tenant", "database-url", "d", "admin-database-url", "control-role", "schema"]);
 
 /**
  * The stored hash of an API key, the way @stratum-hq/lib hashes it: HMAC-SHA256
@@ -60,7 +61,8 @@ export async function generateApiKey(flags: Record<string, string | boolean>): P
   });
 
   try {
-    const hasSchema = await checkStratumTables(pool);
+    const stratumSchema = await findStratumSchema(pool, flags);
+    const hasSchema = await checkStratumTables(pool, stratumSchema ?? "public");
     if (!hasSchema) {
       log.fail("Stratum schema not found. Run the control plane first to create tables.");
       process.exit(1);
@@ -79,7 +81,7 @@ export async function generateApiKey(flags: Record<string, string | boolean>): P
 
     // api_keys has FORCE RLS, so the insert runs as the control role on the
     // admin login.
-    const run = await crossTenantRunner(adminPool, controlRole);
+    const run = await crossTenantRunner(adminPool, controlRole, stratumSchema);
     const result = await run((client, schema) =>
       client.query(
         `INSERT INTO ${schema}.api_keys (tenant_id, key_hash, key_prefix, name, hash_version)

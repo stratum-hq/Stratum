@@ -3,6 +3,10 @@ import { inspectRoleModel } from "@stratum-hq/lib";
 import {
   connectDb,
   connectAdminDb,
+  findStratumSchema,
+  getAdminConnectionString,
+  getConnectionString,
+  onStratumSchema,
   controlRoleFlag,
   checkBypassRLS,
   checkStratumTables,
@@ -66,14 +70,21 @@ export async function health(flags: Record<string, string | boolean>): Promise<v
     }
 
     // 4. Stratum tables
-    const hasStratumTables = await checkStratumTables(pool);
+    const stratumSchema = await findStratumSchema(pool, flags);
+    const hasStratumTables = await checkStratumTables(pool, stratumSchema ?? "public");
     if (hasStratumTables) {
       log.success("Stratum schema tables found (tenants, config_entries, permission_policies, api_keys)");
 
       // 4b. Role model
       log.heading("Role Model");
+      let appOnSchema = pool;
+      let adminOnSchema = adminPool;
       try {
-        const report = await inspectRoleModel({ appPool: pool, adminPool, controlRole });
+        appOnSchema = await onStratumSchema(pool, getConnectionString(flags), stratumSchema);
+        if (adminPool) {
+          adminOnSchema = await onStratumSchema(adminPool, getAdminConnectionString(flags) as string, stratumSchema);
+        }
+        const report = await inspectRoleModel({ appPool: appOnSchema, adminPool: adminOnSchema, controlRole });
         for (const check of roleModelChecks(report)) {
           const line = `${check.label}: ${check.summary}`;
           if (check.status === "pass") log.success(line);
@@ -84,13 +95,16 @@ export async function health(flags: Record<string, string | boolean>): Promise<v
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         log.warn(`Could not check the role model: ${msg}`);
+      } finally {
+        if (appOnSchema !== pool) await appOnSchema.end();
+        if (adminOnSchema !== adminPool) await adminOnSchema?.end();
       }
     } else {
       log.warn("Stratum schema not found. Run the control plane to auto-migrate, or call migrate() of @stratum-hq/lib");
     }
 
     // 5. User tables RLS scan
-    const tables = await scanTables(pool, controlRole);
+    const tables = await scanTables(pool, controlRole, undefined, stratumSchema ?? "public");
     if (tables.length > 0) {
       log.heading("Table RLS Status");
       const header = ["Table", "tenant_id", "RLS", "FORCE", "Policy"];

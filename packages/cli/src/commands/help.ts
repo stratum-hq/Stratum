@@ -11,7 +11,10 @@ export function printHelp(): void {
     health                        Check database connection and RLS setup
                                   (exits 1 when a check fails)
     doctor                        Deep diagnostic: RLS, indexes, stale keys, tree depth
-                                  (exits 1 when a check fails; needs the admin login)
+                                  (needs the admin login; exits 1 when a check fails,
+                                  also when row-level security does not restrict the
+                                  application login, or a policy that is not from Stratum
+                                  opens a Stratum table)
     doctor --target 2.0           Name the CLI that checks a 1.x database (exits 1)
     scan                          Scan database for tables needing tenant isolation
     scan --generate               Write migration SQL for unmigrated tables to stdout
@@ -45,7 +48,9 @@ export function printHelp(): void {
                                   setting, else stratum_control)
     --admin-role <role>           Admin login for db roles
     --app-role <role>             Application login for db roles
-    --schema <schema>             Schema of the Stratum tables for db commands (default: public)
+    --schema <schema>             Schema of the Stratum tables. db roles: default public.
+                                  doctor, health, generate api-key, migrate and scan find
+                                  it; pass it when more than one schema has the tables
     --apply                       Run the db roles SQL instead of printing it
     --grant-references            db roles: also grant the app login REFERENCES on tenants(id),
                                   for foreign keys from its tables (opt-in)

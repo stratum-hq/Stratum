@@ -118,8 +118,8 @@ export function controlRoleFlag(flags: Record<string, string | boolean>): string
  * functions or operators that other roles created in a schema on the search
  * path. `fn` names Stratum's tables with `schema`.
  */
-async function inTransaction<T>(pool: pg.Pool, fn: CrossTenantFn<T>): Promise<T> {
-  const schema = quoteIdent((await schemaOfTable(pool)) ?? "public");
+async function inTransaction<T>(pool: pg.Pool, fn: CrossTenantFn<T>, stratumSchema: string | null): Promise<T> {
+  const schema = quoteIdent(stratumSchema ?? (await schemaOfTable(pool)) ?? "public");
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -133,6 +133,58 @@ async function inTransaction<T>(pool: pg.Pool, fn: CrossTenantFn<T>): Promise<T>
   } finally {
     client.release();
   }
+}
+
+/** The tables whose presence makes a schema the Stratum schema. */
+const CORE_TABLES = ["tenants", "config_entries", "permission_policies", "api_keys"];
+
+/**
+ * Return the schema of the Stratum tables: the schema that has all of
+ * CORE_TABLES, or null when no schema has them. With more than one such
+ * schema, `--schema` names it, else the search path of `pool` finds it.
+ *
+ * @throws Error - `--schema` names a schema without the tables, or the
+ *   search path finds none of the schemas that have them.
+ */
+export async function findStratumSchema(
+  pool: pg.Pool,
+  flags: Record<string, string | boolean>,
+): Promise<string | null> {
+  const named = roleFlag(flags, "schema");
+  const res = await pinnedQuery<{ nsp: string }>(
+    pool,
+    `SELECT n.nspname::text AS nsp
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind IN ('r', 'p') AND c.relname = ANY ($1::text[]) AND n.nspname NOT LIKE 'pg\\_%'
+      GROUP BY n.nspname
+     HAVING count(*) = cardinality($1::text[])
+      ORDER BY 1`,
+    [CORE_TABLES],
+  );
+  const schemas = res.rows.map((r) => r.nsp);
+  if (schemas.length === 0) return null;
+  const found = schemas.join(", ");
+  if (named !== undefined) {
+    if (schemas.includes(named)) return named;
+    throw new Error(`Schema "${named}" has no Stratum tables. They are in: ${found}.`);
+  }
+  if (schemas.length === 1) return schemas[0];
+  const onPath = await schemaOfTable(pool);
+  if (onPath !== null && schemas.includes(onPath)) return onPath;
+  throw new Error(`Stratum tables are in more than one schema: ${found}. Pass --schema <schema>.`);
+}
+
+/**
+ * Return a pool on which the checks of @stratum-hq/lib find the Stratum
+ * tables of `schema`: `pool` when its search path finds them, else a new pool
+ * on `connectionString` with that schema as its search path. The caller ends
+ * a new pool.
+ */
+export async function onStratumSchema(pool: pg.Pool, connectionString: string, schema: string | null): Promise<pg.Pool> {
+  if (schema === null || (await schemaOfTable(pool)) === schema) return pool;
+  // A space or a backslash in the value of an option needs a backslash.
+  const value = quoteIdent(schema).replace(/[\\ ]/g, "\\$&");
+  return new pg.Pool({ connectionString, max: 2, options: `-c search_path=${value}` });
 }
 
 /**
@@ -151,12 +203,16 @@ export type CrossTenantRunner = <T>(fn: CrossTenantFn<T>) => Promise<T>;
  * the stratum_control_plane policy on tenants names. With `controlRole`, only
  * that role counts.
  */
-async function actsAsControlPlane(pool: pg.Pool, controlRole: string | undefined): Promise<boolean> {
+async function actsAsControlPlane(
+  pool: pg.Pool,
+  controlRole: string | undefined,
+  schema: string,
+): Promise<boolean> {
   const res = await pinnedQuery<{ ok: boolean }>(
     pool,
     `WITH ctl AS (
        SELECT r2::text AS role FROM pg_policies p, unnest(p.roles) r2
-        WHERE p.schemaname = 'public' AND p.tablename = 'tenants' AND p.policyname = 'stratum_control_plane'
+        WHERE p.schemaname = $2 AND p.tablename = 'tenants' AND p.policyname = 'stratum_control_plane'
      )
      SELECT r.rolsuper OR r.rolbypassrls OR EXISTS (
               SELECT 1 FROM ctl JOIN pg_roles c ON c.rolname = ctl.role
@@ -164,7 +220,7 @@ async function actsAsControlPlane(pool: pg.Pool, controlRole: string | undefined
                  AND pg_has_role(current_user, c.oid, 'USAGE')
             ) AS ok
        FROM pg_roles r WHERE r.rolname = current_user`,
-    [controlRole ?? null],
+    [controlRole ?? null, schema],
   );
   return res.rows[0]?.ok === true;
 }
@@ -178,15 +234,16 @@ async function actsAsControlPlane(pool: pg.Pool, controlRole: string | undefined
 export async function crossTenantRunner(
   adminPool: pg.Pool,
   controlRole: string | undefined,
+  stratumSchema: string | null = null,
 ): Promise<CrossTenantRunner> {
-  if (!(await actsAsControlPlane(adminPool, controlRole))) {
+  if (!(await actsAsControlPlane(adminPool, controlRole, stratumSchema ?? "public"))) {
     throw new Error(
       "The admin login is not a member of the control role, so it cannot read Stratum's tables across tenants. " +
         "Set DATABASE_ADMIN_URL (or --admin-database-url) to a member of the control role. " +
         "See https://docs.stratum-hq.org/guides/hardening-roles/",
     );
   }
-  return (fn) => inTransaction(adminPool, fn);
+  return (fn) => inTransaction(adminPool, fn, stratumSchema);
 }
 
 /** Quote a SQL identifier (table, index or policy name) for use in generated SQL. */
@@ -216,12 +273,14 @@ export interface TableInfo {
  * `@stratum-hq/lib`, so it follows the migrations that lib ships.
  *
  * With `only`, returns the state of that one table instead, in any schema and
- * under any name.
+ * under any name. `stratumSchema` is the schema of the Stratum functions that
+ * a policy can call.
  */
 export async function scanTables(
   pool: pg.Pool,
   controlRole?: string,
   only?: { schema: string; table: string },
+  stratumSchema = "public",
 ): Promise<TableInfo[]> {
   // A policy counts only for what its expression does, not for its name.
   type Row = Omit<TableInfo, "has_policy" | "policy_issue"> & { control_role: string | null; policies: PolicyRow[] };
@@ -229,12 +288,14 @@ export async function scanTables(
     SELECT
       t.tablename AS table_name,
       -- The control role (see doctor checkRLSPolicies).
-      COALESCE($2::text, NULLIF(current_setting('stratum.control_role', true), '')) AS control_role,
+      COALESCE($2::text, NULLIF(current_setting('stratum.control_role', true), ''), (
+        SELECT min(r::text) FROM pg_policies cp, unnest(cp.roles) r
+         WHERE cp.tablename = 'tenants' AND cp.policyname = 'stratum_control_plane' AND r::text <> 'public'
+      )) AS control_role,
+      -- pg_attribute lists every column, also one that the login has no right on.
       EXISTS (
-        SELECT 1 FROM information_schema.columns c
-        WHERE c.table_schema = t.schemaname
-          AND c.table_name = t.tablename
-          AND c.column_name = 'tenant_id'
+        SELECT 1 FROM pg_attribute a
+        WHERE a.attrelid = pc.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped
       ) AS has_tenant_id,
       COALESCE(pc.relrowsecurity, false) AS rls_enabled,
       COALESCE(pc.relforcerowsecurity, false) AS rls_forced,
@@ -268,7 +329,7 @@ export async function scanTables(
 
   return result.rows.map((row) => {
     const { policies, control_role, ...rest } = row;
-    const verdict = evaluatePolicies(policies, "public", control_role ?? DEFAULT_CONTROL_ROLE);
+    const verdict = evaluatePolicies(policies, stratumSchema, control_role ?? DEFAULT_CONTROL_ROLE);
     return { ...rest, has_policy: verdict.isolated, policy_issue: verdict.issue };
   });
 }
@@ -295,11 +356,11 @@ export async function checkBypassRLS(pool: pg.Pool): Promise<boolean> {
   return result.rows[0]?.rolbypassrls === true;
 }
 
-export async function checkStratumTables(pool: pg.Pool): Promise<boolean> {
-  const result = await pinnedQuery(pool, `
-    SELECT COUNT(*) AS cnt FROM pg_tables
-    WHERE schemaname = 'public'
-      AND tablename IN ('tenants', 'config_entries', 'permission_policies', 'api_keys');
-  `);
-  return parseInt(result.rows[0].cnt, 10) === 4;
+export async function checkStratumTables(pool: pg.Pool, schema = "public"): Promise<boolean> {
+  const result = await pinnedQuery(
+    pool,
+    "SELECT COUNT(*) AS cnt FROM pg_tables WHERE schemaname = $1 AND tablename = ANY ($2::text[])",
+    [schema, CORE_TABLES],
+  );
+  return parseInt(result.rows[0].cnt, 10) === CORE_TABLES.length;
 }

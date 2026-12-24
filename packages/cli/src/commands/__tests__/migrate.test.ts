@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from "vitest";
 import { migrate } from "../migrate.js";
-import { connectDb, scanTables, type TableInfo } from "../../utils/db.js";
+import { connectDb, findStratumSchema, scanTables, type TableInfo } from "../../utils/db.js";
 import { confirm } from "../../utils/prompt.js";
 
 vi.mock("../../utils/db.js", () => ({
@@ -11,6 +11,7 @@ vi.mock("../../utils/db.js", () => ({
   }),
   controlRoleFlag: vi.fn(() => undefined),
   crossTenantRunner: vi.fn(),
+  findStratumSchema: vi.fn(() => Promise.resolve(null)),
   quoteIdent: (name: string) => `"${name}"`,
   scanTables: vi.fn(),
 }));
@@ -151,7 +152,7 @@ describe("migrate", () => {
     const joined = queries.join("\n");
     expect(joined).not.toContain("00000000-0000-0000-0000-000000000000");
     expect(queries).toContain('ALTER TABLE "public".orders ADD COLUMN tenant_id UUID');
-    expect(joined).toMatch(/REFERENCES public.tenants\(id\) ON DELETE CASCADE NOT VALID/);
+    expect(joined).toMatch(/REFERENCES "public".tenants\(id\) ON DELETE CASCADE NOT VALID/);
     const addColumn = queries.indexOf('ALTER TABLE "public".orders ADD COLUMN tenant_id UUID');
     const addConstraint = queries.findIndex((q) =>
       q.startsWith('ALTER TABLE "public".orders ADD CONSTRAINT fk_orders_tenant_id'),
@@ -211,6 +212,18 @@ describe("migrate", () => {
     );
     expect(queries).toEqual([]);
     expect(pool.end).toHaveBeenCalled();
+  });
+
+  it("adds the foreign key to tenants in the Stratum schema", async () => {
+    const { pool, queries } = makeFakePool({ tenantsExists: true });
+    (connectDb as Mock).mockResolvedValue(pool);
+    (findStratumSchema as Mock).mockResolvedValueOnce("tenancy");
+    (scanTables as Mock).mockResolvedValue([UNMIGRATED]);
+    (confirm as Mock).mockResolvedValue(true);
+
+    await migrate(["orders"], {});
+
+    expect(queries.join("\n")).toContain('REFERENCES "tenancy".tenants(id)');
   });
 
   it("changes nothing when the target table does not exist", async () => {

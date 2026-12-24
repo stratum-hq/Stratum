@@ -31,7 +31,7 @@ Checks connectivity, PostgreSQL version, `BYPASSRLS` privilege, the Stratum sche
 
 ### `stratum doctor`
 
-Deep diagnostic of a database that runs Stratum: RLS and policies, the role model (control role applied, application login limited, admin login), indexes, orphaned tenants, parent cycles, stale and expired keys, encryption key, tree depth. It needs the admin login: pass `--admin-database-url` or set `DATABASE_ADMIN_URL`. `--depth-warning <n>` sets the tree depth above which it warns (default: `STRATUM_DOCTOR_DEPTH_WARNING`, else 20). Exits with code 1 without the admin login, and when a check fails; warnings keep exit code 0. `doctor` warns when the PostgreSQL server is older than 16.16, 17.12, 18.7 or 19.0 (for its major version), because it then misses a fix for row-level security. The warning does not change the exit code.
+Deep diagnostic of a database that runs Stratum: RLS and policies, the role model (control role applied, application login limited, admin login), indexes, orphaned tenants, parent cycles, stale and expired keys, encryption key, tree depth. It needs the admin login: pass `--admin-database-url` or set `DATABASE_ADMIN_URL`. `--depth-warning <n>` sets the tree depth above which it warns (default: `STRATUM_DOCTOR_DEPTH_WARNING`, else 20). Exits with code 1 without the admin login, and when a check fails, for example when the application login is a superuser or a member of the control role; warnings keep exit code 0. `doctor` warns when the PostgreSQL server is older than 16.16, 17.12, 18.7 or 19.0 (for its major version), because it then misses a fix for row-level security. The warning does not change the exit code.
 
 This release does not check a 1.x database. Before you upgrade to 2.0, run `npx @stratum-hq/cli@0.12 doctor --target 2.0`. See the [CLI reference](https://docs.stratum-hq.org/packages/cli/#the-upgrade-from-1x-to-20).
 
@@ -121,7 +121,8 @@ For Next.js, `init` and `scaffold nextjs` read the Next.js version from `node_mo
 | `--database-url`, `-d` | PostgreSQL connection string |
 | `--admin-database-url` | Admin login, a member of the control role (default: `DATABASE_ADMIN_URL`); `doctor`, `generate api-key` and `migrate --tenant` need it |
 | `--control-role` | Control role (default: the `stratum.control_role` setting, else `stratum_control`) |
-| `--admin-role`, `--app-role`, `--schema`, `--apply` | Options of `db roles` |
+| `--admin-role`, `--app-role`, `--apply` | Options of `db roles` |
+| `--schema` | Schema of the Stratum tables; `doctor`, `health`, `generate api-key`, `migrate` and `scan` find it |
 | `--grant-references` | `db roles`: also grant the application login `REFERENCES (id)` on `tenants`, for foreign keys from its tables (opt-in) |
 | `--name` | Name for a generated API key |
 | `--tenant` | Tenant ID for a generated API key |

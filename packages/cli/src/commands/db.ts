@@ -40,16 +40,20 @@ function schemaFlag(flags: Record<string, string | boolean>): string {
  * The control role for --apply: the --control-role flag, else the
  * connection's stratum.control_role setting, else the role this database's
  * stratum_control_plane policies already name, else stratum_control. This is
- * the order the migrations use.
+ * the order the migrations use. The policies are the ones on the tenants
+ * table, of `schema` when it is given.
  */
-export async function resolveControlRole(pool: pg.Pool, flag: string | undefined): Promise<string> {
+export async function resolveControlRole(pool: pg.Pool, flag: string | undefined, schema?: string): Promise<string> {
   if (flag !== undefined) return flag;
   const res = await pinnedQuery<{ role: string | null }>(
     pool,
     `SELECT COALESCE(
               NULLIF(current_setting('stratum.control_role', true), ''),
-              (SELECT min(r::text) FROM pg_policies p, unnest(p.roles) r WHERE p.policyname = 'stratum_control_plane')
+              (SELECT min(r::text) FROM pg_policies p, unnest(p.roles) r
+                WHERE p.tablename = 'tenants' AND p.policyname = 'stratum_control_plane' AND r::text <> 'public'
+                  AND ($1::text IS NULL OR p.schemaname = $1::text))
             ) AS role`,
+    [schema ?? null],
   );
   return res.rows[0]?.role ?? STRATUM_CONTROL_ROLE;
 }

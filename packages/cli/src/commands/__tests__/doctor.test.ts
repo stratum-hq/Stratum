@@ -16,6 +16,10 @@ vi.mock("@stratum-hq/lib", async (importOriginal) => ({
 vi.mock("../../utils/db.js", async (importOriginal) => ({
   connectDb: vi.fn(),
   requireAdminDb: vi.fn(),
+  findStratumSchema: vi.fn(() => Promise.resolve("public")),
+  getConnectionString: vi.fn(() => "postgres://app@localhost/db"),
+  getAdminConnectionString: vi.fn(() => "postgres://admin@localhost/db"),
+  onStratumSchema: vi.fn((pool: unknown) => Promise.resolve(pool)),
   requireAdminConnectionString: (await importOriginal<typeof import("../../utils/db.js")>())
     .requireAdminConnectionString,
   controlRoleFlag: vi.fn(() => undefined),
@@ -51,6 +55,12 @@ const STRATUM_TABLES = [
 function makeFakePool(schemaTables: string[], maxDepth = 3, versionNum = 170012, schema1x = false) {
   const pool = {
     query: vi.fn((sql: string) => {
+      if (sql.includes("rolbypassrls, ")) {
+        return Promise.resolve({ rows: [{ me: "stratum_app", rolsuper: false, rolbypassrls: false, member: false }] });
+      }
+      if (sql.includes("current_user::text AS me")) {
+        return Promise.resolve({ rows: [{ me: "stratum_admin" }] });
+      }
       if (sql.includes("ancestry_ltree")) {
         return Promise.resolve({ rows: [{ found: schema1x }] });
       }
@@ -277,8 +287,72 @@ describe("doctor", () => {
     });
   });
 
+  describe("the application login", () => {
+    const line = (label: string) => logSpy.mock.calls.flat().find((l) => String(l).includes(label)) as string;
+    const login = { me: "stratum_app", rolsuper: false, rolbypassrls: false, member: false };
+
+    /** A database whose --database-url login has the facts `facts`. */
+    function withLogin(facts: Partial<typeof login>) {
+      const pool = makeFakePool(STRATUM_TABLES);
+      const answer = pool.query.getMockImplementation()!;
+      pool.query.mockImplementation((sql: string) =>
+        sql.includes("rolbypassrls, ") ? Promise.resolve({ rows: [{ ...login, ...facts }] }) : answer(sql),
+      );
+      (connectDb as Mock).mockResolvedValue(pool);
+    }
+
+    it.each([
+      ["is a superuser", { rolsuper: true, member: true }, /superuser/],
+      ["has BYPASSRLS", { rolbypassrls: true }, /BYPASSRLS/],
+      ["is a member of the control role", { member: true }, /member of the control role/],
+      ["is the admin login", { me: "stratum_admin" }, /same login/],
+    ])("fails when it %s", async (_name, facts, reason) => {
+      withLogin(facts);
+
+      await expect(doctor({})).rejects.toMatchObject({ code: 1 });
+
+      expect(line("Application login")).toContain("✗");
+      expect(output()).toMatch(reason);
+    });
+
+    it("passes for a login that row-level security limits", async () => {
+      withLogin({});
+
+      await doctor({});
+
+      expect(line("Application login")).toContain("✓");
+    });
+  });
+
   describe("the policies", () => {
     const line = (label: string) => logSpy.mock.calls.flat().find((l) => String(l).includes(label)) as string;
+
+    const OWN = "(tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)";
+
+    it.each([
+      ["fails on a permissive one that does not filter", "PERMISSIVE", ["public"], "true", "✗"],
+      ["warns on a permissive one that filters by tenant", "PERMISSIVE", ["public"], OWN, "⚠"],
+      ["warns on one for the control role only", "PERMISSIVE", ["stratum_control"], "true", "⚠"],
+      ["warns on a restrictive one", "RESTRICTIVE", ["public"], "true", "⚠"],
+    ])("%s, for a policy that is not from Stratum", async (_name, permissive, roles, qual, icon) => {
+      const pool = makeFakePool(STRATUM_TABLES);
+      const answer = pool.query.getMockImplementation()!;
+      pool.query.mockImplementation((sql: string) =>
+        sql.includes("tablename = ANY($2)")
+          ? Promise.resolve({
+              rows: [{ tablename: "tenants", policyname: "extra", permissive, cmd: "ALL", qual, with_check: null, roles }],
+            })
+          : answer(sql),
+      );
+      useDatabase(pool);
+      (policyDifferences as Mock).mockResolvedValue([
+        { table: "tenants", policy: "extra", kind: "unknown policy", message: "tenants: policy extra" },
+      ]);
+
+      await doctor({}).catch(() => undefined);
+
+      expect(line("Stratum policies")).toContain(icon);
+    });
 
     it.each(["rls", "policy missing", "policy changed", "table missing"])(
       "fails on a Stratum table with the difference %s",

@@ -345,4 +345,39 @@ describe("after stratum db roles --apply", () => {
       await suPool.query(`DROP TABLE ${table}`);
     }
   });
+
+  it("doctor fails when the application login is a superuser, or the admin login", () => {
+    const superuser = runCli(["doctor", "--database-url", suUrl, "--admin-database-url", adminUrl]);
+    expect(superuser.code, superuser.out).toBe(1);
+    expect(line(superuser.out, "Application login")).toContain("✗");
+    expect(superuser.out).toContain("is a superuser");
+
+    const same = runCli(["doctor", "--database-url", adminUrl, "--admin-database-url", adminUrl]);
+    expect(same.code, same.out).toBe(1);
+    expect(same.out).toContain("same login as the admin login");
+    expect(same.out).toContain("member of the control role");
+  });
+
+  it("doctor fails when the application login has BYPASSRLS", async () => {
+    await suPool.query(`ALTER ROLE "${APP}" BYPASSRLS`);
+    try {
+      const { code, out } = runCli(["doctor", "--database-url", appUrl, "--admin-database-url", adminUrl]);
+      expect(code, out).toBe(1);
+      expect(out).toContain("has BYPASSRLS");
+    } finally {
+      await suPool.query(`ALTER ROLE "${APP}" NOBYPASSRLS`);
+    }
+  });
+
+  it("doctor fails about a permissive policy on a Stratum table that does not filter by tenant", async () => {
+    await suPool.query("CREATE POLICY cli_roles_open ON public.tenants USING (true)");
+    try {
+      const { code, out } = runCli(["doctor", "--database-url", appUrl, "--admin-database-url", adminUrl]);
+      expect(code, out).toBe(1);
+      expect(line(out, "Stratum policies")).toContain("✗");
+      expect(out).toContain("policy cli_roles_open is permissive and does not filter by tenant");
+    } finally {
+      await suPool.query("DROP POLICY cli_roles_open ON public.tenants");
+    }
+  });
 });

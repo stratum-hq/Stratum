@@ -4,6 +4,7 @@ import { STRATUM_TABLES } from "@stratum-hq/lib";
 import {
   controlRoleFlag,
   crossTenantRunner,
+  findStratumSchema,
   getAdminConnectionString,
   getConnectionString,
   requireAdminConnectionString,
@@ -201,5 +202,60 @@ describe("crossTenantRunner", () => {
   it("runs the function on the admin login and sets no legacy setting", async () => {
     const run = await crossTenantRunner(pool(true), undefined);
     await expect(run(async (_client, schema) => schema)).resolves.toBe('"public"');
+  });
+});
+
+describe("findStratumSchema", () => {
+  /** A pool whose catalog has the Stratum tables in `schemas`, and whose search path finds tenants in `onPath`. */
+  function pool(schemas: string[], onPath?: string): pg.Pool {
+    const catalog = { rows: schemas.map((nsp) => ({ nsp })) };
+    const query = (text: string) => {
+      if (text.includes("HAVING count")) return Promise.resolve(catalog);
+      if (text.includes("to_regclass")) return Promise.resolve({ rows: onPath ? [{ nsp: onPath }] : [] });
+      return Promise.resolve({ rows: [] });
+    };
+    return { query, connect: () => Promise.resolve({ query, release: () => undefined }) } as unknown as pg.Pool;
+  }
+
+  it("returns the only schema that has the Stratum tables", async () => {
+    await expect(findStratumSchema(pool(["tenancy"]), {})).resolves.toBe("tenancy");
+  });
+
+  it("returns null when no schema has them", async () => {
+    await expect(findStratumSchema(pool([]), {})).resolves.toBeNull();
+    await expect(findStratumSchema(pool([]), { schema: "tenancy" })).resolves.toBeNull();
+  });
+
+  it("takes the schema of the search path when more than one schema has them", async () => {
+    await expect(findStratumSchema(pool(["a", "b"], "b"), {})).resolves.toBe("b");
+  });
+
+  it("names the schemas and --schema when the search path finds none of them", async () => {
+    await expect(findStratumSchema(pool(["a", "b"], "other"), {})).rejects.toThrow(/a, b.*--schema/);
+  });
+
+  it("takes the schema that --schema names", async () => {
+    await expect(findStratumSchema(pool(["a", "b"], "a"), { schema: "b" })).resolves.toBe("b");
+  });
+
+  it("refuses a --schema that has no Stratum tables", async () => {
+    await expect(findStratumSchema(pool(["a"]), { schema: "b" })).rejects.toThrow(/"b".*a/);
+  });
+});
+
+describe("scanTables and the catalog", () => {
+  it("reads the tenant_id column from pg_attribute, and the control role from the tenants policy", async () => {
+    let sql = "";
+    const client = {
+      query: (text: string) => {
+        if (text.includes("pg_tables")) sql = text;
+        return Promise.resolve({ rows: [] });
+      },
+      release: () => undefined,
+    };
+    await scanTables({ connect: () => Promise.resolve(client) } as unknown as pg.Pool);
+    expect(sql).toContain("pg_attribute");
+    expect(sql).not.toContain("information_schema");
+    expect(sql).toContain("stratum_control_plane");
   });
 });
