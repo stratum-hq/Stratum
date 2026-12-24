@@ -183,7 +183,7 @@ This is an [npm workspaces](https://docs.npmjs.com/cli/v10/using-npm/workspaces)
 | `packages/lib` | Direct library: tenants, config, permissions, ABAC, audit, GDPR |
 | `packages/control-plane` | Fastify v5 REST API with auth, scopes, rate limiting |
 | `packages/sdk` | HTTP client with LRU cache, Express/Fastify middleware |
-| `packages/db-adapters` | PostgreSQL adapters: raw pg, Prisma, Sequelize, Drizzle, RLS, schema/DB isolation |
+| `packages/db-adapters` | PostgreSQL adapters: raw pg, Prisma, Drizzle, RLS, schema/DB isolation |
 | `packages/mongodb` | MongoDB tenant isolation: shared collection, collection-per-tenant, database-per-tenant |
 | `packages/mysql` | MySQL tenant isolation: shared table, table-per-tenant, database-per-tenant, TypeORM/Knex/Sequelize |
 | `packages/nestjs` | NestJS integration: guard, `@Tenant()` decorator, DI module |

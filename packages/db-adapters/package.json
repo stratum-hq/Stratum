@@ -1,7 +1,7 @@
 {
   "name": "@stratum-hq/db-adapters",
   "version": "1.7.0",
-  "description": "Multi-tenant PostgreSQL row-level security for pg, Prisma, Drizzle, and Sequelize, plus schema-per-tenant and database-per-tenant isolation",
+  "description": "Multi-tenant PostgreSQL row-level security for pg, Prisma, and Drizzle, plus schema-per-tenant and database-per-tenant isolation",
   "keywords": [
     "multi-tenancy",
     "multitenancy",
@@ -15,7 +15,6 @@
     "prisma",
     "drizzle",
     "drizzle-orm",
-    "sequelize",
     "pg",
     "node-postgres",
     "schema-per-tenant",
@@ -72,7 +71,6 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.0",
-    "@prisma/client": "^5.10.0",
     "@types/pg": "^8.11.0",
     "drizzle-orm": "^0.45.3",
     "typescript": "^5.4.0",

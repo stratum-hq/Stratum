@@ -1,4 +1,3 @@
-import { warnDeprecated } from "@stratum-hq/core";
 import { BaseAdapter } from "../base-adapter.js";
 import pg from "pg";
 
@@ -83,17 +82,4 @@ export function withTenant<D extends DrizzleLike>(
 ): Pick<D, "execute" | "transaction"> {
   const adapter = new DrizzleAdapter(pool);
   return adapter.withTenant(db, contextFn);
-}
-
-/** @deprecated Use `withTenant` instead. Removed in 2.0. */
-export function withTenantScope<D extends DrizzleLike>(
-  db: D,
-  contextFn: () => string,
-  pool: pg.Pool,
-): Pick<D, "execute" | "transaction"> {
-  warnDeprecated(
-    "STRATUM_DRIZZLE_WITH_TENANT_SCOPE",
-    "drizzleWithTenantScope is deprecated and will be removed in 2.0. Use drizzleWithTenant or DrizzleAdapter.",
-  );
-  return withTenant(db, contextFn, pool);
 }

@@ -1,6 +1,6 @@
 # @stratum-hq/db-adapters
 
-PostgreSQL adapters for [Stratum](https://github.com/stratum-hq/Stratum) that automatically scope queries to the current tenant using Row-Level Security. Supports raw `pg`, Prisma, Drizzle, and Sequelize, plus helpers for enabling RLS on your tables.
+PostgreSQL adapters for [Stratum](https://github.com/stratum-hq/Stratum) that automatically scope queries to the current tenant using Row-Level Security. Supports raw `pg`, Prisma, and Drizzle, plus helpers for enabling RLS on your tables.
 
 Read the documentation at [docs.stratum-hq.org/packages/db-adapters](https://docs.stratum-hq.org/packages/db-adapters/).
 
@@ -35,14 +35,13 @@ Every query is wrapped in a transaction that sets `app.current_tenant_id` via a 
 ```typescript
 import { prismaWithTenant } from "@stratum-hq/db-adapters";        // Prisma
 import { drizzleWithTenant } from "@stratum-hq/db-adapters";  // Drizzle
-import { SequelizeAdapter, sequelizeWithTenantScope } from "@stratum-hq/db-adapters"; // Sequelize
 
 // Prisma: all queries scoped to the current tenant
 const tenantPrisma = prismaWithTenant(prisma, () => getTenantContext().tenant_id, pool);
 const orders = await tenantPrisma.order.findMany();
 ```
 
-The Prisma helpers support Prisma 5, 6 and 7. Prisma 7 has no `datasources` option, so give `SchemaPrismaAdapter` and `DatabasePrismaAdapter` a driver adapter class:
+The Prisma helpers support Prisma 7 only. For Prisma 8, use the [recipe](https://docs.stratum-hq.org/guides/prisma-rls/#prisma-8). Name the major version when you install, for example `npm install @prisma/client@7 @prisma/adapter-pg@7` and `npm install -D prisma@7`. Give `SchemaPrismaAdapter` and `DatabasePrismaAdapter` a driver adapter class:
 
 ```typescript
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -51,9 +50,7 @@ const schemas = new SchemaPrismaAdapter(PrismaClient, datasourceUrl, { driverAda
 const databases = new DatabasePrismaAdapter(poolManager, PrismaClient, datasourceUrl, { driverAdapter: PrismaPg });
 ```
 
-`SequelizeAdapter` and `sequelizeWithTenantScope` are deprecated, and 2.0 removes them. In new code, use a Sequelize transaction that first calls `set_config('app.current_tenant_id', ..., true)`.
-
-The Sequelize wrapper scopes its `query()` method only. Model methods such as `Order.findAll()` do not go through it and run without a tenant.
+This package has no Sequelize adapter. For Sequelize, use the [transaction pattern](https://docs.stratum-hq.org/guides/v2-migration/#replace-the-sequelize-adapter): a transaction sets the tenant, and you pass the transaction to each query.
 
 ## RLS & Migration Helpers
 
@@ -101,7 +98,7 @@ await setSchemaSearchPath(client, "acme", ["extensions"]); // inside BEGIN ... C
 
 Extra schemas come **after** the tenant schema, and each entry must be a plain identifier (`/^[a-zA-Z_][a-zA-Z0-9_]*$/`, validated like tenant schema names). The trade-off: an unqualified table name missing from the tenant schema resolves in the extra schemas too, so list only schemas that hold no tenant data. Prefer a dedicated extensions schema over `public`. Column defaults that call an extension function, such as `DEFAULT gen_random_bytes(16)`, are bound when the table is created and work without any extra schema.
 
-Prisma qualifies every table with its datasource schema, so `search_path` does not route it. For Prisma, use `new SchemaPrismaAdapter(PrismaClient, datasourceUrl).getClient(tenantSlug)`, which gives each tenant a client bound to its own schema. With Prisma 7, add `{ driverAdapter: PrismaPg }` as the third argument, because Prisma 7 ignores the `schema` URL parameter.
+Prisma qualifies every table with its datasource schema, so `search_path` does not route it. For Prisma, use `new SchemaPrismaAdapter(PrismaClient, datasourceUrl, { driverAdapter: PrismaPg }).getClient(tenantSlug)`, which gives each tenant a client bound to its own schema. Its raw SQL (`$queryRaw`, `$executeRaw`) also uses that schema. The driver adapter is necessary because Prisma 7 ignores the `schema` URL parameter.
 
 ## Database-per-tenant pools
 

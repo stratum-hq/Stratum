@@ -13,18 +13,22 @@ import type pg from "pg";
 
 const LIB_VERSION = "1.11.0";
 const CLI_VERSION = "0.12.0";
+const SDK_VERSION = "1.5.0";
 // PGlite 0.4 and its pg_dump build, which a 1.x PGlite application has.
 const PGLITE_VERSION = "0.4.6";
 const PGLITE_TOOLS_VERSION = "0.3.6";
 
-const CACHE = path.join(os.tmpdir(), `stratum-published-lib${LIB_VERSION}-cli${CLI_VERSION}-pglite${PGLITE_VERSION}`);
+const CACHE = path.join(
+  os.tmpdir(),
+  `stratum-published-lib${LIB_VERSION}-cli${CLI_VERSION}-sdk${SDK_VERSION}-pglite${PGLITE_VERSION}`,
+);
 
 let installed: Promise<string> | undefined;
 
 /**
  * Return the folder that has `@stratum-hq/lib` 1.11, `@stratum-hq/cli` 0.12,
- * PGlite 0.4 and `pglite-tools` in its node_modules. The first call installs
- * them there.
+ * `@stratum-hq/sdk` 1.5, PGlite 0.4 and `pglite-tools` in its node_modules. The
+ * first call installs them there.
  *
  * The folder is outside the npm workspace, so the packages get their own
  * published dependencies and not the workspace ones. Many test processes can
@@ -47,6 +51,7 @@ export function installPublished1x(): Promise<string> {
           "--no-fund",
           `@stratum-hq/lib@${LIB_VERSION}`,
           `@stratum-hq/cli@${CLI_VERSION}`,
+          `@stratum-hq/sdk@${SDK_VERSION}`,
           `@electric-sql/pglite@${PGLITE_VERSION}`,
           `@electric-sql/pglite-tools@${PGLITE_TOOLS_VERSION}`,
         ],
@@ -68,6 +73,19 @@ export function installPublished1x(): Promise<string> {
 export async function publishedLib1x(): Promise<typeof import("@stratum-hq/lib")> {
   const folder = await installPublished1x();
   return createRequire(path.join(folder, "package.json"))("@stratum-hq/lib") as typeof import("@stratum-hq/lib");
+}
+
+/** The part of the published SDK that the tests use. The workspace types no longer have deleteTenant. */
+interface PublishedSdk1x {
+  StratumClient: new (options: import("@stratum-hq/sdk").StratumClientOptions) => {
+    deleteTenant(tenantId: string): Promise<void>;
+  };
+}
+
+/** Return the published SDK of the 1.11 release. */
+export async function publishedSdk1x(): Promise<PublishedSdk1x> {
+  const folder = await installPublished1x();
+  return createRequire(path.join(folder, "package.json"))("@stratum-hq/sdk") as PublishedSdk1x;
 }
 
 /**

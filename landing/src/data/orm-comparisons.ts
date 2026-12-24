@@ -22,8 +22,8 @@ export const prisma: ORMComparison = {
   features: [
     { capability: "Schema management", orm: "Prisma Migrate (declarative)", stratum: "Stratum manages tenant tables only", verdict: "good" },
     { capability: "RLS isolation", orm: "Manual: raw SQL in migrations", stratum: "Automatic policy generation per tenant", verdict: "good" },
-    { capability: "Schema-per-tenant", orm: "Multiple PrismaClient instances", stratum: "Single connection, search_path switching", verdict: "good" },
-    { capability: "Tenant context in queries", orm: "Manual where: { tenantId } on every query", stratum: "Automatic via RLS or search_path", verdict: "good" },
+    { capability: "Schema-per-tenant", orm: "Multiple PrismaClient instances", stratum: "SchemaPrismaAdapter: one cached client for each tenant schema", verdict: "good" },
+    { capability: "Tenant context in queries", orm: "Manual where: { tenantId } on every query", stratum: "Automatic via RLS or a client for the tenant schema", verdict: "good" },
     { capability: "Config inheritance", orm: "Not available", stratum: "Built-in, root-to-leaf resolution", verdict: "good" },
     { capability: "Audit logging", orm: "Prisma middleware (manual)", stratum: "Every mutation, actor-attributed", verdict: "good" },
     { capability: "GDPR export/purge", orm: "Build it yourself", stratum: "Built-in per-tenant operations", verdict: "good" },
@@ -31,12 +31,15 @@ export const prisma: ORMComparison = {
   ],
   codeExample: {
     filename: "prisma-with-stratum.ts",
-    code: `<span class="kw">import</span> { PrismaClient } <span class="kw">from</span> <span class="str">"@prisma/client"</span>;
+    code: `<span class="kw">import</span> { PrismaPg } <span class="kw">from</span> <span class="str">"@prisma/adapter-pg"</span>;
+<span class="kw">import</span> { PrismaClient } <span class="kw">from</span> <span class="str">"./generated/prisma/client"</span>;
 <span class="kw">import</span> { Pool } <span class="kw">from</span> <span class="str">"pg"</span>;
 <span class="kw">import</span> { Stratum } <span class="kw">from</span> <span class="str">"@stratum-hq/lib"</span>;
 
-<span class="cm">// Prisma handles your app schema</span>
-<span class="kw">const</span> prisma = <span class="kw">new</span> <span class="fn">PrismaClient</span>();
+<span class="cm">// Prisma 7 handles your app schema</span>
+<span class="kw">const</span> prisma = <span class="kw">new</span> <span class="fn">PrismaClient</span>({
+  adapter: <span class="kw">new</span> <span class="fn">PrismaPg</span>({ connectionString: process.env.DATABASE_URL }),
+});
 
 <span class="cm">// Stratum handles tenancy on the same database</span>
 <span class="cm">// The admin login: only Stratum uses it</span>
@@ -60,7 +63,7 @@ export const prisma: ORMComparison = {
   },
   gotchas: [
     "Prisma Migrate and Stratum migrations are independent. Run both during deployment.",
-    "When using schema-per-tenant isolation, Prisma needs a separate client per schema or use $executeRaw to SET search_path.",
+    "When using schema-per-tenant isolation, Prisma needs a separate client for each schema. Use SchemaPrismaAdapter.",
     "Prisma's connection pool and Stratum's pool are separate. Configure both for your connection limit.",
   ],
 };
@@ -115,15 +118,15 @@ export const drizzle: ORMComparison = {
 
 export const sequelize: ORMComparison = {
   slug: "sequelize",
-  docsGuide: { label: "PostgreSQL adapters for Sequelize", href: "https://docs.stratum-hq.org/packages/db-adapters/" },
+  docsGuide: { label: "Sequelize transaction pattern", href: "https://docs.stratum-hq.org/guides/v2-migration/#replace-the-sequelize-adapter" },
   name: "Sequelize",
   tagline: "Established Node.js ORM with Active Record pattern",
   description: `Sequelize is one of the oldest and most established Node.js ORMs, used in thousands of production applications. Stratum works alongside Sequelize, handling the multi-tenancy infrastructure that Sequelize does not provide. Sequelize manages your models and queries. Stratum manages tenant hierarchy, config, isolation, and compliance.`,
   features: [
     { capability: "Schema management", orm: "Sequelize CLI migrations", stratum: "Stratum manages tenant tables only", verdict: "good" },
     { capability: "RLS isolation", orm: "Manual: raw queries only", stratum: "Automatic policy generation", verdict: "good" },
-    { capability: "Schema-per-tenant", orm: "Manual schema option per model", stratum: "Automatic search_path switching", verdict: "good" },
-    { capability: "Default scopes", orm: "defaultScope for tenant filtering", stratum: "Database-level enforcement via RLS", verdict: "good" },
+    { capability: "Schema-per-tenant", orm: "Manual schema option per model", stratum: "No Sequelize adapter: keep the schema option", verdict: "neutral" },
+    { capability: "Default scopes", orm: "defaultScope for tenant filtering", stratum: "RLS, in a transaction that sets the tenant", verdict: "good" },
     { capability: "Config inheritance", orm: "Not available", stratum: "Built-in, root-to-leaf resolution", verdict: "good" },
     { capability: "Audit logging", orm: "Hooks (afterCreate, etc.)", stratum: "Every mutation, actor-attributed", verdict: "good" },
     { capability: "GDPR export/purge", orm: "Build it yourself", stratum: "Built-in per-tenant operations", verdict: "good" },
@@ -156,11 +159,21 @@ export const sequelize: ORMComparison = {
 });
 <span class="kw">await</span> stratum.<span class="fn">setConfig</span>(root.id, <span class="str">"max_seats"</span>, {
   value: <span class="num">500</span>, locked: <span class="num">true</span>
+});
+
+<span class="cm">// Tenant queries: the transaction sets the tenant for the RLS policies</span>
+<span class="kw">await</span> sequelize.<span class="fn">transaction</span>(<span class="kw">async</span> (transaction) => {
+  <span class="kw">await</span> sequelize.<span class="fn">query</span>(<span class="str">"SELECT set_config('app.current_tenant_id', $1, true)"</span>, {
+    bind: [root.id], transaction,
+  });
+  <span class="cm">// Pass the transaction to each query and model method</span>
+  <span class="kw">await</span> sequelize.<span class="fn">query</span>(<span class="str">"SELECT * FROM orders"</span>, { transaction });
 });`,
   },
   gotchas: [
     "Sequelize manages its own connection pool separate from Stratum's pg Pool.",
     "Sequelize's defaultScope tenant filtering is application-level only. Stratum's RLS enforces at the database level.",
+    "A query or model method without the transaction has no tenant. Use a login that row-level security limits.",
     "When using schema-per-tenant, set Sequelize's schema option per model to match Stratum's tenant schema.",
   ],
 };
@@ -285,7 +298,6 @@ export const mysql: ORMComparison = {
   features: [
     { capability: "Isolation strategies", orm: "Manual WHERE tenant_id on every query", stratum: "3 strategies: shared table, table-per-tenant, database-per-tenant", verdict: "good" },
     { capability: "Tenant scoping", orm: "Application-level only", stratum: "Structured methods auto-inject tenant_id into all queries", verdict: "good" },
-    { capability: "View-based isolation", orm: "Manual CREATE VIEW with session variables", stratum: "Built-in createTenantView() with session variable management", verdict: "good" },
     { capability: "Config inheritance", orm: "Not available", stratum: "Built-in via PostgreSQL control plane", verdict: "good" },
     { capability: "GDPR purge", orm: "Build it yourself", stratum: "purgeTenantData() for all 3 strategies", verdict: "good" },
     { capability: "ORM support", orm: "TypeORM, Knex, Sequelize (manual tenant logic)", stratum: "TypeORM subscriber, Knex helper, Sequelize adapter included", verdict: "good" },
@@ -328,7 +340,6 @@ export const mysql: ORMComparison = {
   },
   gotchas: [
     "MySQL has no Row-Level Security. Isolation is enforced at the application layer via structured query methods. Use database-per-tenant for sensitive data requiring physical separation.",
-    "MySQL Views referencing session variables (@stratum_tenant_id) may not use indexes efficiently. Benchmark with large tables. The shared-table adapter's structured methods are the high-performance path.",
     "The control plane (tenant hierarchy, config, audit log) always requires PostgreSQL via @stratum-hq/lib. MySQL carries application data only.",
     "Database-per-tenant requires a connection pool per tenant. Configure maxPools to avoid exhausting MySQL connections. Idle pools are automatically closed after 60 seconds.",
     "The TypeORM subscriber handles writes only (auto-injects tenant_id on insert). Use the shared-table adapter for tenant-scoped reads.",

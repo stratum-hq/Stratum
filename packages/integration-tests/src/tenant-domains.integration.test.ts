@@ -155,7 +155,7 @@ describe("tenant domains (integration)", () => {
     const archived = await createTenant();
     for (const t of [suspended, archived]) await stratum.addTenantDomain(t.id, `${t.slug.replace(/_/g, "-")}.com`);
     await stratum.suspendTenant(suspended.id);
-    await stratum.deleteTenant(archived.id);
+    await stratum.archiveTenant(archived.id);
 
     for (const [t, expected] of [[suspended, TenantSuspendedError], [archived, TenantArchivedError]] as const) {
       const domain = `${t.slug.replace(/_/g, "-")}.com`;

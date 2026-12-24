@@ -118,7 +118,6 @@ export {
 
 export {
   SUPPORTED_ISOLATION_STRATEGIES,
-  SUPPORTED_ISOLATION_STRATEGIES_V1,
   isSupportedIsolationStrategy,
 } from "./types/isolation.js";
 
