@@ -1,6 +1,6 @@
 {
   "name": "@stratum-hq/cli",
-  "version": "0.13.0-rc.1",
+  "version": "0.13.0",
   "description": "Multi-tenancy CLI for Node.js: add tenant isolation to an existing app, migrate tables to RLS, and check readiness",
   "keywords": [
     "multi-tenancy",
@@ -47,9 +47,9 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dependencies": {
-    "@stratum-hq/core": "^2.0.0-rc.1",
-    "@stratum-hq/db-adapters": "^2.0.0-rc.1",
-    "@stratum-hq/lib": "^2.0.0-rc.1",
+    "@stratum-hq/core": "^2.0.0",
+    "@stratum-hq/db-adapters": "^2.0.0",
+    "@stratum-hq/lib": "^2.0.0",
     "pg": "^8.11.0"
   },
   "devDependencies": {

@@ -1,5 +1,63 @@
 # @stratum-hq/create
 
+## 0.10.0
+
+### Minor Changes
+
+- 8c950c1: Stratum needs no PostgreSQL extension, and no superuser for one.
+
+  - `createPglitePool` loads no extension by default. A caller can still pass
+    `extensions`. A PGlite data directory that 1.x made needs `ltree` and
+    `uuid_ossp`: see the guide "Upgrade to 2.0".
+  - The SQL files that `@stratum-hq/create` and `stratum scaffold docker` write
+    create no extension.
+
+- e7a6d3a: The package requires Node.js 22.12 or later. Releases before 22.12
+  are not supported. Upgrade Node.js before you upgrade the package. Projects that
+  `@stratum-hq/create` generates require Node.js 22.12 or later too.
+
+  On an older Node.js release, `@stratum-hq/lib`, the control plane and the CLI
+  still start. They emit one `STRATUM_NODE_VERSION` warning, now of the type
+  `Warning`, so `--no-deprecation` does not hide it.
+
+  To upgrade from 1.x, follow the guide
+  [Upgrade to 2.0](https://docs.stratum-hq.org/guides/v2-migration/).
+
+- e7a6d3a: The peer ranges now accept only versions that CI tests.
+
+  - `@stratum-hq/nestjs`: `@nestjs/common` and `@nestjs/core` `^11.0.0 || ^12.0.0` (was `>=10.0.0`).
+  - `@stratum-hq/hono`: `hono` `^4.0.0 || ^5.0.0` (was `>=4.0.0`). The types of the package fit Hono 4 and 5.
+  - `@stratum-hq/db-adapters`: `drizzle-orm` `>=0.45.2 <1.0.0` (was `>=0.29.0`).
+  - `@stratum-hq/mysql`: `knex` `^3.0.1` (was `>=3.0.0`). The published package of Knex 3.0.0 does not load.
+  - `@stratum-hq/create`: a new Hono project uses Hono 5, and a new NestJS project uses NestJS 12.
+
+### Patch Changes
+
+- fcf849e: A new PostgreSQL project checks and sets up its database with its own scripts.
+
+  - `npm run stratum:migrate` creates Stratum's tables, `npm run tenant:create` creates a
+    tenant, and `npm run stratum:doctor` runs `stratum doctor` with the logins of `.env`.
+    In the Prisma and Drizzle row-level security presets, it also checks the tables in `app`.
+  - Schema and database presets: `provisioned_tenants` has row-level security. The
+    tenant helper reads the slug in a transaction that sets the tenant.
+  - Drizzle preset: the tables are in the `app` schema, and drizzle-kit changes only that
+    schema. `npm run db:push` creates the tables, then applies `sql/rls.sql`. It exits
+    with an error when `drizzle-kit push` does not finish.
+
+- e7a6d3a: `@stratum-hq/mongodb` accepts only `mongodb` `^7.0.0` and `mongoose` `^9.0.0`. Upgrade the MongoDB driver 6 to 7 and Mongoose 8 to 9 together with this release. With the driver 7 and Mongoose 9, the package behaves as before.
+
+  `@stratum-hq/create` generates MongoDB projects with the `mongo:8` image. An existing project keeps its `docker-compose.yml`.
+
+  The `docker-compose.yml` of this repository also uses `mongo:8`. A `mongodata` volume that `mongo:7` made does not open: the server exits with `UPGRADE PROBLEM: Found an invalid featureCompatibilityVersion document`. If you do not need the test data, remove the volume. If you need it, do these steps:
+
+  1. Set the image to `mongo:8.0` and start the server.
+  2. Run `docker compose --profile test exec mongodb mongosh --eval 'db.adminCommand({ setFeatureCompatibilityVersion: "8.0", confirm: true })'`.
+  3. Stop the server, set the image back to `mongo:8` and start it.
+
+- f3832c1: Samples, generated files and messages show the 2.0 setup with an admin login
+  and an application login. `stratum init` no longer writes
+  `allowLegacyKeyHashes: false`, which is the default.
+
 ## 0.10.0-rc.1
 
 ### Minor Changes

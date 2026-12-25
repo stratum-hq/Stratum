@@ -18,10 +18,10 @@
     "clean": "rm -rf api/dist web/dist"
   },
   "dependencies": {
-    "@stratum-hq/core": "2.0.0-rc.1",
-    "@stratum-hq/db-adapters": "2.0.0-rc.1",
-    "@stratum-hq/react": "2.0.0-rc.1",
-    "@stratum-hq/sdk": "2.0.0-rc.1",
+    "@stratum-hq/core": "2.0.0",
+    "@stratum-hq/db-adapters": "2.0.0",
+    "@stratum-hq/react": "2.0.0",
+    "@stratum-hq/sdk": "2.0.0",
     "@types/cors": "^2.8.19",
     "cors": "^2.8.6",
     "express": "^4.18.0",

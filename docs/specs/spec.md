@@ -261,7 +261,7 @@ If 2.0.0 is not on npm on 2027-03-31, the Node.js minimum becomes 24, because su
 6. 2.0 accepts only a database on 1.11. An older database goes through 1.11 first. This extends the order in the hardening guide. The cost: a user on 1.0 to 1.10 does two upgrades. The upgrade tests start from every 1.x schema and follow this path.
 7. The frozen packages also get the Node.js minimum of 22.12.
 8. CI tests the frozen packages on MySQL 8.4 and MongoDB 8, because support for MySQL 8.0 ended in April 2026 and support for MongoDB 7 ends in 2027.
-9. A release candidate is on npm for at least 14 days.
+9. A release candidate is on npm before 2.0.0. The maintainer decides for how long.
 10. The epics for the schema, the role model, the platforms and the names are separate, because one epic has at most six issues.
 
 ## Risks & open questions
@@ -390,3 +390,4 @@ Risks:
 - 2026-12-24: Epic 5 is built. Knex starts at 3.0.1, because 3.0.0 does not load. CI reads the peer rows from `scripts/peer-rows.json`. The ranges of `@stratum-hq/core` and `@stratum-hq/sdk` move to #696.
 - 2026-12-24: Epic 6 is built. The Prisma adapters have no peer range, and two of them need the option `driverAdapter`. The Prisma 8 recipe needs a newer Node.js than Stratum. `stratum init` and `stratum scaffold prisma` write Prisma 7 clients.
 - 2026-12-24: the first part of Epic 7 is built: the guide "Upgrade to 2.0" (#694) and the list of public exports (#695). It also has three additions. A new PostgreSQL project sets up and checks its database with its own scripts (#744). In the Docker setups, the application login owns no table (#762). `stratum doctor` checks the login and the role of a session (#770). The release candidate, the recorded upgrade and 2.0.0 follow (#696, #697, #698).
+- 2026-12-24: the maintainer removed the wait of 14 days between the release candidate and 2.0.0 (FR-release-6), because the library has almost no users who can test the candidate. 2.0.0-rc.1 is on npm (#696), and the recorded upgrade of two 1.11 projects to it passed (#697). 2.0.0 follows (#698).

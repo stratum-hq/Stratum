@@ -55,9 +55,6 @@ Around that core: three PostgreSQL isolation strategies (shared tables with RLS,
 
 ## Install
 
-> [!NOTE]
-> This branch is Stratum 2.0, which is a release candidate. Install it with the tag `next`: `npm install @stratum-hq/lib@next pg`. Without the tag, npm installs 1.11, whose code and docs are at [v1.11.1](https://github.com/stratum-hq/Stratum/tree/v1.11.1).
-
 ```bash
 npm install @stratum-hq/lib pg
 ```
