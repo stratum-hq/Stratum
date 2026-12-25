@@ -1,5 +1,37 @@
 # @stratum-hq/mongodb
 
+## 0.8.0
+
+### Minor Changes
+
+- e7a6d3a: `@stratum-hq/mongodb` accepts only `mongodb` `^7.0.0` and `mongoose` `^9.0.0`. Upgrade the MongoDB driver 6 to 7 and Mongoose 8 to 9 together with this release. With the driver 7 and Mongoose 9, the package behaves as before.
+
+  `@stratum-hq/create` generates MongoDB projects with the `mongo:8` image. An existing project keeps its `docker-compose.yml`.
+
+  The `docker-compose.yml` of this repository also uses `mongo:8`. A `mongodata` volume that `mongo:7` made does not open: the server exits with `UPGRADE PROBLEM: Found an invalid featureCompatibilityVersion document`. If you do not need the test data, remove the volume. If you need it, do these steps:
+
+  1. Set the image to `mongo:8.0` and start the server.
+  2. Run `docker compose --profile test exec mongodb mongosh --eval 'db.adminCommand({ setFeatureCompatibilityVersion: "8.0", confirm: true })'`.
+  3. Stop the server, set the image back to `mongo:8` and start it.
+
+- e7a6d3a: The package requires Node.js 22.12 or later. Releases before 22.12
+  are not supported. Upgrade Node.js before you upgrade the package. Projects that
+  `@stratum-hq/create` generates require Node.js 22.12 or later too.
+
+  On an older Node.js release, `@stratum-hq/lib`, the control plane and the CLI
+  still start. They emit one `STRATUM_NODE_VERSION` warning, now of the type
+  `Warning`, so `--no-deprecation` does not hide it.
+
+  To upgrade from 1.x, follow the guide
+  [Upgrade to 2.0](https://docs.stratum-hq.org/guides/v2-migration/).
+
+### Patch Changes
+
+- Updated dependencies [e7a6d3a]
+- Updated dependencies [87e4080]
+  - @stratum-hq/core@2.0.0
+  - @stratum-hq/sdk@2.0.0
+
 ## 0.8.0-rc.1
 
 ### Minor Changes

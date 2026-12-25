@@ -1,5 +1,161 @@
 # @stratum-hq/cli
 
+## 0.13.0
+
+### Minor Changes
+
+- f3832c1: A command that reads the Stratum tables across tenants needs the admin login.
+
+  - `stratum doctor` and `stratum generate api-key` exit with code 1 without
+    `DATABASE_ADMIN_URL` or `--admin-database-url`. So does `stratum migrate
+--tenant` in a database that has the Stratum `tenants` table. The admin login
+    must be a superuser or a member of the control role.
+  - `stratum db lock` and `stratum db unlock` are removed.
+  - `stratum doctor` exits with code 1 when the admin login cannot act as the
+    control role, when a Stratum table has no forced row-level security, when a
+    Stratum policy is missing or changed, and when a policy reads
+    `app.bypass_rls` or calls `stratum_legacy_bypass()`.
+  - `stratum doctor` also exits with code 1 when the application login is a
+    superuser, has `BYPASSRLS`, is a member of the control role or is the admin
+    login, and when a permissive policy that is not from Stratum, on a Stratum
+    table, does not filter by tenant.
+  - `stratum doctor`, `health`, `generate api-key`, `migrate` and `scan` find the
+    Stratum tables also in a schema other than `public`. `--schema` names the
+    schema when more than one has them.
+  - `stratum scan` and `stratum migrate` report a table with such a policy as not
+    isolated, and `migrate` refuses it.
+
+- fcf849e: `stratum scaffold docker`: the application login `stratum_app` no longer creates or owns tables.
+
+  - `stratum-init-db.sql` no longer creates the schema `stratum_app`. The bootstrap superuser `stratum` creates the tables of your application, and default privileges give `stratum_app` `SELECT`, `INSERT`, `UPDATE` and `DELETE` on them, and use of their sequences.
+  - Run your migrations with `DATABASE_SUPERUSER_URL`, not with `DATABASE_URL`. `stratum scaffold env` and `stratum init` write that variable as a comment.
+
+  An existing database volume does not change. To start with the new setup, use a new volume.
+
+- e7a6d3a: The package requires Node.js 22.12 or later. Releases before 22.12
+  are not supported. Upgrade Node.js before you upgrade the package. Projects that
+  `@stratum-hq/create` generates require Node.js 22.12 or later too.
+
+  On an older Node.js release, `@stratum-hq/lib`, the control plane and the CLI
+  still start. They emit one `STRATUM_NODE_VERSION` warning, now of the type
+  `Warning`, so `--no-deprecation` does not hide it.
+
+  To upgrade from 1.x, follow the guide
+  [Upgrade to 2.0](https://docs.stratum-hq.org/guides/v2-migration/).
+
+- 87e4080: The Prisma adapters support Prisma 7 only. Upgrade a Prisma 5 or 6 project to
+  Prisma 7 first.
+
+  - The last argument of `SchemaPrismaAdapter` and `DatabasePrismaAdapter` is now a
+    required options object, with the `driverAdapter` option. The form with only a
+    datasource URL, and a number of clients as the last argument, do not exist. Use
+    `{ driverAdapter: PrismaPg, maxClients }`.
+  - Each statement of a tenant client of `SchemaPrismaAdapter` runs with
+    `search_path` set to the tenant schema, so raw SQL uses it. The clients of
+    `DatabasePrismaAdapter` do the same when the URL has a `schema` parameter. A
+    statement outside a transaction takes four round trips.
+  - The option `extraSearchPath` of both adapters names schemas to search after
+    that schema, for example `["public"]` for a `@db.Citext` column. By default
+    the path holds the tenant schema only.
+  - A connection of a Prisma transaction goes back to its pool only after a
+    `COMMIT` or `ROLLBACK` that succeeds, and a transaction has one end.
+  - A client without `$extends`, such as a Prisma 8 client, gets an error that
+    names Prisma 7, before any query.
+  - `stratum init` and `stratum scaffold prisma` write a Prisma 7 client, and name
+    major version 7 in the install commands.
+  - The install commands of `stratum init` and `stratum scaffold prisma` name each
+    package that the written files import.
+  - In a Next.js project, the two commands write the import of the Prisma client
+    without `.js`.
+  - In a project on a Prisma major version other than 7, `stratum init` and
+    `stratum scaffold prisma` link the page to follow and name no Prisma package
+    in the install commands.
+
+- 8c950c1: The CLI works on the 2.0 schema. It no longer has the readiness checks for the
+  upgrade. On a 1.x schema, `stratum doctor` exits with code 1 and names the
+  command: `npx @stratum-hq/cli@0.12 doctor --target 2.0`.
+  `stratum doctor --target 2.0` does the same.
+
+  - `stratum health` no longer requires the extensions `ltree` and `uuid-ossp`. It
+    fails on a server below PostgreSQL 16.
+
+- f3832c1: `stratum doctor`, `stratum health`, `initialize()` with `enforceRls: true` and
+  the control plane use one definition of a safe application login.
+
+  - A safe application login:
+    - is not a superuser, has no `BYPASSRLS` and no `REPLICATION`, and cannot use
+      a role that has one of them with `SET ROLE`;
+    - does not have the rights of `pg_read_server_files`,
+      `pg_write_server_files` or `pg_execute_server_program`;
+    - is not a member of the control role, and is not the admin login;
+    - owns no Stratum object and not the Stratum schema, and cannot create
+      objects in that schema;
+    - writes no Stratum table or column, reads no credential table or column,
+      and has no `TRIGGER` privilege on a Stratum table.
+  - The definition applies with and without the control role on the tables.
+  - When a `role` setting makes a connection run as another role than its login,
+    `stratum doctor` and `stratum health` check both.
+  - Outside development and test, the control plane does not start with an unsafe
+    application login. Before you upgrade the control plane, run
+    `stratum db roles --apply` to set the grants of the application login, then
+    run `stratum doctor` and correct each failure that it reports.
+  - `stratum doctor` and `stratum health` exit with code 1 for such a login.
+    `health` also exits with code 1 for the other isolation faults that `doctor`
+    fails.
+  - `doctor` and `health` warn about views and `SECURITY DEFINER` functions that
+    run with the rights of a superuser, a `BYPASSRLS` role or a member of the
+    control role, and that the application login can use.
+  - `doctor`, `health` and `scan` check the tables in the schemas on the search
+    path of the application login, and print these schemas.
+  - `doctor` runs the integrity check of the Stratum schema, warns about a control
+    role with `SUPERUSER` or `BYPASSRLS`, and prints the number of active API keys
+    with a legacy hash.
+  - `health` and `scan` name the upgrade guide on a 1.x database.
+  - `@stratum-hq/lib` exports `schemaIntegrityProblems()`, and the report of
+    `inspectRoleModel()` has `controlRoleIssues`.
+
+### Patch Changes
+
+- 8c950c1: Stratum needs no PostgreSQL extension, and no superuser for one.
+
+  - `createPglitePool` loads no extension by default. A caller can still pass
+    `extensions`. A PGlite data directory that 1.x made needs `ltree` and
+    `uuid_ossp`: see the guide "Upgrade to 2.0".
+  - The SQL files that `@stratum-hq/create` and `stratum scaffold docker` write
+    create no extension.
+
+- e7a6d3a: `bootstrapRolesSql()` and the SQL of `stratum db roles` first refuse a server
+  below PostgreSQL 16, with a message that states the version of the server. The
+  role model has no other code for older servers.
+
+  `stratum db roles` prints its SQL in one transaction, so a failed statement
+  changes nothing also with `psql`. `stratum doctor` fails on a server below
+  PostgreSQL 16.
+
+- f3832c1: Samples, generated files and messages show the 2.0 setup with an admin login
+  and an application login. `stratum init` no longer writes
+  `allowLegacyKeyHashes: false`, which is the default.
+- Updated dependencies [f3832c1]
+- Updated dependencies [f3832c1]
+- Updated dependencies [f3832c1]
+- Updated dependencies [f3832c1]
+- Updated dependencies [8c950c1]
+- Updated dependencies [e7a6d3a]
+- Updated dependencies [e7a6d3a]
+- Updated dependencies [e7a6d3a]
+- Updated dependencies [e7a6d3a]
+- Updated dependencies [87e4080]
+- Updated dependencies [f3832c1]
+- Updated dependencies [f3832c1]
+- Updated dependencies [87e4080]
+- Updated dependencies [87e4080]
+- Updated dependencies [8c950c1]
+- Updated dependencies [f3832c1]
+- Updated dependencies [f3832c1]
+  - @stratum-hq/db-adapters@2.0.0
+  - @stratum-hq/lib@2.0.0
+  - @stratum-hq/core@2.0.0
+
 ## 0.13.0-rc.1
 
 ### Minor Changes

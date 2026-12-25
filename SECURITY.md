@@ -3,12 +3,13 @@
 ## Supported Versions
 
 We support the latest minor release line. Fixes ship as a patch on that line, so upgrade
-to the newest 1.11.x release to receive them.
+to the newest 2.0.x release to receive them. The 1.x releases get no more fixes. To upgrade, follow
+[Upgrade to 2.0](https://docs.stratum-hq.org/guides/v2-migration/).
 
 | Version | Supported |
 |---|---|
-| 1.11.x | Yes |
-| < 1.11 | No |
+| 2.0.x | Yes |
+| < 2.0 | No |
 
 ## Reporting a Vulnerability
 
