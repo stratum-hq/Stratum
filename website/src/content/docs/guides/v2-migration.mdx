@@ -30,21 +30,28 @@ If you use PGlite, read [PGlite](#pglite) first. PGlite has no database URL for 
 
 3. If Stratum and your application use one login, separate them now. Follow [Upgrade a 1.x database](/guides/hardening-roles/#upgrade-a-1x-database) in the hardening guide. In that order, running processes continue to work. Give every 1.11 process the option `adminPool`: such a process also continues to work during and after the 2.0 migration. A process without it, on a login that row-level security limits, cannot read or create tenants on the 2.0 schema.
 
-4. Run the readiness check of the 1.11 CLI:
+4. Run the readiness check of the 1.11 CLI. `DATABASE_URL` is the URL of your application login. `DATABASE_ADMIN_URL` is the URL of the admin login. Set both in your shell first.
+
+   A project of `@stratum-hq/create` keeps the URLs in `.env`, and names the URL of the admin login `STRATUM_ADMIN_DATABASE_URL`. In such a project, run these two commands in the project folder:
+
+   ```bash
+   set -a; . ./.env; set +a
+   export DATABASE_ADMIN_URL="$STRATUM_ADMIN_DATABASE_URL"
+   ```
+
+   Then run the check:
 
    ```bash
    npx @stratum-hq/cli@0.12 doctor --target 2.0 \
      --database-url "$DATABASE_URL" --admin-database-url "$DATABASE_ADMIN_URL"
    ```
 
-   `DATABASE_URL` is the URL of your application login. `DATABASE_ADMIN_URL` is the URL of the admin login.
-
 5. Correct each failure in the section "Readiness for 2.0" of the output, then run the check again. A command that the output prints as `stratum ...` is a command of the 1.11 CLI. Run it as `npx @stratum-hq/cli@0.12 ...`. The 2.0 CLI does not have `db lock`.
 
    | Failed check | Action |
    |---|---|
    | Legacy switch | `npx @stratum-hq/cli@0.12 db lock --schema public --admin-database-url "$DATABASE_ADMIN_URL"`. Do this only when every client has `adminPool`. |
-   | Legacy key hashes | Rotate the keys. See [API key hashes](/guides/hardening-roles/#api-key-hashes), which has the query that lists them. `rotateApiKey` of the library makes a new key and revokes the old one. In 2.0 a legacy hash does not authenticate by default while `STRATUM_API_KEY_HMAC_SECRET` is set. |
+   | Legacy key hashes | If your application has no `STRATUM_API_KEY_HMAC_SECRET`, set one first, in the application and in the shell of `doctor`. Without it, a new key also gets a legacy hash. Then rotate the keys and give each client its new key. See [API key hashes](/guides/hardening-roles/#api-key-hashes), which has the query that lists them. `rotateApiKey` of the library makes a new key and revokes the old one. In 2.0 a legacy hash does not authenticate by default while `STRATUM_API_KEY_HMAC_SECRET` is set. |
    | Webhooks | No action is necessary. 2.0 removed the event `tenant.purged`. The migration takes this event out of each stored webhook. A webhook with no other event becomes inactive. To keep such a webhook active, give it another event with `updateWebhook`. This check stays failed until then. It does not stop `migrate()`. |
    | Any other check | Do the action that the output prints. |
 
@@ -286,6 +293,8 @@ const pool = new Pool({ connectionString: process.env.DATABASE_ADMIN_URL, option
 await migrate({ pool });
 await pool.end();
 ```
+
+A project of `@stratum-hq/create` runs this file with `npx tsx migrate.ts`, in the shell that has `DATABASE_ADMIN_URL`.
 
 If it stops because of the limit or a deadlock, it changed nothing. Run it again.
 
